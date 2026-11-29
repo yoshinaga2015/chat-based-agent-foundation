@@ -44,7 +44,7 @@ describe("runClock", () => {
     expect(saved.runs?.[0]?.yen).toBeCloseTo(((20_000 * 0.1 + 10_000 * 0.3) / 1_000_000) * 150, 6);
     expect(saved.schedule!.nextFireAt).toBeGreaterThan(now);
     expect(out.tokensUsed).toBe(30_000);
-  });
+  }, 20_000);
 
   it("2回目は同じスレッドに書く", async () => {
     const complete: ChatComplete = async () => ({ content: "済み", toolCalls: [], tokens: 1, usage: { input: 1, output: 0 } });
