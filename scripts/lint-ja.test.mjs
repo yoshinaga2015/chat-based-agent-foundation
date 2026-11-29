@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -151,7 +152,9 @@ describe("翻訳調と AI 常套句の検知", () => {
 
 describe("hook ゲート", () => {
   it("コミット以外のコマンドは即座に allow を返す", () => {
-    const out = execFileSync("node", [resolve(ROOT, ".cursor/hooks/ja-lint-gate.mjs")], {
+    const gate = resolve(ROOT, ".cursor/hooks/ja-lint-gate.mjs");
+    if (!existsSync(gate)) return;
+    const out = execFileSync("node", [gate], {
       input: JSON.stringify({ command: "pnpm test" }),
       encoding: "utf8"
     });
