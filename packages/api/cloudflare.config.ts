@@ -1,4 +1,4 @@
-import { bindings, defineConfig, defineContainer, exports } from "cf/config";
+import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 // Cursor 親環境の試験用 FUDO_DAILY_TOKEN_CAP=1000 がローカル API を常時塞ぐのを防ぐ（web/local/dev.ts と同趣旨）。
@@ -9,6 +9,8 @@ if (process.env.FUDO_DAILY_TOKEN_CAP === "1000") {
 
 /** ローカルで Docker が無いときは 0。本番／browser-act・CLI 実機は 1。 */
 const containersOn = process.env.FUDO_ENABLE_CONTAINERS === "1";
+/** 持ち主宛ての報告メール（Gmail API）。クライアント ID があるときだけ Secret を宣言する。 */
+const gmailOn = Boolean(process.env.FUDO_GMAIL_CLIENT_ID?.trim());
 /** 本番 browser-act（Steel）。containersOn かつ STEEL_API_KEY があるとき。 */
 const browserActOn =
   containersOn && Boolean(process.env.STEEL_API_KEY?.trim()) && process.env.FUDO_BROWSER_ACT !== "0";
@@ -48,6 +50,8 @@ export default defineConfig({
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
     entrypoint,
+    // 定期実行の壁時計。登録できる周期は 1 時間以上なので 5 分刻みで足りる。
+    triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
     // 画面も Worker を先に通す。Access の JWT を検証してから ASSETS を返す。
     assets: { notFoundHandling: "single-page-application", runWorkerFirst: true },
     exports: {
@@ -99,7 +103,17 @@ export default defineConfig({
       CF_ACCESS_TEAM_DOMAIN: bindings.text(process.env.CF_ACCESS_TEAM_DOMAIN ?? ""),
       CF_ACCESS_AUD: bindings.text(process.env.CF_ACCESS_AUD ?? ""),
       FUDO_OWNER_EMAIL: bindings.text(process.env.FUDO_OWNER_EMAIL ?? ""),
+      FUDO_GMAIL_CLIENT_ID: bindings.text(process.env.FUDO_GMAIL_CLIENT_ID ?? ""),
+      ...(gmailOn
+        ? {
+            FUDO_GMAIL_CLIENT_SECRET: credential("FUDO_GMAIL_CLIENT_SECRET"),
+            FUDO_GMAIL_REFRESH_TOKEN: credential("FUDO_GMAIL_REFRESH_TOKEN")
+          }
+        : {}),
       FUDO_DAILY_TOKEN_CAP: bindings.text(process.env.FUDO_DAILY_TOKEN_CAP ?? ""),
+      FUDO_UNATTENDED_YEN_PER_RUN: bindings.text(process.env.FUDO_UNATTENDED_YEN_PER_RUN ?? ""),
+      FUDO_UNATTENDED_YEN_PER_DAY: bindings.text(process.env.FUDO_UNATTENDED_YEN_PER_DAY ?? ""),
+      FUDO_UNATTENDED_YEN_PER_MONTH: bindings.text(process.env.FUDO_UNATTENDED_YEN_PER_MONTH ?? ""),
       FUDO_BUILD_ID: bindings.text(process.env.FUDO_BUILD_ID ?? ""),
       FUDO_MCP_HOST_ALLOW: bindings.text(process.env.FUDO_MCP_HOST_ALLOW ?? ""),
       FUDO_BROWSER_HOST_ALLOW: bindings.text(process.env.FUDO_BROWSER_HOST_ALLOW ?? ""),
@@ -127,6 +141,7 @@ export default defineConfig({
       FUDO_CLI_ALLOW: bindings.text(process.env.FUDO_CLI_ALLOW ?? ""),
       FUDO_AGENT_ALLOW: bindings.text(process.env.FUDO_AGENT_ALLOW ?? ""),
       FUDO_MCP_SECRET_KEY: credential("FUDO_MCP_SECRET_KEY"),
+      FUDO_VAULT_KEY: credential("FUDO_VAULT_KEY"),
       FUDO_MCP_OAUTH_CLIENT_GITHUB: bindings.text(process.env.FUDO_MCP_OAUTH_CLIENT_GITHUB ?? ""),
       FUDO_MCP_OAUTH_SECRET_GITHUB: credential("FUDO_MCP_OAUTH_SECRET_GITHUB"),
       FUDO_MCP_OAUTH_CLIENT_SLACK: bindings.text(process.env.FUDO_MCP_OAUTH_CLIENT_SLACK ?? ""),

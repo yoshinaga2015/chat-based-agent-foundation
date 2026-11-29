@@ -13,6 +13,7 @@ import {
   Loader,
   Select,
   Sidebar,
+  Switch,
   Tabs,
   Text,
   useSidebar
@@ -20,9 +21,10 @@ import {
 import {
   BrowserIcon,
   CaretDownIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
   CircleDashedIcon,
   ClockIcon,
-  CodeIcon,
   DotsSixVerticalIcon,
   FlowArrowIcon,
   HourglassMediumIcon,
@@ -45,7 +47,11 @@ import {
   SunIcon,
   TerminalWindowIcon,
   CalculatorIcon,
+  EnvelopeSimpleIcon,
   FileTextIcon,
+  GearSixIcon,
+  GithubLogoIcon,
+  KeyIcon,
   ListChecksIcon,
   XIcon
 } from "@phosphor-icons/react";
@@ -60,12 +66,15 @@ import {
   type ReactNode
 } from "react";
 import {
+  capabilityCatalog,
   MCP_FREE_BEARER_HINT,
   SPEAK_ATTACH_MAX_BYTES,
   type ActivityKind,
+  type CapabilityGapId,
   type McpBearerHint,
   type ToolProgress
 } from "agent";
+import { DocumentPreviewDialog } from "./ui/DocumentPreview";
 import {
   fileToSpeakAttach,
   getSession,
@@ -74,6 +83,8 @@ import {
   openSpeakStream,
   postBrowserHandoffType,
   postJson,
+  deleteVault,
+  postVault,
   readEvents,
   documentHref,
   listDocuments,
@@ -89,6 +100,7 @@ import {
   capabilityGapCopy,
   capabilityGapSignature,
   readDismissedCapabilityGaps,
+  readyCapabilities,
   writeDismissedCapabilityGaps
 } from "./capabilityGapNotice";
 import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, PlanHitlBanner } from "./ui/hitl";
@@ -157,7 +169,13 @@ export function App() {
   const [view, setView] = useState<ProductView | null>(null);
   const [pane, setPane] = useState<Pane>(() => {
     const fromQuery = new URLSearchParams(window.location.search).get("pane");
-    if (fromQuery === "ability" || fromQuery === "kanban" || fromQuery === "chat") {
+    if (
+      fromQuery === "ability" ||
+      fromQuery === "kanban" ||
+      fromQuery === "chat" ||
+      fromQuery === "documents" ||
+      fromQuery === "settings"
+    ) {
       const url = new URL(window.location.href);
       url.searchParams.delete("pane");
       window.history.replaceState({}, "", url.pathname + url.search + url.hash);
@@ -511,7 +529,18 @@ export function App() {
     >
       <Sidebar>
         <Sidebar.Header>
-          <div className="px-2"><Text variant="heading" as="p">fudo</Text></div>
+          <div className="flex min-w-0 flex-1 items-center gap-2 px-2 group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:px-0">
+            <div className="min-w-0 flex-1 truncate group-data-[state=collapsed]/sidebar:hidden">
+              <Text variant="heading" as="p">fudo</Text>
+            </div>
+            <SidebarSettings
+              active={pane === "settings"}
+              onOpen={() => {
+                leaveGallery();
+                setPane("settings");
+              }}
+            />
+          </div>
           <MobileSidebarClose />
         </Sidebar.Header>
         <Sidebar.Content>
@@ -536,24 +565,12 @@ export function App() {
           <SidebarPaneButtons
             pane={pane}
             colorPreference={colorPreference}
-            developerMode={developerMode}
+            documentsEnabled={view?.documentsEnabled === true}
             onPane={(next) => {
               leaveGallery();
               setPane(next);
             }}
             onColorPreference={() => setColorPreference((current) => nextColorPreference(current))}
-            onDeveloperMode={() => {
-              setDeveloperMode((on) => {
-                const next = !on;
-                writeDeveloperMode(next);
-                if (!next) {
-                  setDashboardGallery(false);
-                  setFormsGallery(false);
-                  clearGallerySearchParam();
-                }
-                return next;
-              });
-            }}
           />
           <Sidebar.Trigger className="ml-auto">
             <SidebarSimpleIcon size={16} aria-hidden />
@@ -597,6 +614,7 @@ export function App() {
             pendingPlan={view!.pendingPlan}
             pendingDelete={view!.pendingDelete}
             pendingMcp={view!.pendingMcp}
+            pendingWorkflow={view!.pendingWorkflow}
             pendingAgentWrite={view!.pendingAgentWrite}
             pendingBrowserHandoff={view!.pendingBrowserHandoff}
             draft={draft}
@@ -636,7 +654,7 @@ export function App() {
             }}
             onPlan={(decision) => {
               // 削除 HITL は承認時に卓が適用済み。「続けて。」だと再削除して見つからないと誤る。
-              const skipContinue = decision === "approve" && (view!.pendingDelete !== null || view!.pendingMcp !== null);
+              const skipContinue = decision === "approve" && (view!.pendingDelete !== null || view!.pendingMcp !== null || view!.pendingWorkflow !== null);
               void postJson("/api/plan", { decision, threadId: view!.activeThreadId }).then((next) => {
                 setView(next);
                 if (decision === "approve" && !skipContinue) void send("続けて。", null);
@@ -667,18 +685,36 @@ export function App() {
                 setError(`ファイルサイズが上限を超えています（${ATTACH_HINT}）`);
                 return;
               }
-              const next = await fileToSpeakAttach(file);
-              if (!next) {
-                setError(`対応していないファイル形式です（${ATTACH_HINT}）`);
+              const read = await fileToSpeakAttach(file);
+              if (!read.ok) {
+                setError(attachReadError(read.reason));
                 return;
               }
               setError("");
-              setAttach(next);
+              setAttach(read.payload);
             }}
             onClearAttach={() => setAttach(null)}
           />
         ) : pane === "kanban" ? (
           <KanbanPane cards={view.cards} notice={view.notice} onChange={setView} />
+        ) : pane === "documents" ? (
+          <DocumentsPane documentsEnabled={view?.documentsEnabled === true} />
+        ) : pane === "settings" ? (
+          <SettingsPane
+            capabilityGaps={view?.capabilityGaps ?? []}
+            vaultSites={view?.vaultSites ?? []}
+            developerMode={developerMode}
+            onChange={setView}
+            onDeveloperMode={(next) => {
+              setDeveloperMode(next);
+              writeDeveloperMode(next);
+              if (!next) {
+                setDashboardGallery(false);
+                setFormsGallery(false);
+                clearGallerySearchParam();
+              }
+            }}
+          />
         ) : (
           <AbilityPane
             skills={view.skills}
@@ -692,8 +728,6 @@ export function App() {
             mcpCatalog={view.mcpCatalog ?? []}
             mcpHostAllow={view.mcpHostAllow ?? []}
             cliAllow={view.cliAllow ?? []}
-            documentsEnabled={view?.documentsEnabled === true}
-            capabilityGaps={view.capabilityGaps ?? []}
             notice={view.abilityNotice}
             developerMode={developerMode}
             onChange={setView}
@@ -714,7 +748,14 @@ function speakError(reason: string | undefined): string {
   if (reason === "too_many") return `添付できるファイルは1件までです（${ATTACH_HINT}）`;
   if (reason === "too_large") return `ファイルサイズが上限を超えています（${ATTACH_HINT}）`;
   if (reason === "bad_media" || reason === "bad_payload") return `対応していないファイル形式です（${ATTACH_HINT}）`;
+  if (reason === "bad_pages") return "PDF のページ画像を受け付けられませんでした。添付し直してください";
   return "";
+}
+
+function attachReadError(reason: "bad_media" | "pdf_unreadable" | "pdf_page_too_large"): string {
+  if (reason === "pdf_unreadable") return "PDF を開けませんでした。パスワード付きか壊れている可能性があります";
+  if (reason === "pdf_page_too_large") return "PDF のページを画像にすると 1MB を超えます。ページを画像で添付してください";
+  return `対応していないファイル形式です（${ATTACH_HINT}）`;
 }
 
 function useCloseMobileDrawer() {
@@ -740,13 +781,33 @@ function MobileSidebarClose() {
   return <Sidebar.Close aria-label="閉じる" />;
 }
 
+function SidebarSettings(props: { active: boolean; onOpen: () => void }) {
+  const closeDrawer = useCloseMobileDrawer();
+  return (
+    <Button
+      size="sm"
+      shape="square"
+      variant={props.active ? "secondary" : "ghost"}
+      type="button"
+      aria-label="設定"
+      aria-pressed={props.active}
+      className="shrink-0"
+      onClick={() => {
+        props.onOpen();
+        closeDrawer();
+      }}
+    >
+      <GearSixIcon size={16} aria-hidden />
+    </Button>
+  );
+}
+
 function SidebarPaneButtons(props: {
   pane: Pane;
   colorPreference: ColorPreference;
-  developerMode: boolean;
+  documentsEnabled: boolean;
   onPane: (pane: Pane) => void;
   onColorPreference: () => void;
-  onDeveloperMode: () => void;
 }) {
   const closeDrawer = useCloseMobileDrawer();
   function openPane(next: Pane) {
@@ -766,6 +827,19 @@ function SidebarPaneButtons(props: {
       >
         <KanbanIcon size={16} aria-hidden />
       </Button>
+      {props.documentsEnabled ? (
+        <Button
+          size="sm"
+          shape="square"
+          variant={props.pane === "documents" ? "secondary" : "ghost"}
+          type="button"
+          aria-label="書類"
+          aria-pressed={props.pane === "documents"}
+          onClick={() => openPane("documents")}
+        >
+          <FileTextIcon size={16} aria-hidden />
+        </Button>
+      ) : null}
       <Button
         size="sm"
         shape="square"
@@ -776,17 +850,6 @@ function SidebarPaneButtons(props: {
         onClick={() => openPane("ability")}
       >
         <SparkleIcon size={16} aria-hidden />
-      </Button>
-      <Button
-        size="sm"
-        shape="square"
-        variant={props.developerMode ? "secondary" : "ghost"}
-        type="button"
-        aria-label={`開発者モード: ${props.developerMode ? "ON" : "OFF"}。切替`}
-        aria-pressed={props.developerMode}
-        onClick={props.onDeveloperMode}
-      >
-        <CodeIcon size={16} aria-hidden />
       </Button>
       <Button
         size="sm"
@@ -974,6 +1037,7 @@ function ChatPane(props: {
   pendingPlan: string | null;
   pendingDelete: ProductView["pendingDelete"];
   pendingMcp: ProductView["pendingMcp"];
+  pendingWorkflow: ProductView["pendingWorkflow"];
   pendingAgentWrite: ProductView["pendingAgentWrite"];
   pendingBrowserHandoff: ProductView["pendingBrowserHandoff"];
   draft: string;
@@ -1128,6 +1192,7 @@ function ChatPane(props: {
             pendingPlan={props.pendingPlan}
             pendingDelete={props.pendingDelete}
             pendingMcp={props.pendingMcp}
+            pendingWorkflow={props.pendingWorkflow}
             pendingAgentWrite={props.pendingAgentWrite}
             onPlan={props.onPlan}
           />
@@ -1158,8 +1223,12 @@ function ChatPane(props: {
         {props.attach ? (
           <div className="flex flex-wrap items-center gap-2 px-1">
             <Text size="sm" as="span">{props.attach.name}</Text>
-            {props.attach.media.startsWith("image/") &&
-            props.modelChoices.find((choice) => choice.id === props.model)?.images === false ? (
+            {props.attach.pages && props.attach.pageCount && props.attach.pageCount > props.attach.pages.length ? (
+              <Text variant="secondary" size="sm" as="span">
+                {`先頭 ${props.attach.pages.length} / ${props.attach.pageCount} ページ`}
+              </Text>
+            ) : null}
+            {props.modelChoices.find((choice) => choice.id === props.model)?.images === false ? (
               <Text variant="secondary" size="sm" as="span" role="status">
                 Vision 非対応
               </Text>
@@ -1475,7 +1544,7 @@ function KanbanTitleDraft(props: {
 }
 
 type AbilityKind = "memory" | "skill" | "automation" | "mcp" | "document";
-type AbilityFilter = "all" | AbilityKind;
+type AbilityFilter = "all" | Exclude<AbilityKind, "document">;
 type CreateKind = "note" | "memo" | "skill" | "workflow";
 
 type AbilityItem = {
@@ -1505,8 +1574,7 @@ const ABILITY_FILTERS: { id: AbilityFilter; label: string }[] = [
   { id: "memory", label: "記憶" },
   { id: "skill", label: "スキル" },
   { id: "automation", label: "自動化" },
-  { id: "mcp", label: "MCP" },
-  { id: "document", label: "書類" }
+  { id: "mcp", label: "MCP" }
 ];
 
 function AbilityPane(props: {
@@ -1521,16 +1589,11 @@ function AbilityPane(props: {
   mcpCatalog: ProductView["mcpCatalog"];
   mcpHostAllow: string[];
   cliAllow: string[];
-  documentsEnabled: boolean;
-  capabilityGaps: NonNullable<ProductView["capabilityGaps"]>;
   notice: string | null;
   developerMode: boolean;
   onChange: (view: ProductView) => void;
 }) {
   const [filter, setFilter] = useState<AbilityFilter>("all");
-  const [documents, setDocuments] = useState<DocumentView[]>([]);
-  const [documentError, setDocumentError] = useState<string | null>(null);
-  const documentInput = useRef<HTMLInputElement>(null);
   const [createKind, setCreateKind] = useState<CreateKind | null>(null);
   const [editingSkill, setEditingSkill] = useState<SkillView | null>(null);
   const [mcpConnect, setMcpConnect] = useState<ProductView["mcpCatalog"][number] | null>(null);
@@ -1541,46 +1604,6 @@ function AbilityPane(props: {
   const [clockMinute, setClockMinute] = useState("0");
   const [probingId, setProbingId] = useState<string | null>(null);
   const [configureId, setConfigureId] = useState<string | null>(null);
-  const [dismissedGaps, setDismissedGaps] = useState(() => readDismissedCapabilityGaps(localStorage));
-  const openCapabilityGaps = props.capabilityGaps.filter(
-    (gap) => !dismissedGaps.has(capabilityGapSignature(gap))
-  );
-
-  function dismissCapabilityGap(gap: (typeof props.capabilityGaps)[number]) {
-    const next = new Set(dismissedGaps);
-    next.add(capabilityGapSignature(gap));
-    writeDismissedCapabilityGaps(next, localStorage);
-    setDismissedGaps(next);
-  }
-
-  const documentsEnabled = props.documentsEnabled;
-  useEffect(() => {
-    if (!documentsEnabled) return;
-    let alive = true;
-    listDocuments()
-      .then((rows) => {
-        if (alive) setDocuments(rows);
-      })
-      .catch(() => {
-        if (alive) setDocumentError("書類一覧を読み込めませんでした");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [documentsEnabled]);
-
-  async function addDocuments(files: FileList | null) {
-    if (!files || files.length === 0) return;
-    setDocumentError(null);
-    for (const file of Array.from(files)) {
-      const uploaded = await uploadDocument(file);
-      if (!uploaded.ok) {
-        setDocumentError(documentUploadError(file.name, uploaded.reason));
-        break;
-      }
-    }
-    setDocuments(await listDocuments());
-  }
 
   function openCreate(kind: CreateKind) {
     setMcpConnect(null);
@@ -1671,14 +1694,6 @@ function AbilityPane(props: {
   }
 
   const items: AbilityItem[] = [
-    ...documents.map((doc) => ({
-      id: `doc:${doc.docId}`,
-      kind: "document" as const,
-      title: doc.name,
-      detail: `v${doc.version} · ${formatBytes(doc.bytes)}`,
-      icon: FileTextIcon,
-      action: <DocumentVersionsMenu doc={doc} />
-    })),
     ...props.notes.map((note) => ({
       id: `note:${note.id}`,
       kind: "memory" as const,
@@ -1951,7 +1966,7 @@ function AbilityPane(props: {
         className="w-fit max-w-full self-start"
         value={filter}
         onValueChange={(value) => setFilter(value as AbilityFilter)}
-        tabs={ABILITY_FILTERS.filter((chip) => chip.id !== "document" || documentsEnabled).map((chip) => ({
+        tabs={ABILITY_FILTERS.map((chip) => ({
           value: chip.id,
           label: chip.label
         }))}
@@ -1965,11 +1980,6 @@ function AbilityPane(props: {
         {filter === "mcp" ? (
           <Button size="sm" variant="secondary" type="button" onClick={openMcpUrlForm}>
             URL で接続
-          </Button>
-        ) : filter === "document" ? (
-          <Button size="sm" variant="secondary" type="button" onClick={() => documentInput.current?.click()}>
-            <PlusIcon size={14} aria-hidden />
-            追加
           </Button>
         ) : (
           <DropdownMenu>
@@ -1988,49 +1998,10 @@ function AbilityPane(props: {
               <DropdownMenu.Item onClick={() => openCreate("workflow")}>
                 ワークフロー
               </DropdownMenu.Item>
-              {documentsEnabled ? (
-                <DropdownMenu.Item onClick={() => documentInput.current?.click()}>書類</DropdownMenu.Item>
-              ) : null}
             </DropdownMenu.Content>
           </DropdownMenu>
         )}
-        <input
-          ref={documentInput}
-          type="file"
-          multiple
-          className="hidden"
-          aria-label="書類を追加"
-          onChange={(event) => {
-            const input = event.currentTarget;
-            void addDocuments(input.files).finally(() => {
-              input.value = "";
-            });
-          }}
-        />
       </div>
-      {documentError ? (
-        <DismissibleNoticeBanner
-          variant="error"
-          title={documentError}
-          onDismiss={() => setDocumentError(null)}
-        />
-      ) : null}
-      {openCapabilityGaps.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          {openCapabilityGaps.map((gap) => {
-            const copy = capabilityGapCopy(gap);
-            return (
-              <DismissibleNoticeBanner
-                key={gap.id}
-                variant="alert"
-                title={copy.title}
-                description={copy.description}
-                onDismiss={() => dismissCapabilityGap(gap)}
-              />
-            );
-          })}
-        </div>
-      ) : null}
       <AbilityCreateDialog
         kind={createKind}
         jobs={props.jobs}
@@ -2161,6 +2132,481 @@ function AbilityPane(props: {
   );
 }
 
+const CAPABILITY_ICONS: Record<CapabilityGapId, Icon> = {
+  run_agent: TerminalWindowIcon,
+  agent_repos: GithubLogoIcon,
+  report_mail: EnvelopeSimpleIcon
+};
+
+function vaultSaveError(reason: string): string {
+  if (reason === "vault_key_missing") return "保管の鍵が未設定です";
+  if (reason === "vault_key_short") return "保管の鍵が短すぎます";
+  if (reason === "vault_origin") return "https の URL を入力してください";
+  if (reason === "vault_empty") return "ユーザーIDとパスワードを入力してください";
+  if (reason === "vault_missing") return "そのサイトはありません";
+  return "保存できませんでした";
+}
+
+function vaultHostLabel(origin: string): string {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
+}
+
+function SettingsPane(props: {
+  capabilityGaps: NonNullable<ProductView["capabilityGaps"]>;
+  vaultSites: { origin: string; account?: string }[];
+  developerMode: boolean;
+  onDeveloperMode: (next: boolean) => void;
+  onChange: (view: ProductView) => void;
+}) {
+  const [dismissedGaps, setDismissedGaps] = useState(() => readDismissedCapabilityGaps(localStorage));
+  const [page, setPage] = useState<null | "vault" | CapabilityGapId>(null);
+  const openCapabilityGaps = props.capabilityGaps.filter(
+    (gap) => !dismissedGaps.has(capabilityGapSignature(gap))
+  );
+
+  function dismissCapabilityGap(gap: (typeof props.capabilityGaps)[number]) {
+    const next = new Set(dismissedGaps);
+    next.add(capabilityGapSignature(gap));
+    writeDismissedCapabilityGaps(next, localStorage);
+    setDismissedGaps(next);
+  }
+
+  const ready = readyCapabilities(capabilityCatalog(), props.capabilityGaps);
+  const opened = page && page !== "vault" ? ready.find((item) => item.id === page) : undefined;
+  if (page === "vault") {
+    return (
+      <VaultSettingsPage
+        vaultSites={props.vaultSites}
+        onBack={() => setPage(null)}
+        onChange={props.onChange}
+      />
+    );
+  }
+  if (opened) {
+    return <CapabilitySettingsPage label={opened.label} detail={opened.detail} onBack={() => setPage(null)} />;
+  }
+
+  const directory: AbilityItem[] = [
+    {
+      id: "vault",
+      kind: "automation",
+      title: "保管庫",
+      detail: "",
+      icon: KeyIcon,
+      onActivate: () => setPage("vault"),
+      action: <SettingsDirectoryMark />
+    },
+    ...ready.map((item) => ({
+      id: item.id,
+      kind: "automation" as const,
+      title: item.label,
+      detail: "",
+      icon: CAPABILITY_ICONS[item.id],
+      onActivate: () => setPage(item.id),
+      action: <SettingsDirectoryMark />
+    }))
+  ];
+
+  return (
+    <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
+      <Text variant="heading" as="h1">
+        設定
+      </Text>
+      {openCapabilityGaps.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          {openCapabilityGaps.map((gap) => {
+            const copy = capabilityGapCopy(gap);
+            return (
+              <DismissibleNoticeBanner
+                key={gap.id}
+                variant="alert"
+                title={copy.title}
+                description={copy.description}
+                onDismiss={() => dismissCapabilityGap(gap)}
+              />
+            );
+          })}
+        </div>
+      ) : null}
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-1">
+        <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
+          {directory.map((item) => (
+            <AbilityRow key={item.id} item={item} />
+          ))}
+        </ul>
+        <div className="border-t border-kumo-hairline py-3">
+          <Switch
+            label="開発者モード"
+            checked={props.developerMode}
+            onCheckedChange={(checked) => props.onDeveloperMode(checked === true)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsDirectoryMark() {
+  return <CaretRightIcon size={16} className="text-kumo-subtle" aria-hidden />;
+}
+
+function SettingsUp(props: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={props.onOpen}
+      className="flex w-fit items-center gap-1 rounded-sm text-sm text-kumo-subtle outline-none hover:text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand"
+    >
+      <CaretLeftIcon size={14} aria-hidden />
+      設定
+    </button>
+  );
+}
+
+function VaultSettingsPage(props: {
+  vaultSites: { origin: string; account?: string }[];
+  onBack: () => void;
+  onChange: (view: ProductView) => void;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<{ origin: string; account: string } | null>(null);
+  const [deleting, setDeleting] = useState<{ origin: string; account: string } | null>(null);
+  return (
+    <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
+      <SettingsUp onOpen={props.onBack} />
+      <div className="flex items-center justify-between gap-3">
+        <Text variant="heading" as="h1">
+          保管庫
+        </Text>
+        <Button size="sm" variant="secondary" type="button" onClick={() => { setEditing(null); setCreating(true); }}>
+          <PlusIcon size={14} aria-hidden />
+          追加
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-1">
+        {props.vaultSites.length > 0 ? (
+          <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
+            {props.vaultSites.map((site) => (
+              <AbilityRow
+                key={site.origin}
+                item={{
+                  id: site.origin,
+                  kind: "automation",
+                  title: vaultHostLabel(site.origin),
+                  detail: site.account ?? "",
+                  icon: GlobeIcon,
+                  action: (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        type="button"
+                        onClick={() => {
+                          setCreating(false);
+                          setEditing({ origin: site.origin, account: site.account ?? "" });
+                        }}
+                      >
+                        変更
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        type="button"
+                        onClick={() => setDeleting({ origin: site.origin, account: site.account ?? "" })}
+                      >
+                        削除
+                      </Button>
+                    </div>
+                  )
+                }}
+              />
+            ))}
+          </ul>
+        ) : null}
+      </div>
+      <VaultLoginDialog
+        open={creating || editing !== null}
+        origin={editing?.origin}
+        account={editing?.account}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCreating(false);
+            setEditing(null);
+          }
+        }}
+        onChange={props.onChange}
+      />
+      <VaultDeleteDialog
+        site={deleting}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        onChange={props.onChange}
+      />
+    </div>
+  );
+}
+
+function CapabilitySettingsPage(props: { label: string; detail: string; onBack: () => void }) {
+  return (
+    <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
+      <SettingsUp onOpen={props.onBack} />
+      <Text variant="heading" as="h1">
+        {props.label}
+      </Text>
+      <Text as="p">{props.detail}</Text>
+    </div>
+  );
+}
+
+function VaultLoginDialog(props: {
+  open: boolean;
+  origin?: string;
+  account?: string;
+  onOpenChange: (open: boolean) => void;
+  onChange: (view: ProductView) => void;
+}) {
+  const [siteUrl, setSiteUrl] = useState("");
+  const [siteUser, setSiteUser] = useState("");
+  const [sitePassword, setSitePassword] = useState("");
+  const [vaultError, setVaultError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const formId = "vault-login";
+  const editing = Boolean(props.origin);
+
+  useEffect(() => {
+    if (!props.open) return;
+    setSiteUrl(props.origin ?? "");
+    setSiteUser(props.account ?? "");
+    setSitePassword("");
+    setVaultError("");
+  }, [props.open, props.origin, props.account]);
+
+  function reset() {
+    setSiteUrl("");
+    setSiteUser("");
+    setSitePassword("");
+    setVaultError("");
+  }
+
+  return (
+    <AbilityFormDialog
+      open={props.open}
+      title={editing ? "変更" : "保管庫"}
+      formId={formId}
+      submitLabel="保存"
+      submitDisabled={saving || (!editing && !siteUrl.trim()) || !siteUser.trim() || !sitePassword}
+      onOpenChange={(open) => {
+        if (!open) reset();
+        props.onOpenChange(open);
+      }}
+    >
+      <form
+        id={formId}
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (saving) return;
+          setSaving(true);
+          setVaultError("");
+          void postVault({ origin: editing ? props.origin ?? "" : siteUrl, username: siteUser, password: sitePassword }).then((saved) => {
+            setSaving(false);
+            if (!saved.ok) {
+              setVaultError(vaultSaveError(saved.reason));
+              return;
+            }
+            reset();
+            props.onChange(saved.view);
+            props.onOpenChange(false);
+          });
+        }}
+      >
+        {editing ? (
+          <Text as="p">{vaultHostLabel(props.origin ?? "")}</Text>
+        ) : (
+          <FormInput label="サイトの URL" type="url" value={siteUrl} onValueChange={setSiteUrl} autoComplete="url" required />
+        )}
+        <FormInput label="ユーザーID" value={siteUser} onValueChange={setSiteUser} autoComplete="username" required />
+        <FormInput
+          label="パスワード"
+          type="password"
+          value={sitePassword}
+          onValueChange={setSitePassword}
+          autoComplete="new-password"
+          required
+        />
+        {vaultError ? <Banner variant="error" title={vaultError} /> : null}
+      </form>
+    </AbilityFormDialog>
+  );
+}
+
+function VaultDeleteDialog(props: {
+  site: { origin: string; account: string } | null;
+  onOpenChange: (open: boolean) => void;
+  onChange: (view: ProductView) => void;
+}) {
+  const [vaultError, setVaultError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const formId = "vault-delete";
+  return (
+    <AbilityFormDialog
+      open={props.site !== null}
+      title={props.site ? vaultHostLabel(props.site.origin) : ""}
+      formId={formId}
+      submitLabel="削除"
+      submitDisabled={deleting}
+      onOpenChange={(open) => {
+        if (!open) setVaultError("");
+        props.onOpenChange(open);
+      }}
+    >
+      <form
+        id={formId}
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!props.site || deleting) return;
+          setDeleting(true);
+          setVaultError("");
+          void deleteVault(props.site.origin).then((saved) => {
+            setDeleting(false);
+            if (!saved.ok) {
+              setVaultError(vaultSaveError(saved.reason));
+              return;
+            }
+            props.onChange(saved.view);
+            props.onOpenChange(false);
+          });
+        }}
+      >
+        {props.site?.account ? <Text as="p">{props.site.account}</Text> : null}
+        {vaultError ? <Banner variant="error" title={vaultError} /> : null}
+      </form>
+    </AbilityFormDialog>
+  );
+}
+
+function DocumentsPane(props: { documentsEnabled: boolean }) {
+  const [documents, setDocuments] = useState<DocumentView[]>([]);
+  const [documentError, setDocumentError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ name: string; media: string; href: string } | null>(null);
+  const documentInput = useRef<HTMLInputElement>(null);
+  const documentsEnabled = props.documentsEnabled;
+
+  useEffect(() => {
+    if (!documentsEnabled) return;
+    let alive = true;
+    listDocuments()
+      .then((rows) => {
+        if (alive) setDocuments(rows);
+      })
+      .catch(() => {
+        if (alive) setDocumentError("書類一覧を読み込めませんでした");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [documentsEnabled]);
+
+  async function addDocuments(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setDocumentError(null);
+    for (const file of Array.from(files)) {
+      const uploaded = await uploadDocument(file);
+      if (!uploaded.ok) {
+        setDocumentError(documentUploadError(file.name, uploaded.reason));
+        break;
+      }
+    }
+    setDocuments(await listDocuments());
+  }
+
+  const items: AbilityItem[] = documents.map((doc) => ({
+    id: `doc:${doc.docId}`,
+    kind: "document",
+    title: doc.name,
+    detail: `v${doc.version} · ${formatBytes(doc.bytes)}`,
+    icon: FileTextIcon,
+    onActivate: () =>
+      setPreview({ name: doc.name, media: doc.media, href: documentHref(doc.docId, doc.version) }),
+    action: (
+      <DocumentVersionsMenu
+        doc={doc}
+        onOpen={(version) =>
+          setPreview({
+            name: doc.name,
+            media: version.media,
+            href: documentHref(doc.docId, version.version)
+          })
+        }
+      />
+    )
+  }));
+
+  return (
+    <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
+      <div className="flex items-center justify-between gap-3">
+        <Text variant="heading" as="h1">
+          書類
+        </Text>
+        {documentsEnabled ? (
+          <Button size="sm" variant="secondary" type="button" onClick={() => documentInput.current?.click()}>
+            <PlusIcon size={14} aria-hidden />
+            追加
+          </Button>
+        ) : null}
+        <input
+          ref={documentInput}
+          type="file"
+          multiple
+          className="hidden"
+          aria-label="書類を追加"
+          onChange={(event) => {
+            const input = event.currentTarget;
+            void addDocuments(input.files).finally(() => {
+              input.value = "";
+            });
+          }}
+        />
+      </div>
+      {documentError ? (
+        <DismissibleNoticeBanner
+          variant="error"
+          title={documentError}
+          onDismiss={() => setDocumentError(null)}
+        />
+      ) : null}
+      <div className="min-h-0 flex-1 overflow-y-auto p-0.5">
+        {items.length === 0 ? (
+          <Empty title="まだない。" />
+        ) : (
+          <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
+            {items.map((item) => (
+              <AbilityRow key={item.id} item={item} />
+            ))}
+          </ul>
+        )}
+      </div>
+      {preview ? (
+        <DocumentPreviewDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setPreview(null);
+          }}
+          title={preview.name}
+          href={preview.href}
+          media={preview.media}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function documentUploadError(name: string, reason: string): string {
   if (reason === "too_large") return `${name} は 20MB を超えるため追加できません`;
   if (reason === "invalid_name") {
@@ -2169,8 +2615,8 @@ function documentUploadError(name: string, reason: string): string {
   return `${name} を追加できませんでした`;
 }
 
-/** 版の一覧。開いたときだけ取りに行く。古い版も残っているので、どれでも落とせる。 */
-function DocumentVersionsMenu(props: { doc: DocumentView }) {
+/** 版の一覧。開いたときだけ取りに行く。選んだ版を製品内で開く。 */
+function DocumentVersionsMenu(props: { doc: DocumentView; onOpen: (version: DocumentView) => void }) {
   const [versions, setVersions] = useState<DocumentView[] | null>(null);
   return (
     <DropdownMenu
@@ -2195,9 +2641,7 @@ function DocumentVersionsMenu(props: { doc: DocumentView }) {
           .map((version) => (
             <DropdownMenu.Item
               key={version.version}
-              onClick={() => {
-                window.location.href = documentHref(props.doc.docId, version.version);
-              }}
+              onClick={() => props.onOpen(version)}
             >
               <span className="flex w-full items-baseline justify-between gap-4">
                 <span className="tabular-nums">v{version.version}</span>
@@ -2271,7 +2715,11 @@ function AbilityRow(props: { item: AbilityItem }) {
           <p className={`mt-1 text-sm ${feedbackTone}`}>{props.item.feedback.text}</p>
         ) : null}
       </div>
-      {props.item.action ? <div className="shrink-0">{props.item.action}</div> : null}
+      {props.item.action ? (
+        <div className="shrink-0" onClick={(event) => event.stopPropagation()}>
+          {props.item.action}
+        </div>
+      ) : null}
     </li>
   );
 }

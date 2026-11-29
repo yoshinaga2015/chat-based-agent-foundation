@@ -3,6 +3,7 @@
  * installDomainPack で1つだけ差し込む。差し込まれなければ空のパックで動く。
  */
 import type { ToolProgress } from "./activity";
+import type { SkillPackage } from "./agentSkills";
 import type { Desk } from "./desk";
 import type { UiPart } from "./uiParts";
 
@@ -12,6 +13,19 @@ export interface DomainRecordOp {
   kind: string;
   id: string;
   fields: Record<string, unknown>;
+  /** kind:property で、台帳に無い id を作る。利用者が登録を名指ししたときだけ。 */
+  create?: boolean;
+}
+
+/** このターンでブラウザから読んだページ。パックが出典の抜粋を本文と突き合わせる。 */
+export interface DomainReadPage {
+  url: string;
+  text: string;
+}
+
+export interface DomainCommitContext {
+  now: number;
+  pages: readonly DomainReadPage[];
 }
 
 export type DomainCommit =
@@ -44,6 +58,28 @@ export interface DomainAttachment {
   bytes: Uint8Array;
   media: string;
   name: string;
+  /** 殻が振る。attach と readDocument で同じ資料を指す。 */
+  docId: string;
+}
+
+/** 殻が添付から取り出した本文。画像も PDF のページ画像も観察文にして渡す。 */
+export interface DomainDocument {
+  docId: string;
+  name: string;
+  media: string;
+  text: string;
+}
+
+/** パックがモデルに1回だけ問い合わせる口。応答の本文と消費トークンを返す。 */
+export type DomainComplete = (prompt: string) => Promise<{ text: string | null; tokens: number }>;
+
+export interface DomainDocumentRead {
+  state: unknown;
+  /** 対話モデルへの入力の末尾に足す行。 */
+  note: string;
+  /** 原本を預けてよいときだけ、置き場のキー。 */
+  retainKey: string | null;
+  tokens: number;
 }
 
 export interface DomainRouteRequest {
@@ -74,20 +110,32 @@ export interface DomainPack {
   load(stored: Partial<DomainStored>, raw: unknown): unknown;
   calcNames: readonly string[];
   calcs(state: unknown): Map<string, DomainCalc>;
-  /** write_records の追加 kind。 */
+  /** write_records の追加 kind。read があれば read_records でも読める。 */
   records?: {
     kinds: readonly string[];
-    commit(state: unknown, ops: readonly DomainRecordOp[], planPending: boolean): DomainCommit;
+    commit(state: unknown, ops: readonly DomainRecordOp[], planPending: boolean, context: DomainCommitContext): DomainCommit;
+    /** id を省くと一覧。 */
+    read?(state: unknown, kind: string, id: string | undefined): unknown;
   };
   compareRows?(state: unknown): unknown;
   /** run_calc の結果を画面の部品へ。 */
   mapCalcResult?(result: unknown): UiPart[];
+  /** read_records で読んだパックの記録を画面の部品へ。 */
+  mapRecordResult?(kind: string, result: unknown): UiPart[];
+  /** モデルへ渡す画面状態の末尾に足す行。 */
+  brief?(state: unknown): readonly string[];
   /** システムプロンプトの末尾に足す行。 */
   prompt?: readonly string[];
+  /** browser_fetch の1ターンのホスト別成功上限。キーはホスト名で、サブドメインにも効く。無いホストは MAX_FETCH_SUCCESS_PER_HOST。 */
+  fetchHostCaps?: Readonly<Record<string, number>>;
   /** 道具の説明の末尾に足す文。 */
   toolNotes?: Readonly<Record<string, string>>;
+  /** パックが最初から持っているスキル。殻の同梱一覧とは別。 */
+  skills?: Readonly<Record<string, SkillPackage>>;
   intercept?(input: { desk: Desk; utterance: string; now: number }): DomainReply | null;
   attach?(desk: Desk, attachment: DomainAttachment, now: number): Desk;
+  /** 添付の本文を読み、パックの記録に写す。attach のあとに呼ぶ。 */
+  readDocument?(state: unknown, document: DomainDocument, complete: DomainComplete, now: number): Promise<DomainDocumentRead>;
   view?(desk: Desk): Record<string, unknown>;
   routes?: readonly DomainRoute[];
 }

@@ -2,6 +2,7 @@
  * 書類の置き場（R2）。保存のたびに新しい版を足し、既存の版は上書きしない。
  * キー: docs/{userId}/{docId}/v{n}。名前と種類は customMetadata に持つ。
  */
+import type { DocumentStore } from "session";
 
 export const MAX_DOC_BYTES = 20 * 1024 * 1024;
 const NAME_MAX = 120;
@@ -128,4 +129,15 @@ async function putVersion(
     httpMetadata: { contentType: media }
   });
   return { docId, name, media, version, bytes: bytes.byteLength, updatedAt: Date.now() };
+}
+
+/** 物件資料の原本の置き場。キーはパックが決める（u/{userId}/property/{id}/docs/{docId}）。 */
+export function propertyDocumentStore(env: Env): DocumentStore | undefined {
+  const bucket = env.DOCS;
+  if (!bucket) return undefined;
+  return {
+    put: async (key, bytes, media) => {
+      await bucket.put(key, bytes, { httpMetadata: { contentType: media } });
+    }
+  };
 }

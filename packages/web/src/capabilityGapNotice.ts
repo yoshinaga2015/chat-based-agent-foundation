@@ -2,6 +2,15 @@
 
 const STORAGE_KEY = "fudo.dismissedCapabilityGaps.v1";
 
+/** 不足一覧に無い能力。行があることが、設定が入っていることの表示。 */
+export function readyCapabilities<T extends { id: string }>(
+  catalog: readonly T[],
+  gaps: readonly { id: string }[]
+): T[] {
+  const missing = new Set(gaps.map((gap) => gap.id));
+  return catalog.filter((item) => !missing.has(item.id));
+}
+
 export function capabilityGapSignature(gap: { id: string; missing: string[] }): string {
   return `${gap.id}\n${[...gap.missing].join("\n")}`;
 }

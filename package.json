@@ -5,9 +5,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node scripts/check-boundary.mjs && pnpm -r --if-present test",
+    "test": "node scripts/check-boundary.mjs && node --test scripts/lint-ja.test.mjs && pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
-    "check:boundary": "node scripts/check-boundary.mjs"
+    "check:boundary": "node scripts/check-boundary.mjs",
+    "lint:ja": "node scripts/lint-ja.mjs",
+    "lint:ja:changed": "node scripts/lint-ja.mjs --changed",
+    "lint:ja:fix": "node scripts/lint-ja.mjs --fix",
+    "test:ja-lint": "node --test scripts/lint-ja.test.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

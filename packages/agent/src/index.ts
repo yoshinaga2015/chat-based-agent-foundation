@@ -65,6 +65,7 @@ export {
   collectUiParts,
   formCommitSummary,
   isCoreChartType,
+  isArtifactHref,
   clampDashboard,
   finiteSeries,
   formatYenMetric,
@@ -101,8 +102,13 @@ export {
   type DomainAttachment,
   type DomainCalc,
   type DomainCommit,
+  type DomainComplete,
+  type DomainDocument,
+  type DomainDocumentRead,
   type DomainLine,
   type DomainPack,
+  type DomainCommitContext,
+  type DomainReadPage,
   type DomainRecordOp,
   type DomainReply,
   type DomainRoute,
@@ -195,12 +201,15 @@ export {
 export {
   SPEAK_ATTACH_MAX_BYTES,
   SPEAK_ATTACH_MAX_COUNT,
+  SPEAK_PAGE_MAX_BYTES,
+  SPEAK_PDF_MAX_PAGES,
   decodeAttachment,
   parseSpeakAttachments,
   userContentWithAttachments,
   type AttachMedia,
   type AttachParse,
-  type SpeakAttachment
+  type SpeakAttachment,
+  type SpeakPageImage
 } from "./attach";
 export type { ChatContentPart } from "./chat";
 export { aiJev, productJev, type JevFn, type JevVerdict } from "./jev";
@@ -271,7 +280,10 @@ export {
   BUNDLED_SKILL_PACKAGES,
   SMOKE_SKILL_PACKAGES,
   bundledSkillShelf,
-  smokeSkillShelf
+  installedSkillPackages,
+  materializeSkills,
+  smokeSkillShelf,
+  visibleSkills
 } from "./bundledSkills";
 export {
   CHAT_MODEL_CHOICES,
@@ -286,12 +298,31 @@ export {
   type ChatConfig,
   type ChatModelChoice
 } from "./config";
+export { domainComplete } from "./domainComplete";
 export {
+  capabilityCatalog,
   capabilityGapsFromEnv,
   type CapabilityGap,
   type CapabilityGapId
 } from "./capabilityGaps";
 export { aiStopReason, aiStopText, type AiStopReason } from "./aiErrors";
+export { GMAIL_SEND_SCOPE, GmailError, gmailCredentials, gmailSend, rfc5322, type GmailCredentials, type GmailMessage } from "./gmail";
+export {
+  deleteVaultLogin,
+  httpsOrigin,
+  leavesVaultOrigin,
+  loginFieldsExpression,
+  openVaultLogin,
+  PASSWORD_VALUES_EXPRESSION,
+  redactSecrets,
+  upsertVaultLogin,
+  vaultKeyBytes,
+  vaultKeyFromEnv,
+  vaultLoginReport,
+  vaultOrigins,
+  type SealedVaultLogin,
+  type VaultError
+} from "./vault";
 export { aiChat, readChatOutput, samplingParams, type ChatComplete, type ChatCompletion, type ChatMessage, type ChatToolCall, type ChatToolDef } from "./chat";
 export {
   DEFAULT_THREAD_TITLE,
@@ -436,6 +467,9 @@ export {
   type ToolProgress
 } from "./activity";
 export {
+  BUDGET_STOP_TEXT,
+  TIME_STOP_TEXT,
+  UNATTENDED_DENIED_TOOLS,
   runLiveTurn,
   runTurn,
   type LiveTurnInput,
@@ -452,6 +486,7 @@ export {
   createDesk,
   deskAddCard,
   deskAdvance,
+  deskFireDue,
   deskAllowSend,
   deskApplyTurn,
   deskMailPreview,
@@ -485,14 +520,23 @@ export {
   type Desk
 } from "./desk";
 export {
+  AGENT_TURN_PROMPT_MAX,
   STEP_TYPES,
   fireDue,
+  mergeWorkflowBookkeeping,
+  recordWorkflowRun,
   runWorkflow,
   saveWorkflow,
+  workflowEnded,
   type FlowLog,
   type FlowStep,
   type FlowWorld,
+  type QueuedAgentTurn,
   type SaveWorkflowResult,
   type StepType,
-  type Workflow
+  type Workflow,
+  type WorkflowEnd,
+  type WorkflowRun
 } from "./workflow";
+export { UNATTENDED_MODEL, YEN_PER_USD, costYen, isPricedModel, unattendedCaps, type TokenUsage, type UnattendedCaps } from "./pricing";
+export { dayYen, labelPendingWorkflow, monthYen, scheduleLabel, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";

@@ -19,6 +19,7 @@ import {
   type Workflow,
   domainPack,
   isPendingDeleteKind,
+  materializeSkills,
   pruneIncompleteMcp
 } from "agent";
 import { createSession, type Session, type Thread, type UndoEntry } from "./session";
@@ -36,6 +37,7 @@ export interface SessionBlob {
   pendingPlan: string | null;
   pendingDelete: PendingDelete | null;
   pendingMcp: PendingMcp | null;
+  pendingWorkflow?: import("agent").PendingWorkflow | null;
   pendingMcpOAuth: PendingMcpOAuth | null;
   pendingAgentWrite: import("agent").PendingAgentWrite | null;
   /** handoff 待ち。落とすと次ターンで browser close され Live View が Disconnected になる。 */
@@ -56,6 +58,8 @@ export interface SessionBlob {
   files: unknown[];
   /** ドメインのパックの対話側の状態。パック導入前の保存には無く、book・ownedIds を最上位に持つ。 */
   domain?: unknown;
+  /** 封じたログイン情報。旧 blob には無い。 */
+  vault?: import("agent").SealedVaultLogin[];
 }
 
 export function dumpSession(session: Session): SessionBlob {
@@ -70,6 +74,7 @@ export function dumpSession(session: Session): SessionBlob {
     pendingPlan: session.desk.pendingPlan,
     pendingDelete: session.desk.pendingDelete,
     pendingMcp: session.desk.pendingMcp,
+    pendingWorkflow: session.desk.pendingWorkflow,
     pendingMcpOAuth: session.desk.pendingMcpOAuth,
     pendingAgentWrite: session.desk.pendingAgentWrite,
     pendingBrowserHandoff: session.desk.pendingBrowserHandoff,
@@ -85,7 +90,8 @@ export function dumpSession(session: Session): SessionBlob {
     mcpServers: [...session.desk.mcpServers],
     mcpUserHosts: [...session.desk.mcpUserHosts],
     files: stored.files,
-    domain: stored.dialogue
+    domain: stored.dialogue,
+    vault: session.desk.vault
   };
 }
 
@@ -107,7 +113,7 @@ export function loadSession(blob: SessionBlob): Session {
     ...base,
     ledger,
     board,
-    skills: blob.skills ?? {},
+    skills: materializeSkills(blob.skills ?? {}),
     workflows: blob.workflows ?? [],
     posts: blob.posts ?? [],
     ran: blob.ran ?? [],
@@ -116,6 +122,7 @@ export function loadSession(blob: SessionBlob): Session {
     pendingPlan: blob.pendingPlan ?? null,
     pendingDelete: blob.pendingDelete ?? legacyPendingDelete(blob),
     pendingMcp: blob.pendingMcp ?? null,
+    pendingWorkflow: normalizePendingWorkflow(blob.pendingWorkflow),
     pendingMcpOAuth: blob.pendingMcpOAuth ?? null,
     pendingAgentWrite: normalizePendingAgentWrite(blob.pendingAgentWrite),
     pendingBrowserHandoff: normalizePendingBrowserHandoff(blob.pendingBrowserHandoff),
@@ -126,6 +133,7 @@ export function loadSession(blob: SessionBlob): Session {
       }))
     ),
     mcpUserHosts: blob.mcpUserHosts ?? [],
+    vault: blob.vault ?? [],
     domain: domainPack().load({ dialogue: blob.domain, files: blob.files ?? [] }, blob)
   };
   // 旧 blob は承認待ちを desk 1枠で持っていた。保存時の表示中スレッドへ移す。
@@ -142,6 +150,15 @@ export function loadSession(blob: SessionBlob): Session {
   );
 }
 
+function normalizePendingWorkflow(raw: unknown): import("agent").PendingWorkflow | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as { op?: unknown; workflow?: unknown };
+  if (record.op !== "create" && record.op !== "resume") return null;
+  const workflow = record.workflow as { id?: unknown; name?: unknown; steps?: unknown } | undefined;
+  if (!workflow || typeof workflow.id !== "string" || typeof workflow.name !== "string" || !Array.isArray(workflow.steps)) return null;
+  return raw as import("agent").PendingWorkflow;
+}
+
 function normalizeThreadHitl(thread: Thread): Thread {
   const raw = thread.hitl;
   const hitl: ThreadHitl | null =
@@ -150,6 +167,7 @@ function normalizeThreadHitl(thread: Thread): Thread {
           pendingPlan: typeof raw.pendingPlan === "string" ? raw.pendingPlan : null,
           pendingDelete: normalizePendingDelete(raw.pendingDelete),
           pendingMcp: raw.pendingMcp && typeof raw.pendingMcp === "object" ? raw.pendingMcp : null,
+          pendingWorkflow: normalizePendingWorkflow(raw.pendingWorkflow),
           pendingAgentWrite: normalizePendingAgentWrite(raw.pendingAgentWrite)
         }
       : null;
@@ -191,6 +209,7 @@ export function dialogueFromSession(session: Session): Pick<
   | "pendingPlan"
   | "pendingDelete"
   | "pendingMcp"
+  | "pendingWorkflow"
   | "pendingMcpOAuth"
   | "pendingAgentWrite"
   | "pendingBrowserHandoff"
@@ -201,6 +220,7 @@ export function dialogueFromSession(session: Session): Pick<
   | "mcpServers"
   | "mcpUserHosts"
   | "domain"
+  | "vault"
 > {
   const full = dumpSession(session);
   return {
@@ -213,6 +233,7 @@ export function dialogueFromSession(session: Session): Pick<
     pendingPlan: full.pendingPlan,
     pendingDelete: full.pendingDelete,
     pendingMcp: full.pendingMcp,
+    pendingWorkflow: full.pendingWorkflow ?? null,
     pendingMcpOAuth: full.pendingMcpOAuth,
     pendingAgentWrite: full.pendingAgentWrite,
     pendingBrowserHandoff: full.pendingBrowserHandoff,
@@ -221,6 +242,7 @@ export function dialogueFromSession(session: Session): Pick<
     memos: full.memos,
     posts: full.posts,
     mcpServers: full.mcpServers,
+    vault: full.vault ?? [],
     mcpUserHosts: full.mcpUserHosts,
     domain: full.domain
   };

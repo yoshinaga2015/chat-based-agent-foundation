@@ -314,9 +314,22 @@ type UiPartBody =
       kind: "draft_preview";
       title?: string;
       body: string;
+    }
+  | {
+      /** 卓が作ったファイル。href は同じ配信元の /api/ だけ。 */
+      kind: "file";
+      name: string;
+      media: string;
+      byteLength: number;
+      href: string;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
+
+/** ファイルの部品に載せてよいダウンロード先。外部の URL とプロトコル相対は通さない。 */
+export function isArtifactHref(href: string): boolean {
+  return href.startsWith("/api/") && !href.includes("..");
+}
 
 export type ChecklistItemState = Extract<UiPart, { kind: "checklist" }>["items"][number]["state"];
 
@@ -698,7 +711,7 @@ function mapKanban(result: unknown): UiPart[] {
 }
 
 /** 1ツール結果 → 0個以上の UiPart（上限前）。 */
-export function mapToolToUiParts(name: string, _args: unknown, result: unknown): UiPart[] {
+export function mapToolToUiParts(name: string, args: unknown, result: unknown): UiPart[] {
   let parts: UiPart[] = [];
   switch (name) {
     case "web_search":
@@ -707,9 +720,14 @@ export function mapToolToUiParts(name: string, _args: unknown, result: unknown):
     case "browser_fetch":
       parts = mapBrowserFetch(result);
       break;
-    case "read_records":
-      parts = mapReadRecords(result);
+    case "read_records": {
+      const kind = isRecord(args) && typeof args.kind === "string" ? args.kind : "";
+      const pack = domainPack();
+      parts = pack.records?.kinds.includes(kind)
+        ? pack.mapRecordResult?.(kind, result) ?? []
+        : mapReadRecords(result);
       break;
+    }
     case "kanban_add":
     case "kanban_update":
       parts = mapKanban(result);
@@ -735,7 +753,8 @@ export function mapToolToUiParts(name: string, _args: unknown, result: unknown):
     default:
       return [];
   }
-  return stampUiParts(parts, { sourceTool: name, producedAt: Date.now() });
+  const safe = parts.filter((part) => part.kind !== "file" || isArtifactHref(part.href));
+  return stampUiParts(safe, { sourceTool: name, producedAt: Date.now() });
 }
 
 function mapCompareRowsResult(result: unknown): UiPart[] {
@@ -814,7 +833,8 @@ const UI_KINDS = new Set([
   "place_list",
   "map_snip",
   "checklist",
-  "draft_preview"
+  "draft_preview",
+  "file"
 ]);
 
 /** hydrate 時: 不正 kind / 必須欠落を落とす。 */
@@ -848,6 +868,17 @@ export function sanitizeUiParts(raw: unknown): UiPart[] {
     }
     if (row.kind === "draft_preview") {
       if (typeof row.body !== "string") continue;
+    }
+    if (row.kind === "file") {
+      if (
+        typeof row.name !== "string" ||
+        typeof row.media !== "string" ||
+        typeof row.byteLength !== "number" ||
+        typeof row.href !== "string" ||
+        !isArtifactHref(row.href)
+      ) {
+        continue;
+      }
     }
     out.push(row as UiPart);
     if (out.length >= UI_PART_MAX) break;
@@ -1055,6 +1086,9 @@ export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   if (checklist) out.push(checklist);
   const draft = lastOfKind(parts, "draft_preview");
   if (draft) out.push(draft);
+  const files = new Map<string, Extract<UiPart, { kind: "file" }>>();
+  for (const part of parts) if (part.kind === "file") files.set(part.href, part);
+  out.push(...files.values());
   return out.slice(0, UI_PART_MAX);
 }
 

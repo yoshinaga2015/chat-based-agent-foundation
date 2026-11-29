@@ -2,6 +2,7 @@ import "./domain";
 import { mcpClientIdMetadataDocument } from "agent";
 import { requireOwner } from "./access";
 import { handleApi } from "./routes";
+import { tickClock } from "./clock";
 export { BrowserAct } from "./browser-act-do";
 export { SessionDO } from "./session-do";
 export { UserSandbox } from "./user-sandbox";
@@ -36,5 +37,8 @@ export default {
     }
     if (!env.ASSETS) return new Response("not found", { status: 404 });
     return env.ASSETS.fetch(request);
+  },
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(tickClock(env, controller.scheduledTime).then(() => undefined));
   }
 } satisfies ExportedHandler<Env>;

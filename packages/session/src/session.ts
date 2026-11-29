@@ -1,8 +1,9 @@
 // 製品の手元セッション。評価卓の画面は使わない。desk と runTurn は同じ関数を通す。
 import {
+  deleteVaultLogin,
   createDesk,
   deskAddCard,
-  deskAdvance,
+  deskFireDue,
   deskDraftSkill,
   deskEnable,
   deskInterrupt,
@@ -14,6 +15,7 @@ import {
   deskStartJob,
   deskWriteMemo,
   deskWriteNote,
+  upsertVaultLogin,
   decodeAttachment,
   describeSpeakAttachments,
   deskDeleteCard,
@@ -59,7 +61,10 @@ import {
   runLiveTurn,
   snapshot,
   TOKEN_CAP_MESSAGE,
+  UNATTENDED_MODEL,
+  mergeWorkflowBookkeeping,
   type ChatComplete,
+  type TokenUsage,
   type AgentHost,
   type CliRunner,
   type Desk,
@@ -82,7 +87,10 @@ import {
   type ThreadHitl
 } from "./threadHitl";
 
+import { readAttachedDocuments, type DocumentStore } from "./documents";
+
 export { browserHandoffThreadId, settleDeskHitl, type ThreadHitl } from "./threadHitl";
+export type { DocumentStore } from "./documents";
 
 export const UTTERANCE_CHARS = 20_000;
 export const EMPTY_MODEL_TEXT = "AI バインディングがありません。Worker（cf dev か本番）から開いてください。スキルは「読んで:名称」で読めます。";
@@ -170,11 +178,19 @@ export interface DraftSpeak {
   rejected: "too_long" | null;
   /** 当ターンでプロバイダ usage から集計したトークン。D1 加算用。 */
   tokensUsed: number;
+  /** 対話モデルの入力と出力。無人の費用の計算に使う。 */
+  usage?: TokenUsage;
+  budgetStopped?: boolean;
+  timeStopped?: boolean;
+  /** モデルの呼び出しが失敗した。 */
+  failed?: boolean;
 }
 
 export type SpeakQuota = {
   tokensToday?: number;
   tokenCap?: number | null;
+  /** 無人のターン。この円で止める。モデルは UNATTENDED_MODEL だけ。 */
+  unattendedBudgetYen?: number;
 };
 
 export type ViewUsage = {
@@ -271,6 +287,7 @@ export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadI
   if (!spokenOrigin) {
     return {
       ...spoken,
+      desk: { ...spoken.desk, workflows: mergeWorkflowBookkeeping(spoken.desk.workflows, latest.desk.workflows) },
       activeThreadId: latest.activeThreadId ?? spoken.activeThreadId,
       threads: mergeThreadRoster(latest.threads, spoken.threads),
       seq: Math.max(latest.seq, spoken.seq)
@@ -294,7 +311,7 @@ export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadI
   );
   return {
     ...latest,
-    desk: spoken.desk,
+    desk: { ...spoken.desk, workflows: mergeWorkflowBookkeeping(spoken.desk.workflows, latest.desk.workflows) },
     undoStack: spoken.undoStack,
     threads,
     activeThreadId: latest.activeThreadId,
@@ -335,8 +352,15 @@ export function enableFlow(session: Session, id: string, enabled: boolean): Sess
   return { ...session, desk: deskEnable(session.desk, id, enabled) };
 }
 
+/** 同期の段だけを回す。無人のターンが期日に来ていたら周期を進めずに止める（runClock で回す）。 */
 export function advanceClock(session: Session, now: number): Session {
-  const desk = deskAdvance(session.desk, now);
+  const { desk, queued } = deskFireDue(session.desk, now);
+  if (queued.length > 0) throw new Error("agent_turn needs runClock");
+  return withClockDesk(session, desk, now);
+}
+
+/** 時計で回した卓を当て、新しい投稿があれば表示中スレッドに書く。 */
+export function withClockDesk(session: Session, desk: Desk, now: number): Session {
   const post = desk.posts.at(-1);
   const next = { ...session, desk };
   if (post && post !== session.desk.posts.at(-1)) return appendAssistant(next, post, now);
@@ -394,6 +418,21 @@ export function deleteItem(session: Session, kind: string, id: string, now: numb
   }));
 }
 
+export async function saveVaultLogin(
+  session: Session,
+  input: { origin: string; username: string; password: string }
+): Promise<Session | { error: string }> {
+  const saved = await upsertVaultLogin(session.desk.vault, input);
+  if ("error" in saved) return saved;
+  return { ...session, desk: { ...session.desk, vault: saved } };
+}
+
+export function removeVaultLogin(session: Session, origin: string): Session | { error: string } {
+  const saved = deleteVaultLogin(session.desk.vault, origin);
+  if ("error" in saved) return saved;
+  return { ...session, desk: { ...session.desk, vault: saved } };
+}
+
 export function writeNote(session: Session, input: { id: string; title: string; body: string; value?: number | null }, now: number): Session {
   const id = input.id.trim() || `note-${session.desk.ledger.notes.size + 1}`;
   return withThreadHitl(session, null, now, (mounted) => ({
@@ -447,6 +486,8 @@ export type SpeakAdapters = {
   browserSession?: import("agent").BrowserSession;
   /** ツール開始／完了をライブで伝える（SSE 用）。 */
   onTool?: (event: ToolProgress) => void;
+  /** 公開資料の原本の置き場。未指定なら原本は預からない。 */
+  documentStore?: DocumentStore;
 };
 
 /** 表示中スレッドの承認枠だけでターンを回す。他スレッドの承認待ち・引き継ぎに塞がれない。 */
@@ -496,10 +537,11 @@ async function draftSpeakMounted(
   // 前ターンの一過性 notice を残さない
   let withFiles = session.desk.notice ? { ...session, desk: withoutNotice(session.desk) } : session;
   const pack = domainPack();
+  const documents = attachments.map((attachment) => ({ attachment, docId: crypto.randomUUID() }));
   if (pack.attach) {
-    for (const attachment of attachments) {
-      const desk = pack.attach(withFiles.desk, { bytes: decodeAttachment(attachment), media: attachment.media, name: attachment.name }, now);
-      // 台帳メタは残すが、OCR未接続の UNREAD バナーはチャット添付では出さない（画像は multimodal で渡す）
+    for (const { attachment, docId } of documents) {
+      const desk = pack.attach(withFiles.desk, { bytes: decodeAttachment(attachment), media: attachment.media, name: attachment.name, docId }, now);
+      // 台帳メタは残すが、受付時の UNREAD バナーはチャット添付では出さない（本文はこのあと読む）
       withFiles = { ...withFiles, desk: withoutNotice(desk) };
     }
   }
@@ -568,7 +610,7 @@ async function draftSpeakMounted(
       { task: "実行計画を出しています", tools: [], tokensUsed: 0 }
     );
   }
-  const model = threadModel(withFiles);
+  const model = quota.unattendedBudgetYen !== undefined ? UNATTENDED_MODEL : threadModel(withFiles);
   const chat = complete === undefined ? defaultComplete(model) : complete;
   if (!chat) {
     return finishSpeak(
@@ -586,7 +628,12 @@ async function draftSpeakMounted(
     const config = loadChatConfig(process.env, model);
     const vision = config ? await describeSpeakAttachments(config, attachments) : { text: null, tokens: 0 };
     tokensUsed += vision.tokens;
-    const userText = [utterance, vision.text].filter((part) => part && part.trim()).join("\n\n")
+    const reading = config
+      ? await readAttachedDocuments(withFiles.desk, documents, vision.text, config, now, adapters.documentStore)
+      : { desk: withFiles.desk, notes: [], tokens: 0 };
+    tokensUsed += reading.tokens;
+    withFiles = { ...withFiles, desk: reading.desk };
+    const userText = [utterance, vision.text, ...reading.notes].filter((part) => part && part.trim()).join("\n\n")
       || "添付資料を確認し、内容に触れて短く答えてください。";
     const turn = await runLiveTurn({
       ledger: withFiles.desk.ledger,
@@ -594,6 +641,7 @@ async function draftSpeakMounted(
       userSkills: withFiles.desk.skills,
       workflows: withFiles.desk.workflows,
       mcpServers: withFiles.desk.mcpServers,
+      vault: withFiles.desk.vault,
       mcpUserHosts: withFiles.desk.mcpUserHosts,
       domain: withFiles.desk.domain,
       calcs: pack.calcs(withFiles.desk.domain),
@@ -612,12 +660,15 @@ async function draftSpeakMounted(
       mcp: adapters.mcp ?? httpMcpTransport(),
       now,
       userText,
-      attachments: attachments.filter((item) => item.media === "application/pdf"),
+      attachments: config ? [] : attachments.filter((item) => item.media === "application/pdf"),
       history,
       complete: chat,
       jev: productJev(),
       tokensToday,
       tokenCap,
+      ...(quota.unattendedBudgetYen !== undefined
+        ? { unattended: true, budget: { model: UNATTENDED_MODEL, yen: quota.unattendedBudgetYen } }
+        : {}),
       onTool: (event) => {
         if (event.status !== "running") tools.push(event);
         adapters.onTool?.(event);
@@ -639,10 +690,11 @@ async function draftSpeakMounted(
       ),
       utterance || "（添付のみ）",
       answer,
-      { task: "考えています", tools, tokensUsed }
+      { task: "考えています", tools, tokensUsed, usage: turn.usage, budgetStopped: turn.budgetStopped === true, timeStopped: turn.timeStopped === true }
     );
   } catch (error) {
     const stopText = aiStopText(error);
+    if (!stopText) console.error("[fudo] turn failed", error);
     const text = stopText ?? MODEL_ERROR_TEXT;
     return finishSpeak(
       appendExchange(withFiles, utterance || "（添付のみ）", text, now, lineMeta, [], [], loadChatConfig(process.env, model)?.model),
@@ -652,7 +704,8 @@ async function draftSpeakMounted(
         task: stopText ? "止めました" : "接続に失敗しました",
         tools: [],
         // 失敗前に vision 等で課金済みなら加算する
-        tokensUsed
+        tokensUsed,
+        failed: true
       }
     );
   }
@@ -672,6 +725,10 @@ async function finishSpeak(
     tools: ToolProgress[];
     tokensUsed: number;
     rejected?: DraftSpeak["rejected"];
+    usage?: TokenUsage;
+    budgetStopped?: boolean;
+    timeStopped?: boolean;
+    failed?: boolean;
   }
 ): Promise<DraftSpeak> {
   const titled = await autoTitleIfNeeded(session, userText, assistantText);
@@ -681,7 +738,11 @@ async function finishSpeak(
     tokens: chunks(assistantText),
     next: titled.session,
     rejected: parts.rejected ?? null,
-    tokensUsed: parts.tokensUsed + titled.tokens
+    tokensUsed: parts.tokensUsed + titled.tokens,
+    ...(parts.usage ? { usage: parts.usage } : {}),
+    ...(parts.budgetStopped ? { budgetStopped: true } : {}),
+    ...(parts.timeStopped ? { timeStopped: true } : {}),
+    ...(parts.failed ? { failed: true } : {})
   };
 }
 
@@ -732,6 +793,7 @@ function applyTurn(session: Session, turn: Awaited<ReturnType<typeof runLiveTurn
       pendingPlan: planPending ? (turn.pendingPlan ?? session.desk.pendingPlan) : null,
       pendingDelete: planPending ? turn.pendingDelete : null,
       pendingMcp: planPending ? turn.pendingMcp : null,
+      pendingWorkflow: planPending ? turn.pendingWorkflow ?? null : null,
       pendingAgentWrite: planPending ? turn.pendingAgentWrite : null,
       pendingBrowserHandoff: turn.pendingBrowserHandoff,
       ...(turn.domain !== undefined ? { domain: turn.domain } : {})
@@ -870,6 +932,7 @@ async function completeBrowserHandoffMounted(
       workflows: cleared.desk.workflows,
       mcpServers: cleared.desk.mcpServers,
       mcpUserHosts: cleared.desk.mcpUserHosts,
+      vault: cleared.desk.vault,
       domain: cleared.desk.domain,
       calcs: domainPack().calcs(cleared.desk.domain),
       jobs: deskJobs(cleared.desk),
@@ -899,6 +962,7 @@ async function completeBrowserHandoffMounted(
     });
   } catch (error) {
     const stopText = aiStopText(error);
+    if (!stopText) console.error("[fudo] turn failed", error);
     const text = stopText ?? MODEL_ERROR_TEXT;
     return {
       task: stopText ? "止めました" : "接続に失敗しました",
@@ -1178,6 +1242,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     pendingPlan: string | null;
     pendingDelete: { kind: string; id: string } | null;
     pendingMcp: unknown;
+    pendingWorkflow: unknown;
     pendingBrowserHandoff: {
       reason: string;
       task?: string;
@@ -1188,6 +1253,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     mcpServers: unknown;
     mcpCatalog: unknown;
     mcpUserHosts: string[];
+    vaultSites?: { origin: string; account?: string }[];
     mcpHostAllow: string[];
     cliAllow: string[];
     notes: unknown;
@@ -1231,6 +1297,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     pendingPlan: hitl?.pendingPlan ?? null,
     pendingDelete: hitl?.pendingDelete ?? null,
     pendingMcp: hitl?.pendingMcp ?? null,
+    pendingWorkflow: hitl?.pendingWorkflow ? { op: hitl.pendingWorkflow.op, id: hitl.pendingWorkflow.workflow.id } : null,
     pendingAgentWrite: hitl?.pendingAgentWrite ?? null,
     pendingBrowserHandoff: active?.browserHandoff ?? null,
     mcpServers: snap.mcpServers ?? [],
@@ -1238,6 +1305,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     agentCatalog: (snap as { agentCatalog?: unknown }).agentCatalog ?? [],
     agentAllow: (snap as { agentAllow?: unknown }).agentAllow ?? [],
     mcpUserHosts: snap.mcpUserHosts ?? [],
+    vaultSites: snap.vaultSites ?? [],
     mcpHostAllow: snap.mcpHostAllow ?? [],
     cliAllow: snap.cliAllow ?? [],
     notes: snap.notes,

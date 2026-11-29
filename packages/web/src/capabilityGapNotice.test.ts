@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   capabilityGapCopy,
   capabilityGapSignature,
+  readyCapabilities,
   readDismissedCapabilityGaps,
   writeDismissedCapabilityGaps
 } from "./capabilityGapNotice";
@@ -23,6 +24,17 @@ describe("capabilityGapNotice", () => {
     expect(capabilityGapCopy({ label: "GitHub リポジトリ連携", missing: ["FUDO_AGENT_REPOS"] }).title).toBe(
       "GitHub リポジトリ連携を利用するには環境変数の設定が必要です"
     );
+  });
+
+  it("不足に無い能力だけを、カタログの順で残す", () => {
+    const catalog = [
+      { id: "run_agent", label: "Claude Code" },
+      { id: "agent_repos", label: "GitHub リポジトリ連携" },
+      { id: "report_mail", label: "定期実行の報告メール" }
+    ];
+    expect(readyCapabilities(catalog, [{ id: "run_agent" }, { id: "agent_repos" }])).toEqual([
+      { id: "report_mail", label: "定期実行の報告メール" }
+    ]);
   });
 
   it("閉じた印は、足りない名前が変わると別になる", () => {

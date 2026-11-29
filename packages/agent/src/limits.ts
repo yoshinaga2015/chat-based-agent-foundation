@@ -1,6 +1,8 @@
 /** 計画の初期値。環境変数で置き、実測で改める。試験は引数で下げる。 */
 export const DAILY_TOKEN_CAP = 2_000_000;
 export const TURN_LIMIT_MS = 180_000;
+/** 無人のターン。cron で起きた Worker の実時間 15 分の内側に、1 刻み 1 件で収める。 */
+export const UNATTENDED_TURN_LIMIT_MS = 600_000;
 export const TOOL_TIMEOUT_MS = 20_000;
 export const MAX_TOOL_CALLS = 40;
 export const TOOL_RESULT_CHARS = 8_000;

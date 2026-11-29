@@ -8,6 +8,13 @@ export interface UserSkill {
   body: string;
   /** Agent Skills の references/scripts 等。省略可。 */
   files?: Record<string, string>;
+  /**
+   * パック由来のスキルを、このセッションから外した印。
+   * レコードを消すと次の読み込みでパックから戻るので、消さずに残す。
+   */
+  hidden?: boolean;
+  /** 利用者が書き換えた印。無いパック由来の写しは、読み込みのたびにパックの現行版へ戻す。 */
+  edited?: boolean;
 }
 
 export type SkillMaterial = "utterance" | "memo";

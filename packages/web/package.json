@@ -14,6 +14,7 @@
     "agent": "workspace:*",
     "echarts": "^6.1.0",
     "leaflet": "^1.9.4",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
@@ -36,6 +37,7 @@
     "tsx": "^4.20.0",
     "typescript": "catalog:",
     "vite": "^8.3.4",
+    "vite-plugin-static-copy": "^4.1.1",
     "vitest": "catalog:"
   }
 }

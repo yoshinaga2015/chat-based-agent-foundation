@@ -261,6 +261,13 @@ type UiPartBody =
       kind: "draft_preview";
       title?: string;
       body: string;
+    }
+  | {
+      kind: "file";
+      name: string;
+      media: string;
+      byteLength: number;
+      href: string;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -268,7 +275,7 @@ export type UiPart = UiPartBody & UiPartMeta;
 export type PickItem = Extract<UiPart, { kind: "picks" }>["items"][number];
 export type PlaceItem = Extract<UiPart, { kind: "place_list" }>["items"][number];
 
-export type Pane = "chat" | "kanban" | "ability";
+export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings";
 
 export interface ThreadLine {
   role: "user" | "assistant";
@@ -368,8 +375,10 @@ export interface ProductView {
   activeSpeak?: ActiveSpeak | null;
   /** 書類の置き場（R2）がある配備だけ true。 */
   documentsEnabled?: boolean;
-  /** 設定が足りずに使えない能力。値は出さず、足りない名前だけ。 */
+  /** 設定が足りずに使えない能力。設定ページに出す。値は出さず、足りない名前だけ。 */
   capabilityGaps?: { id: string; label: string; missing: string[] }[];
+  /** 保存済みサイト。ユーザーIDは出す。パスワードは返さない。 */
+  vaultSites?: { origin: string; account?: string }[];
   lines: ThreadLine[];
   cards: CardView[];
   skills: SkillView[];
@@ -381,6 +390,7 @@ export interface ProductView {
   pendingPlan: string | null;
   pendingDelete: { kind: string; id: string } | null;
   pendingMcp: { op: string; id?: string; server?: { id: string; name: string; url: string } } | null;
+  pendingWorkflow: { op: "create" | "resume"; id: string } | null;
   pendingAgentWrite: {
     runId: string;
     agent: string;

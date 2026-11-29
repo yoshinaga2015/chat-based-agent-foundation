@@ -19,7 +19,7 @@ export const HITL_CATALOG: {
   {
     kind: "plan",
     job: "確認して実行する",
-    note: "pendingPlan / pendingDelete / pendingMcp / pendingAgentWrite。縦積み HITL。スレッド単位。承認は /api/plan（threadId）。外部エージェントは書き戻す前に差分を出す。"
+    note: "pendingPlan / pendingDelete / pendingMcp / pendingWorkflow / pendingAgentWrite。縦積み HITL。スレッド単位。承認は /api/plan（threadId）。外部エージェントは書き戻す前に差分を出す。"
   },
   {
     kind: "browser_handoff",
@@ -32,18 +32,21 @@ export function PlanHitlBanner(props: {
   pendingPlan: string | null;
   pendingDelete: ProductView["pendingDelete"];
   pendingMcp: ProductView["pendingMcp"];
+  pendingWorkflow: ProductView["pendingWorkflow"];
   pendingAgentWrite?: ProductView["pendingAgentWrite"];
   onPlan: (decision: "approve" | "reject") => void;
 }): ReactNode {
   const agent = props.pendingAgentWrite;
-  if (agent && !props.pendingDelete && !props.pendingMcp) {
+  if (agent && !props.pendingDelete && !props.pendingMcp && !props.pendingWorkflow) {
     return <AgentWriteHitl agent={agent} onPlan={props.onPlan} />;
   }
   const title = props.pendingDelete
     ? "削除の承認待ち"
     : props.pendingMcp
       ? "MCP 設定の承認待ち"
-      : "実行計画の承認待ち";
+      : props.pendingWorkflow
+        ? "定期実行の承認待ち"
+        : "実行計画の承認待ち";
   const body = props.pendingPlan?.trim() || "本文なし";
   // 長文を Kumo Banner description＋横並び Action に載せない（handoff と同系の縦積み）。
   return (

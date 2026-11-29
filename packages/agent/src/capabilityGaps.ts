@@ -1,6 +1,6 @@
 /** 設定が足りずに使えない能力。値は出さず、足りない名前だけ。 */
 
-export type CapabilityGapId = "run_agent" | "agent_repos";
+export type CapabilityGapId = "run_agent" | "agent_repos" | "report_mail";
 
 export interface CapabilityGap {
   id: CapabilityGapId;
@@ -11,8 +11,25 @@ export interface CapabilityGap {
 
 const LABELS: Record<CapabilityGapId, string> = {
   run_agent: "Claude Code",
-  agent_repos: "GitHub リポジトリ連携"
+  agent_repos: "GitHub リポジトリ連携",
+  report_mail: "定期実行の報告メール"
 };
+
+/** 設定ページで表示する補足。画面からは編集できないため、変更先の環境変数も示す。 */
+const DETAILS: Record<CapabilityGapId, string> = {
+  run_agent: "環境変数（ANTHROPIC_API_KEY・FUDO_CONTAINERS）で変更できます。",
+  agent_repos: "環境変数（GITHUB_APP_*・FUDO_AGENT_REPOS）で変更できます。",
+  report_mail: "実行完了時にメールで通知します。環境変数（FUDO_OWNER_EMAIL・FUDO_GMAIL_*）で変更できます。"
+};
+
+/** 配備で決まる能力。足りないものも、そろっているものも、この順で画面に出す。 */
+export function capabilityCatalog(): { id: CapabilityGapId; label: string; detail: string }[] {
+  return (Object.keys(LABELS) as CapabilityGapId[]).map((id) => ({
+    id,
+    label: LABELS[id],
+    detail: DETAILS[id]
+  }));
+}
 
 /**
  * Worker / 手元の env から、足りない設定を列挙する。
@@ -43,6 +60,12 @@ export function capabilityGapsFromEnv(
   if (repos.length === 0) repoMissing.push("FUDO_AGENT_REPOS");
   if (repoMissing.length > 0) {
     gaps.push({ id: "agent_repos", label: LABELS.agent_repos, missing: repoMissing });
+  }
+
+  const mailMissing = ["FUDO_OWNER_EMAIL", "FUDO_GMAIL_CLIENT_ID", "FUDO_GMAIL_CLIENT_SECRET", "FUDO_GMAIL_REFRESH_TOKEN"]
+    .filter((name) => !env[name]?.trim());
+  if (mailMissing.length > 0) {
+    gaps.push({ id: "report_mail", label: LABELS.report_mail, missing: mailMissing });
   }
 
   return gaps;

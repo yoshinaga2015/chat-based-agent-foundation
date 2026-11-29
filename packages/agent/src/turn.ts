@@ -1,5 +1,6 @@
 // 1ターン。書き込みは末尾まで保留し、割り込みは捨て、時間切れは検証済みだけ確定する。
-import { domainPack, type DomainRecordOp } from "./domain";
+import { domainPack, type DomainCommitContext, type DomainReadPage, type DomainRecordOp } from "./domain";
+import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from "./vault";
 import { numberTokens } from "./grounding";
 import { reviewAnswer } from "./answer";
 import { FINAL_REPORT_NUDGE, pickFinalReply } from "./finalizeReply";
@@ -23,6 +24,7 @@ import {
   TOOL_RESULT_CHARS,
   TOOL_TIMEOUT_MS,
   TURN_LIMIT_MS,
+  UNATTENDED_TURN_LIMIT_MS,
   WEB_SEARCH_PER_TURN
 } from "./limits";
 import { buildResearchPersistGuidance, hostnameOf } from "./researchGuidance";
@@ -47,7 +49,7 @@ import {
   skillPackageFromLegacy,
   type SkillPackage
 } from "./agentSkills";
-import { BUNDLED_SKILL_PACKAGES, bundledSkillShelf } from "./bundledSkills";
+import { installedSkillPackages, materializeSkills, visibleSkills } from "./bundledSkills";
 import { normalizeSkillFiles, saveUserSkill, type UserSkill } from "./skills";
 import { runCode } from "./sandbox";
 import { enrichSearchHitsWithOg } from "./ogEnrich";
@@ -72,6 +74,8 @@ import {
 import { agentAllowFromEnv } from "./agentCatalog";
 import { runAgentTool, type AgentHost, type PendingAgentWrite } from "./runAgent";
 import type { Workflow } from "./workflow";
+import { addUsage, costYen, ZERO_USAGE, type TokenUsage } from "./pricing";
+import { scheduleTaskTool, setTaskEnabledTool, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
 import { runAgentToolDef, systemPrompt, toolDefs } from "./toolDefs";
 import { beginToolProgress, finishToolProgress, type ToolProgress } from "./activity";
 import { resolvePlaces } from "./places";
@@ -158,6 +162,8 @@ export interface TurnResult {
   pendingDelete: PendingDelete | null;
   /** 承認後に適用する MCP 設定変更（チャット HITL）。 */
   pendingMcp: PendingMcp | null;
+  /** 承認後に登録・再開する定期実行。 */
+  pendingWorkflow?: PendingWorkflow | null;
   /** 承認後に実行する外部エージェント書き込み。 */
   pendingAgentWrite: PendingAgentWrite | null;
   /** ユーザーがブラウザを操作中（Live View）。セッションは close しない。 */
@@ -168,6 +174,12 @@ export interface TurnResult {
   domain?: unknown;
   /** 当ターンでプロバイダが報告したトークン合計。 */
   tokensUsed: number;
+  /** 入力と出力の内訳。内訳のない応答は出力として数える。 */
+  usage?: TokenUsage;
+  /** 費用の予算に届いて止めた。 */
+  budgetStopped?: boolean;
+  /** 時間の上限に届いて止めた。 */
+  timeStopped?: boolean;
 }
 
 export interface TurnInput {
@@ -214,6 +226,8 @@ export interface TurnInput {
   /** ワークフロー一覧（削除対象の照合と画面状態）。 */
   workflows?: readonly Workflow[];
   mcpServers?: readonly McpServer[];
+  /** 封じたログイン情報。browser_login だけが開け、結果には値を出さない。 */
+  vault?: readonly import("./vault").SealedVaultLogin[];
   mcpHostAllow?: readonly string[];
   mcpUserHosts?: readonly string[];
   cliAllow?: readonly string[];
@@ -230,7 +244,32 @@ export interface TurnInput {
 export type LiveTurnInput = Omit<TurnInput, "steps"> & {
   complete: ChatComplete;
   onTool?: (event: ToolProgress) => void;
+  /** 利用者のいないターン。外へ届く操作、承認が要る操作、利用者に渡す操作を外す。 */
+  unattended?: boolean;
+  /** 応答のたびに費用を積み、届いたら止める。model は単価の表にあるものだけ。 */
+  budget?: { model: string; yen: number };
 };
+
+/** 無人のターンで呼べないツール。 */
+export const UNATTENDED_DENIED_TOOLS: ReadonlySet<string> = new Set([
+  "propose_plan",
+  "delete_item",
+  "mcp_list_tools",
+  "mcp_call",
+  "mcp_configure",
+  "run_agent",
+  "run_code",
+  "run_cli",
+  "browser_request_handoff",
+  "delegate_tasks",
+  "schedule_task",
+  "set_task_enabled"
+]);
+
+export const BUDGET_STOP_TEXT = "費用の上限で止めました。";
+export const TIME_STOP_TEXT = "時間の上限で止めました。";
+
+const UNATTENDED_SYSTEM = "【無人の実行】利用者はいない。質問しない。確認を求めない。頼みごとの範囲だけを行い、結果を短く報告する。";
 
 interface Draft {
   ledger: Ledger;
@@ -239,6 +278,7 @@ interface Draft {
   planText: string | null;
   pendingDelete: PendingDelete | null;
   pendingMcp: PendingMcp | null;
+  pendingWorkflow: PendingWorkflow | null;
   pendingAgentWrite: PendingAgentWrite | null;
   pendingBrowserHandoff: PendingBrowserHandoff | null;
   urls: string[];
@@ -259,6 +299,8 @@ interface Draft {
   delegates: number;
   browserActs: number;
   browserOpened: boolean;
+  /** このターンで保管庫から入れた文字列。モデルへ返す文から除く。 */
+  vaultTyped: string[];
   /** このターンで到達不能（timeout/522/ERR_）を一度でも見た。handoff ではなく本文案内。 */
   browserUnreachable: boolean;
   board: Board;
@@ -272,13 +314,20 @@ interface Draft {
   openedBoard: Board;
   openedSkills: Readonly<Record<string, UserSkill>>;
   domainOps: DomainRecordOp[];
+  /** browser_fetch と browser_snapshot で読んだ本文。上限は READ_PAGES_MAX。 */
+  pages: DomainReadPage[];
+  usage: TokenUsage;
+  budgetStopped: boolean;
+  timeStopped: boolean;
 }
 
 export function runTurn(input: TurnInput): TurnResult {
   const cap = input.tokenCap !== undefined ? input.tokenCap : DAILY_TOKEN_CAP;
   const openedBoard = input.board ?? emptyBoard();
   const openedSkills = input.userSkills ?? {};
-  if (cap != null && (input.tokensToday ?? 0) >= cap) return cappedTurn(input, openedBoard, openedSkills);
+  if (cap != null && (input.tokensToday ?? 0) >= cap) {
+    return cappedTurn(input, openedBoard, storedSkills(input, openedSkills));
+  }
 
   const draft: Draft = openDraft(input, openedBoard, openedSkills);
   const maxCalls = input.maxToolCalls ?? MAX_TOOL_CALLS;
@@ -309,13 +358,20 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
   const cap = input.tokenCap !== undefined ? input.tokenCap : DAILY_TOKEN_CAP;
   const openedBoard = input.board ?? emptyBoard();
   const openedSkills = input.userSkills ?? {};
-  if (cap != null && (input.tokensToday ?? 0) >= cap) return cappedTurn(input, openedBoard, openedSkills);
+  if (cap != null && (input.tokensToday ?? 0) >= cap) {
+    return cappedTurn(input, openedBoard, storedSkills(input, openedSkills));
+  }
 
   const draft = openDraft(input, openedBoard, openedSkills);
   try {
     const maxCalls = input.maxToolCalls ?? MAX_TOOL_CALLS;
     const started = Date.now();
-    const timedOut = () => (input.elapsedMs ?? Date.now() - started) >= TURN_LIMIT_MS;
+    const limitMs = input.unattended ? UNATTENDED_TURN_LIMIT_MS : TURN_LIMIT_MS;
+    const timedOut = () => (input.elapsedMs ?? Date.now() - started) >= limitMs;
+    const timeStop = (tokens: number) => {
+      draft.timeStopped = true;
+      return closeTurn(input, draft, "timeout", input.unattended ? TIME_STOP_TEXT : "", tokens);
+    };
     let tools = toolDefs(input.registries ?? { calcs: new Set(), jobs: new Set() });
     if (input.agentHost) {
       const catalog = await input.agentHost.workspaces();
@@ -326,20 +382,30 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
     if ((input.delegateDepth ?? 0) > 0) {
       tools = tools.filter((def) => isDelegateAllowedTool(def.function.name));
     }
+    if (input.unattended) {
+      tools = tools.filter((def) => !UNATTENDED_DENIED_TOOLS.has(def.function.name));
+    }
+    if (input.budget && costYen(input.budget.model, ZERO_USAGE) === null) {
+      throw new Error(`unpriced model for budget: ${input.budget.model}`);
+    }
+    const system = [input.system ?? systemPrompt(), ...(input.unattended ? [UNATTENDED_SYSTEM] : []), worldBrief(input, draft)];
     const messages: ChatMessage[] = [
-      { role: "system", content: `${input.system ?? systemPrompt()}\n\n${worldBrief(input, draft)}` },
+      { role: "system", content: system.join("\n\n") },
       ...(input.history ?? []),
       { role: "user", content: userContentWithAttachments(input.userText, input.attachments ?? []) }
     ];
     let calls = 0;
     let tokensUsed = 0;
 
-    if (timedOut()) return closeTurn(input, draft, "timeout", "", tokensUsed);
+    if (timedOut()) return timeStop(tokensUsed);
 
     while (calls < maxCalls) {
-      if (timedOut()) return closeTurn(input, draft, "timeout", "", tokensUsed);
+      if (timedOut()) return timeStop(tokensUsed);
       const completion = await input.complete({ messages, tools });
       tokensUsed += Math.max(0, completion.tokens ?? 0);
+      if (overBudget(input, draft, completion)) {
+        return closeTurn(input, draft, "timeout", BUDGET_STOP_TEXT, tokensUsed);
+      }
       if (completion.toolCalls.length > 0) {
         const assistant: ChatMessage = {
           role: "assistant",
@@ -348,7 +414,8 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
         };
         messages.push(assistant);
         for (const toolCall of completion.toolCalls) {
-          if (calls >= maxCalls || timedOut()) return closeTurn(input, draft, "timeout", "", tokensUsed);
+          if (timedOut()) return timeStop(tokensUsed);
+          if (calls >= maxCalls) return closeTurn(input, draft, "timeout", "", tokensUsed);
           calls += 1;
           const parsed = parseToolCall(toolCall);
           const progress = beginToolProgress(parsed.name, parsed.args, draft.mcpServers);
@@ -406,6 +473,16 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
   }
 }
 
+/** 応答の費用を積み、予算に届いたら true。 */
+function overBudget(input: LiveTurnInput, draft: Draft, completion: { tokens: number; usage?: TokenUsage }): boolean {
+  draft.usage = addUsage(draft.usage, completion.usage ?? { input: 0, output: Math.max(0, completion.tokens ?? 0) });
+  if (!input.budget) return false;
+  const spent = costYen(input.budget.model, draft.usage) ?? Number.POSITIVE_INFINITY;
+  if (spent < input.budget.yen) return false;
+  draft.budgetStopped = true;
+  return true;
+}
+
 async function ensureUserFacingReply(
   input: LiveTurnInput,
   messages: ChatMessage[],
@@ -420,10 +497,20 @@ async function ensureUserFacingReply(
   messages.push({ role: "user", content: FINAL_REPORT_NUDGE });
   const recovery = await input.complete({ messages, tools: [] });
   const nextTokens = tokensUsed + Math.max(0, recovery.tokens ?? 0);
+  overBudget(input, draft, recovery);
   const recovered = (recovery.content ?? "").trim();
   if (recovered) return { text: recovered, tokensUsed: nextTokens };
   return { text: pickFinalReply("", draft.toolLog), tokensUsed: nextTokens };
 }
+
+/** 出典の突き合わせに残す本文。1ターンの精読と操作の上限に合わせる。 */
+const READ_PAGES_MAX = 24;
+const READ_PAGE_CHARS = 60_000;
+const FIND_TERMS_MAX = 4;
+const FIND_HITS_PER_TERM = 6;
+const FIND_HITS_TOTAL = 10;
+const FIND_BEFORE = 200;
+const FIND_AFTER = 300;
 
 const BROWSER_PREVIEW_TOOLS = new Set([
   "browser_navigate",
@@ -461,7 +548,15 @@ async function browserLiveViewAfter(
   return url || undefined;
 }
 
+function storedSkills(
+  input: TurnInput | LiveTurnInput,
+  openedSkills: Readonly<Record<string, UserSkill>>
+): Record<string, UserSkill> {
+  return materializeSkills({ ...copyShelf(input.skills), ...openedSkills });
+}
+
 function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedSkills: Readonly<Record<string, UserSkill>>): Draft {
+  const skills = storedSkills(input, openedSkills);
   return {
     ledger: input.ledger,
     ops: [],
@@ -469,6 +564,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     planText: null,
     pendingDelete: null,
     pendingMcp: null,
+    pendingWorkflow: null,
     pendingAgentWrite: null,
     pendingBrowserHandoff: input.pendingBrowserHandoff ?? null,
     urls: [],
@@ -487,17 +583,22 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     delegates: 0,
     browserActs: 0,
     browserOpened: input.browserOpened === true || Boolean(input.pendingBrowserHandoff),
+    vaultTyped: [],
     browserUnreachable: false,
     board: openedBoard,
-    skills: { ...bundledSkillShelf(), ...copyShelf(input.skills), ...openedSkills },
-    skillPackages: buildSkillPackages(copyShelf(input.skills), openedSkills),
+    skills,
+    skillPackages: buildSkillPackages(skills),
     workflows: [...(input.workflows ?? [])],
     mcpServers: [...(input.mcpServers ?? [])],
     mcpUserHosts: [...(input.mcpUserHosts ?? [])],
     codeMarks: [],
     openedBoard,
     openedSkills,
-    domainOps: []
+    domainOps: [],
+    pages: [],
+    usage: ZERO_USAGE,
+    budgetStopped: false,
+    timeStopped: false
   };
 }
 
@@ -549,7 +650,7 @@ function worldBrief(input: LiveTurnInput, draft: Draft): string {
     .filter(([, note]) => note.deletedAt === null)
     .map(([id, note]) => `${id}「${note.title || "無題"}」`);
   const memos = [...draft.ledger.memos.keys()].map((id) => id);
-  const flows = draft.workflows.map((flow) => `${flow.id}「${flow.name}」`);
+  const flows = draft.workflows.map((flow) => workflowBriefLine(flow, input.now));
   const jobs = input.jobs ? [...input.jobs.keys()] : [];
   const lines = [
     "【現在の画面状態】",
@@ -558,9 +659,10 @@ function worldBrief(input: LiveTurnInput, draft: Draft): string {
     `メモ: ${memos.length > 0 ? memos.join("、") : "なし"}`,
     `カンバン: ${cards.length > 0 ? cards.join("、") : "空"}`,
     `スキル: ${skillLines.length > 0 ? skillLines.join("、") : "なし"}`,
-    `ワークフロー（削除できる自動化）: ${flows.length > 0 ? flows.join("、") : "なし"}`,
+    `ワークフロー（定期実行を含む。削除できる自動化）: ${flows.length > 0 ? flows.join("、") : "なし"}`,
     `登録ジョブ（削除不可・起動のみ）: ${jobs.length > 0 ? jobs.join("、") : "なし"}`,
-    "時計は日付を進める操作であり、削除対象ではない。"
+    "時計は日付を進める操作であり、削除対象ではない。",
+    ...(domainPack().brief?.(input.domain) ?? [])
   ];
   if (draft.pendingBrowserHandoff) {
     lines.push(
@@ -642,7 +744,10 @@ function closeTurn(
     mcpServers: draft.mcpServers,
     domain: input.domain,
     tokensUsed,
-    uiParts
+    uiParts,
+    usage: draft.usage,
+    budgetStopped: draft.budgetStopped,
+    timeStopped: draft.timeStopped
   };
   if (how === "interrupt") {
     return {
@@ -686,7 +791,7 @@ function closeTurn(
   }
   const records = domainPack().records;
   const domainCommit = records && draft.domainOps.length > 0
-    ? records.commit(input.domain, draft.domainOps, input.ledger.planPending)
+    ? records.commit(input.domain, draft.domainOps, input.ledger.planPending, commitContext(input, draft))
     : null;
   if (domainCommit && !domainCommit.ok) {
     return {
@@ -741,13 +846,17 @@ function closeTurn(
     pendingPlan: planPending ? draft.planText : null,
     pendingDelete: planPending ? draft.pendingDelete : null,
     pendingMcp: planPending ? draft.pendingMcp : null,
+    pendingWorkflow: planPending ? draft.pendingWorkflow : null,
     pendingAgentWrite: planPending ? draft.pendingAgentWrite : null,
     pendingBrowserHandoff: handoff,
     workflows: draft.workflows,
     mcpServers: draft.mcpServers,
     domain: committed.ok && domainCommit?.ok ? domainCommit.state : input.domain,
     tokensUsed,
-    uiParts
+    uiParts,
+    usage: draft.usage,
+    budgetStopped: draft.budgetStopped,
+    timeStopped: draft.timeStopped
   };
 }
 
@@ -766,6 +875,7 @@ async function runToolMaybeAsync(input: TurnInput, draft: Draft, call: ToolCall)
     call.name === "browser_snapshot" ||
     call.name === "browser_click" ||
     call.name === "browser_type" ||
+    call.name === "browser_login" ||
     call.name === "browser_scroll" ||
     call.name === "browser_select" ||
     call.name === "browser_close" ||
@@ -842,7 +952,7 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
     return { ok: false, reason: "timeout", detail: { constraint: "ツール1回は20秒" } };
   }
   if (call.name === "write_records") return stageWrites(input, draft, call.args);
-  if (call.name === "read_records") return readRecords(draft, call.args);
+  if (call.name === "read_records") return readRecords(input, draft, call.args);
   if (call.name === "activate_skill") return activateSkill(draft, call.args);
   if (call.name === "read_skill_resource") return readSkill(draft, call.args);
   if (call.name === "write_skill_resource") return writeSkillResource(draft, call.args);
@@ -889,6 +999,7 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
     call.name === "browser_snapshot" ||
     call.name === "browser_click" ||
     call.name === "browser_type" ||
+    call.name === "browser_login" ||
     call.name === "browser_scroll" ||
     call.name === "browser_select" ||
     call.name === "browser_close" ||
@@ -917,7 +1028,18 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   if (call.name === "mcp_configure") {
     return mcpConfigureTool(mcpCliState(input, draft), draft, call.args);
   }
+  if (call.name === "schedule_task") return scheduleTaskTool(scheduleState(input, draft), draft, call.args);
+  if (call.name === "set_task_enabled") return setTaskEnabledTool(scheduleState(input, draft), draft, call.args);
   return { ok: false, reason: "unknown_tool", detail: { name: call.name } };
+}
+
+function scheduleState(input: TurnInput, draft: Draft) {
+  return {
+    planPending: input.ledger.planPending,
+    registries: input.registries ?? { calcs: new Set<string>(), jobs: new Set<string>() },
+    skillNames: new Set(Object.keys(draft.skillPackages)),
+    now: input.now
+  };
 }
 
 function stageWrites(input: TurnInput, draft: Draft, args: unknown): unknown {
@@ -933,7 +1055,7 @@ function stageWrites(input: TurnInput, draft: Draft, args: unknown): unknown {
   const checked = commitWrites(input.ledger, notes, input.now);
   if (!checked.ok) return rejectWrites(draft, checked);
   if (domainOps.length > 0 && records) {
-    const domainChecked = records.commit(input.domain, domainOps, input.ledger.planPending);
+    const domainChecked = records.commit(input.domain, domainOps, input.ledger.planPending, commitContext(input, draft));
     if (!domainChecked.ok) return rejectWrites(draft, domainChecked);
   }
   draft.rejected = null;
@@ -1054,6 +1176,46 @@ function deleteItem(input: TurnInput, draft: Draft, args: unknown): unknown {
   return holdPendingDelete(input, draft, pending);
 }
 
+function commitContext(input: { now: number }, draft: Draft): DomainCommitContext {
+  return { now: input.now, pages: draft.pages };
+}
+
+function rememberPage(draft: Draft, urls: readonly string[], text: string): void {
+  if (!text) return;
+  const body = text.slice(0, READ_PAGE_CHARS);
+  for (const url of new Set(urls)) {
+    if (url) draft.pages.push({ url, text: body });
+  }
+  if (draft.pages.length > READ_PAGES_MAX) draft.pages.splice(0, draft.pages.length - READ_PAGES_MAX);
+}
+
+function packFetchCap(url: string): number | undefined {
+  const caps = domainPack().fetchHostCaps;
+  const host = hostnameOf(url);
+  if (!caps || !host) return undefined;
+  const key = Object.keys(caps).find((name) => host === name || host.endsWith(`.${name}`));
+  return key === undefined ? undefined : caps[key];
+}
+
+/** browser_fetch の find。語ごとに出現の前後を返す。前の窓と重なる出現は飛ばす。 */
+function findInPage(markdown: string, args: unknown): { term: string; hits: string[] }[] {
+  const raw = args && typeof args === "object" && "find" in args && Array.isArray(args.find) ? args.find : [];
+  const terms = raw.filter((term): term is string => typeof term === "string" && term.trim().length > 0 && term.length <= 40).slice(0, FIND_TERMS_MAX);
+  let budget = FIND_HITS_TOTAL;
+  return terms.map((term) => {
+    const hits: string[] = [];
+    let from = 0;
+    while (budget > 0 && hits.length < FIND_HITS_PER_TERM) {
+      const at = markdown.indexOf(term, from);
+      if (at < 0) break;
+      hits.push(markdown.slice(Math.max(0, at - FIND_BEFORE), at + FIND_AFTER));
+      budget -= 1;
+      from = at + FIND_AFTER;
+    }
+    return { term, hits };
+  });
+}
+
 function rejectWrites(draft: Draft, rejected: Extract<CommitResult, { ok: false }>): Extract<CommitResult, { ok: false }> {
   draft.ops = [];
   draft.domainOps = [];
@@ -1074,7 +1236,8 @@ function writeOps(args: unknown): { notes: WriteOp[]; domainOps: DomainRecordOp[
     const fields = "fields" in raw && raw.fields && typeof raw.fields === "object" ? raw.fields as Record<string, unknown> : undefined;
     if (typeof kind === "string" && domainKinds.includes(kind)) {
       if (!fields) return null;
-      domainOps.push({ kind, id, fields: { ...fields } });
+      const create = "create" in raw && raw.create === true;
+      domainOps.push({ kind, id, fields: { ...fields }, ...(create ? { create: true } : {}) });
       continue;
     }
     if (kind !== "note" && kind !== "thread_memo") return null;
@@ -1086,14 +1249,22 @@ function writeOps(args: unknown): { notes: WriteOp[]; domainOps: DomainRecordOp[
   return { notes, domainOps };
 }
 
-function readRecords(draft: Draft, args: unknown): unknown {
+function readRecords(input: TurnInput, draft: Draft, args: unknown): unknown {
   if (!args || typeof args !== "object" || !("kind" in args)) {
     return { ok: false, reason: "invalid_value", detail: { constraint: "kind が要る" } };
   }
   const kind = args.kind;
   const id = "id" in args && typeof args.id === "string" ? args.id : undefined;
+  const records = domainPack().records;
+  if (typeof kind === "string" && records?.read && records.kinds.includes(kind)) {
+    const staged = draft.domainOps.length > 0 ? records.commit(input.domain, draft.domainOps, false, commitContext(input, draft)) : null;
+    if (staged && !staged.ok) return staged;
+    const result = records.read(staged ? staged.state : input.domain, kind, id);
+    rememberNumbers(result, draft.sources);
+    return cut(result);
+  }
   if (kind !== "note" && kind !== "thread_memo") {
-    return { ok: false, reason: "field_unknown", detail: { editable: ["note", "thread_memo"] } };
+    return { ok: false, reason: "field_unknown", detail: { editable: readableKinds() } };
   }
   if (!id) {
     const ids = kind === "note"
@@ -1111,6 +1282,11 @@ function readRecords(draft: Draft, args: unknown): unknown {
   const memo = draft.ledger.memos.get(id);
   if (!memo) return { ok: false, reason: "record_not_found", detail: { id } };
   return cut({ ok: true, record: { id, memo_body: memo.body, version: memo.version }, editable: fieldCatalog("thread_memo") });
+}
+
+function readableKinds(): string[] {
+  const records = domainPack().records;
+  return ["note", "thread_memo", ...(records?.read ? records.kinds : [])];
 }
 
 function copyShelf(skills: Readonly<Record<string, SkillDoc>> | undefined): Record<string, UserSkill> {
@@ -1131,14 +1307,15 @@ function skillPackageOf(draft: Draft, name: string): SkillPackage | undefined {
   return draft.skillPackages[name];
 }
 
-function buildSkillPackages(
-  shelf: Record<string, UserSkill>,
-  opened: Readonly<Record<string, UserSkill>>
-): Record<string, SkillPackage> {
-  const packages: Record<string, SkillPackage> = { ...BUNDLED_SKILL_PACKAGES };
-  for (const skill of Object.values({ ...shelf, ...opened })) {
+function buildSkillPackages(skills: Readonly<Record<string, UserSkill>>): Record<string, SkillPackage> {
+  const visible = visibleSkills(skills);
+  const packages: Record<string, SkillPackage> = { ...installedSkillPackages() };
+  for (const skill of Object.values(visible)) {
     // ユーザー／エージェント編集を優先。同梱の resources は merge で残す。
     packages[skill.name] = mergeSkillPackage(packages[skill.name], skill);
+  }
+  for (const name of Object.keys(packages)) {
+    if (!visible[name]) delete packages[name];
   }
   return packages;
 }
@@ -1194,7 +1371,8 @@ function saveSkill(draft: Draft, args: unknown): unknown {
   };
   const skill: UserSkill = {
     ...saved.skill,
-    ...(Object.keys(mergedFiles).length > 0 ? { files: mergedFiles } : {})
+    ...(Object.keys(mergedFiles).length > 0 ? { files: mergedFiles } : {}),
+    edited: true
   };
   draft.skills = { ...draft.skills, [skill.name]: skill };
   draft.skillPackages = {
@@ -1229,11 +1407,11 @@ function writeSkillResource(draft: Draft, args: unknown): unknown {
     files: { ...pkg!.files }
   };
   const nextFiles = { ...(base.files ?? pkg?.files ?? {}), ...files };
-  const skill: UserSkill = { ...base, name, files: nextFiles };
+  const skill: UserSkill = { ...base, name, files: nextFiles, edited: true };
   draft.skills = { ...draft.skills, [name]: skill };
   draft.skillPackages = {
     ...draft.skillPackages,
-    [name]: mergeSkillPackage(pkg ?? BUNDLED_SKILL_PACKAGES[name], skill)
+    [name]: mergeSkillPackage(pkg ?? installedSkillPackages()[name], skill)
   };
   return { ok: true, accepted: true, name, path: Object.keys(files)[0] };
 }
@@ -1499,7 +1677,8 @@ async function browserFetchAsync(input: TurnInput, draft: Draft, args: unknown):
   const hostGate = assertFetchHost({
     url,
     failedHosts: draft.failedHosts,
-    successByHost: draft.fetchSuccessByHost
+    successByHost: draft.fetchSuccessByHost,
+    maxSuccessPerHost: packFetchCap(url)
   });
   if (!hostGate.ok) {
     return cut({
@@ -1549,6 +1728,8 @@ async function browserFetchAsync(input: TurnInput, draft: Draft, args: unknown):
   draft.urls.push(finalUrl);
   recordFetchSuccess(draft, finalUrl);
   const markdown = typeof outcome.result.markdown === "string" ? outcome.result.markdown : "";
+  rememberPage(draft, [url, outcome.result.url, finalUrl], markdown);
+  const found = findInPage(markdown, args);
   const facts = extractWebFacts(markdown);
   if (facts.length) {
     rememberNumbers(facts, draft.sources);
@@ -1567,6 +1748,7 @@ async function browserFetchAsync(input: TurnInput, draft: Draft, args: unknown):
       ...(outcome.result.truncated ? { truncated: true } : {})
     },
     ...(facts.length ? { facts } : {}),
+    ...(found.length ? { found } : {}),
     guidance: [
       buildResearchPersistGuidance({
         searchesUsed: draft.searches,
@@ -1594,6 +1776,12 @@ async function browserFetchAsync(input: TurnInput, draft: Draft, args: unknown):
 async function browserActAsync(input: TurnInput, draft: Draft, call: ToolCall): Promise<unknown> {
   const allow = input.browserHostAllow ?? browserHostAllowFromEnv(envBag());
   const session = input.browserSession;
+  const emit = (body: unknown) => {
+    if (body && typeof body === "object" && "reason" in body && (body as { reason?: string }).reason === "vault_origin_left") {
+      draft.browserOpened = false;
+    }
+    return cut(scrubSecrets(body, draft.vaultTyped));
+  };
   const guidance =
     "利用許諾や Cookie は ## dialogs の表記をそのまま browser_click（採否はモデル。基盤は文言リストを持たない）。CAPTCHA・ログイン回避はしない。読めない・行き詰まり・ユーザー引き継ぎは browser_request_handoff（close しない）。パスワードをチャットに書かせない。読むだけなら browser_fetch。";
 
@@ -1615,26 +1803,31 @@ async function browserActAsync(input: TurnInput, draft: Draft, call: ToolCall): 
         outcome.detail?.unreachable === true ||
         isBrowserUnreachableConstraint(outcome.detail?.constraint);
       if (unreachable) draft.browserUnreachable = true;
-      return cut({
+      return emit({
         ...outcome,
         guidance: unreachable
-          ? "この実行環境の出口からは開けない。同一 URL を連打しない。browser_request_handoff はするな（共有画面が無く偽の引き継ぎになる）。URL と手順を本文で伝え、必要な数値はチャットで聞いて。"
+          ? "この実行環境の出口からは開けない。同一 URL を連打しない。browser_request_handoff はするな（共有画面がなく偽の引き継ぎになる）。URL と手順を本文で伝え、必要な数値はチャットで聞いて。"
           : guidance
       });
     }
     draft.browserActs += 1;
     draft.browserOpened = true;
     if ("url" in outcome.result) draft.urls.push(outcome.result.url);
-    return cut({ ...outcome, guidance });
+    return emit({ ...outcome, guidance });
   }
   if (call.name === "browser_snapshot") {
     const outcome = await browserSnapshot(draft.browserActs, session, draft.browserOpened, allow);
     if (!outcome.ok) {
       if (outcome.reason === "private_host" || outcome.reason === "host_denied") draft.browserOpened = false;
-      return cut(outcome);
+      return emit(outcome);
     }
     draft.browserActs += 1;
-    return cut({ ...outcome, guidance });
+    if ("text" in outcome.result) {
+      const text = redactSecrets(outcome.result.text, draft.vaultTyped);
+      outcome.result.text = text;
+      rememberPage(draft, [outcome.result.url], text);
+    }
+    return emit({ ...outcome, guidance });
   }
   if (call.name === "browser_click") {
     const args = call.args && typeof call.args === "object" ? (call.args as Record<string, unknown>) : {};
@@ -1651,10 +1844,38 @@ async function browserActAsync(input: TurnInput, draft: Draft, call: ToolCall): 
     );
     if (!outcome.ok) {
       if (outcome.reason === "private_host" || outcome.reason === "host_denied") draft.browserOpened = false;
-      return cut(outcome);
+      return emit(outcome);
     }
     draft.browserActs += 1;
-    return cut({ ...outcome, guidance });
+    return emit({ ...outcome, guidance });
+  }
+  if (call.name === "browser_login") {
+    const args = call.args && typeof call.args === "object" ? (call.args as Record<string, unknown>) : {};
+    const usernameSelector = typeof args.usernameSelector === "string" ? args.usernameSelector : "";
+    const passwordSelector = typeof args.passwordSelector === "string" ? args.passwordSelector : "";
+    if (!usernameSelector || !passwordSelector || !session) {
+      return emit({ ok: false, reason: "vault_selector" });
+    }
+    const shot = await browserSnapshot(draft.browserActs, session, draft.browserOpened, allow);
+    if (!shot.ok) return emit(shot);
+    if (!("url" in shot.result) || typeof shot.result.url !== "string") {
+      return emit({ ok: false, reason: "vault_origin" });
+    }
+    const opened = await openVaultLogin(input.vault ?? [], shot.result.url, vaultKeyFromEnv());
+    if ("error" in opened) return emit({ ok: false, reason: opened.error });
+    const fields = await session.loginFields(usernameSelector, passwordSelector);
+    if (fields.username !== 1 || fields.password !== 1) {
+      return emit({ ok: false, reason: "vault_selector" });
+    }
+    await session.markLogin(opened.origin);
+    draft.vaultTyped.push(opened.username, opened.password);
+    const userTyped = await browserType(draft.browserActs, session, draft.browserOpened, usernameSelector, opened.username, false, allow);
+    if (!userTyped.ok) return emit(userTyped);
+    draft.browserActs += 1;
+    const passTyped = await browserType(draft.browserActs, session, draft.browserOpened, passwordSelector, opened.password, false, allow);
+    if (!passTyped.ok) return emit(passTyped);
+    draft.browserActs += 1;
+    return emit({ ok: true, result: vaultLoginReport(opened.origin), guidance });
   }
   if (call.name === "browser_type") {
     const selector =
@@ -1680,10 +1901,10 @@ async function browserActAsync(input: TurnInput, draft: Draft, call: ToolCall): 
     );
     if (!outcome.ok) {
       if (outcome.reason === "private_host" || outcome.reason === "host_denied") draft.browserOpened = false;
-      return cut(outcome);
+      return emit(outcome);
     }
     draft.browserActs += 1;
-    return cut({ ...outcome, guidance });
+    return emit({ ...outcome, guidance });
   }
   if (call.name === "browser_scroll") {
     const args = call.args && typeof call.args === "object" ? (call.args as Record<string, unknown>) : {};
@@ -1701,10 +1922,10 @@ async function browserActAsync(input: TurnInput, draft: Draft, call: ToolCall): 
     );
     if (!outcome.ok) {
       if (outcome.reason === "private_host" || outcome.reason === "host_denied") draft.browserOpened = false;
-      return cut(outcome);
+      return emit(outcome);
     }
     draft.browserActs += 1;
-    return cut({ ...outcome, guidance });
+    return emit({ ...outcome, guidance });
   }
   if (call.name === "browser_select") {
     const args = call.args && typeof call.args === "object" ? (call.args as Record<string, unknown>) : {};
@@ -1721,16 +1942,16 @@ async function browserActAsync(input: TurnInput, draft: Draft, call: ToolCall): 
     );
     if (!outcome.ok) {
       if (outcome.reason === "private_host" || outcome.reason === "host_denied") draft.browserOpened = false;
-      return cut(outcome);
+      return emit(outcome);
     }
     draft.browserActs += 1;
-    return cut({ ...outcome, guidance });
+    return emit({ ...outcome, guidance });
   }
   if (call.name === "browser_close") {
     const outcome = await browserClose(session);
     draft.browserOpened = false;
     draft.pendingBrowserHandoff = null;
-    return cut({
+    return emit({
       ...outcome,
       guidance:
         "セッションを閉じた。これからユーザーに操作を渡す必要があったなら誤り。開き直して browser_request_handoff すること。"
@@ -1746,15 +1967,15 @@ async function browserActAsync(input: TurnInput, draft: Draft, call: ToolCall): 
       input.now
     );
     if (!outcome.ok) {
-      return cut({
+      return emit({
         ...outcome,
         guidance:
           outcome.reason === "not_open"
             ? draft.browserUnreachable
-              ? "到達不能で共有画面が無い。handoff を繰り返すな。URL と手順を本文で書き、数値はチャットで聞く。"
+              ? "到達不能で共有画面がない。handoff を繰り返すな。URL と手順を本文で書き、数値はチャットで聞く。"
               : "ページが開いていない。browser_navigate で対象を開き直してから再度 browser_request_handoff。"
             : outcome.reason === "no_live_view"
-              ? "操作画面を渡せない（Live View／ローカル面が無い）。handoff カードは出さない。本文で案内しチャットで聞く。住所の聞き直しだけで終わらない。"
+              ? "操作画面を渡せない（Live View／ローカル面がない）。handoff カードは出さない。本文で案内しチャットで聞く。住所の聞き直しだけで終わらない。"
               : outcome.reason === "invalid_value"
                 ? "task にユーザーが画面でやる具体と完了条件を書いて再度 browser_request_handoff。手続き説明だけは不可。"
                 : "handoff に失敗した。渡したとは言わない。"
@@ -1764,7 +1985,8 @@ async function browserActAsync(input: TurnInput, draft: Draft, call: ToolCall): 
     draft.planText = null;
     draft.pendingDelete = null;
     draft.pendingMcp = null;
-    return cut({
+    draft.pendingWorkflow = null;
+    return emit({
       ...outcome,
       guidance:
         "ユーザーに操作を渡した。本文は task の繰り返しを避け一行でよい。追加の browser 操作はしない。「自分で操作」「完了」は画面のボタン。ツールなしで渡したと言わない。"
@@ -1839,6 +2061,18 @@ function rememberNumbers(value: unknown, sources: number[]): void {
   if (typeof value === "number" && Number.isFinite(value)) sources.push(value);
   else if (Array.isArray(value)) value.forEach((item) => rememberNumbers(item, sources));
   else if (value && typeof value === "object") Object.values(value).forEach((item) => rememberNumbers(item, sources));
+}
+
+function scrubSecrets(value: unknown, secrets: readonly string[]): unknown {
+  if (secrets.length === 0) return value;
+  if (typeof value === "string") return redactSecrets(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => scrubSecrets(item, secrets));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) out[key] = scrubSecrets(item, secrets);
+    return out;
+  }
+  return value;
 }
 
 function cut(body: unknown): unknown {

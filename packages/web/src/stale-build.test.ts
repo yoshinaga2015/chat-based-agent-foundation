@@ -9,6 +9,18 @@ describe("parseRestoreState", () => {
       state: { pane: "kanban", draft: "下書き" }
     });
     expect(parseRestoreState(raw, 1_000)).toEqual({ pane: "kanban", draft: "下書き" });
+    const documents = JSON.stringify({
+      v: 1,
+      savedAt: 1_000,
+      state: { pane: "documents", draft: "" }
+    });
+    expect(parseRestoreState(documents, 1_000)).toEqual({ pane: "documents", draft: "" });
+    const settings = JSON.stringify({
+      v: 1,
+      savedAt: 1_000,
+      state: { pane: "settings", draft: "" }
+    });
+    expect(parseRestoreState(settings, 1_000)).toEqual({ pane: "settings", draft: "" });
   });
 
   it("期限切れは null", () => {

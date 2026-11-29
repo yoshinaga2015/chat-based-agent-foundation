@@ -11,6 +11,9 @@ export function applyProcessEnv(env: Env): void {
   const keys = [
     "AGENT_CHAT_MODEL",
     "FUDO_DAILY_TOKEN_CAP",
+    "FUDO_UNATTENDED_YEN_PER_RUN",
+    "FUDO_UNATTENDED_YEN_PER_DAY",
+    "FUDO_UNATTENDED_YEN_PER_MONTH",
     "FUDO_BUILD_ID",
     "FUDO_MCP_HOST_ALLOW",
     "FUDO_BROWSER_HOST_ALLOW",
@@ -27,6 +30,7 @@ export function applyProcessEnv(env: Env): void {
     "FUDO_CLI_ALLOW",
     "FUDO_AGENT_ALLOW",
     "FUDO_MCP_SECRET_KEY",
+    "FUDO_VAULT_KEY",
     "FUDO_MCP_OAUTH_CLIENT_GITHUB",
     "FUDO_MCP_OAUTH_SECRET_GITHUB",
     "FUDO_MCP_OAUTH_CLIENT_SLACK",

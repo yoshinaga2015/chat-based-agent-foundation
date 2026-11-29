@@ -1,21 +1,34 @@
-// チャット添付。画像はマルチモーダル、PDF は台帳メタ＋注記（OCR は不動産段）。
+// チャット添付。画像はマルチモーダル、PDF は画面が描いたページ画像を観察に回す。
 import type { ChatContentPart } from "./chat";
 
 export const SPEAK_ATTACH_MAX_BYTES = 3 * 1024 * 1024;
 export const SPEAK_ATTACH_MAX_COUNT = 1;
+/** PDF のうち画像にして観察へ回すページ数の上限。販売図面は 1〜2 ページ、物件概要書でも要点は冒頭にある。 */
+export const SPEAK_PDF_MAX_PAGES = 4;
+export const SPEAK_PAGE_MAX_BYTES = 1024 * 1024;
 
 export type AttachMedia = "image/png" | "image/jpeg" | "application/pdf";
+
+/** PDF の 1 ページを画面で描いた JPEG。 */
+export interface SpeakPageImage {
+  media: "image/jpeg";
+  dataBase64: string;
+}
 
 export interface SpeakAttachment {
   name: string;
   media: AttachMedia;
   /** 生バイトの Base64（data: 接頭辞なし） */
   dataBase64: string;
+  /** PDF だけが持つ。先頭から SPEAK_PDF_MAX_PAGES ページまで。 */
+  pages?: SpeakPageImage[];
+  /** PDF の総ページ数。pages より多ければ、残りは読んでいない。 */
+  pageCount?: number;
 }
 
 export type AttachParse =
   | { ok: true; attachments: SpeakAttachment[] }
-  | { ok: false; reason: "too_many" | "too_large" | "bad_media" | "bad_payload" };
+  | { ok: false; reason: "too_many" | "too_large" | "bad_media" | "bad_payload" | "bad_pages" };
 
 const MEDIA = new Set<string>(["image/png", "image/jpeg", "application/pdf"]);
 
@@ -34,9 +47,32 @@ export function parseSpeakAttachments(raw: unknown): AttachParse {
     const bytes = byteLengthOfBase64(dataBase64);
     if (bytes <= 0) return { ok: false, reason: "bad_payload" };
     if (bytes > SPEAK_ATTACH_MAX_BYTES) return { ok: false, reason: "too_large" };
-    attachments.push({ name, media: media as AttachMedia, dataBase64 });
+    if (media !== "application/pdf") {
+      if (row.pages !== undefined || row.pageCount !== undefined) return { ok: false, reason: "bad_pages" };
+      attachments.push({ name, media: media as AttachMedia, dataBase64 });
+      continue;
+    }
+    const pages = parsePages(row.pages, row.pageCount);
+    if (!pages) return { ok: false, reason: "bad_pages" };
+    attachments.push({ name, media: "application/pdf", dataBase64, ...pages });
   }
   return { ok: true, attachments };
+}
+
+function parsePages(raw: unknown, rawCount: unknown): { pages: SpeakPageImage[]; pageCount: number } | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > SPEAK_PDF_MAX_PAGES) return null;
+  if (typeof rawCount !== "number" || !Number.isInteger(rawCount) || rawCount < raw.length) return null;
+  const pages: SpeakPageImage[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return null;
+    const row = item as Record<string, unknown>;
+    const dataBase64 = typeof row.dataBase64 === "string" ? row.dataBase64.replace(/\s/g, "") : "";
+    if (row.media !== "image/jpeg" || !dataBase64) return null;
+    const bytes = byteLengthOfBase64(dataBase64);
+    if (bytes <= 0 || bytes > SPEAK_PAGE_MAX_BYTES) return null;
+    pages.push({ media: "image/jpeg", dataBase64 });
+  }
+  return { pages, pageCount: rawCount };
 }
 
 export function decodeAttachment(attachment: SpeakAttachment): Uint8Array {
@@ -49,7 +85,7 @@ export function decodeAttachment(attachment: SpeakAttachment): Uint8Array {
 /**
  * ライブターン用の user content。
  * Chat Completions は image を受け付けないため、画像は事前観察文を userText に載せる。
- * ここへ渡す attachments は PDF 注記用のみ。
+ * ここへ渡す attachments は、モデルの設定がなく観察できなかった PDF の注記用のみ。
  */
 export function userContentWithAttachments(
   userText: string,
@@ -62,7 +98,7 @@ export function userContentWithAttachments(
   for (const attachment of pdfs) {
     parts.push({
       type: "text",
-      text: `【添付PDF: ${attachment.name}】台帳に記録済み。画素読取は未接続のため、本文バイトはモデルへ渡しません。ファイル名だけを前提にしてください。`
+      text: `【添付PDF: ${attachment.name}】台帳に記録済み。中身は観察していないため、ファイル名だけを前提にしてください。`
     });
   }
   return parts;

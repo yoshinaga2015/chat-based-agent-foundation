@@ -2,6 +2,12 @@
  * Browser Run（Workers Browser binding）上の操作セッション。
  * BrowserAct Durable Object 内でのみ使う（Node sidecar には載せない）。
  */
+import {
+  leavesVaultOrigin,
+  loginFieldsExpression,
+  PASSWORD_VALUES_EXPRESSION,
+  redactSecrets
+} from "agent";
 import puppeteer, {
   type Browser,
   type BrowserWorker,
@@ -15,12 +21,14 @@ type CfRuntime = {
   page: Page | null;
   sessionId: string | null;
   liveViewUrl: string | null;
+  loginOrigin: string | null;
 };
 
 const runtimes = new WeakMap<object, CfRuntime>();
 
 /** DO 再起動後も同じ Browser Run セッションへ繋ぐ。 */
 const SESSION_STORAGE_KEY = "cfBrowserSessionId";
+const LOGIN_ORIGIN_KEY = "cfVaultLoginOrigin";
 
 /** keep_alive 上限（公式 20 分）。毎回 acquire しないための保険。 */
 const KEEP_ALIVE_MS = 20 * 60_000;
@@ -34,7 +42,7 @@ type DoStorage = {
 function runtimeOf(owner: object): CfRuntime {
   let rt = runtimes.get(owner);
   if (!rt) {
-    rt = { browser: null, page: null, sessionId: null, liveViewUrl: null };
+    rt = { browser: null, page: null, sessionId: null, liveViewUrl: null, loginOrigin: null };
     runtimes.set(owner, rt);
   }
   return rt;
@@ -113,7 +121,7 @@ export async function handleCfBrowserAct(
   request: Request
 ): Promise<Response> {
   if (!env.BROWSER) {
-    return Response.json({ error: "BROWSER binding が無い" }, { status: 503 });
+    return Response.json({ error: "BROWSER binding がない" }, { status: 503 });
   }
   const url = new URL(request.url);
   const path = url.pathname;
@@ -148,11 +156,28 @@ export async function handleCfBrowserAct(
         // 後出し UI（CMP 等）は文言ではなく構造で待つ。採否は LLM が ## dialogs から選ぶ。
         await waitForInteractiveDialog(page, 12_000);
         await hydrateLiveView(owner, env, page);
+        await stayOnLoginOrigin(owner, page);
         return Response.json(await snap(page));
       }
       case "/snapshot": {
         const page = await requirePage(owner, env);
+        await stayOnLoginOrigin(owner, page);
         return Response.json(await snap(page));
+      }
+      case "/login-fields": {
+        const page = await requirePage(owner, env);
+        const usernameSelector = typeof body.usernameSelector === "string" ? body.usernameSelector : "";
+        const passwordSelector = typeof body.passwordSelector === "string" ? body.passwordSelector : "";
+        const counts = await page.evaluate(loginFieldsExpression(usernameSelector, passwordSelector));
+        return Response.json(counts);
+      }
+      case "/login-origin": {
+        const origin = typeof body.origin === "string" ? body.origin.trim() : "";
+        if (!origin) return Response.json({ error: "origin required" }, { status: 400 });
+        runtimeOf(owner).loginOrigin = origin;
+        const storage = doStorage(owner);
+        if (storage) await storage.put(LOGIN_ORIGIN_KEY, origin);
+        return Response.json({ ok: true });
       }
       case "/click": {
         const page = await requirePage(owner, env);
@@ -163,6 +188,7 @@ export async function handleCfBrowserAct(
         });
         await delay(200);
         await hydrateLiveView(owner, env, page);
+        await stayOnLoginOrigin(owner, page);
         return Response.json({
           url: page.url(),
           title: await page.title().catch(() => "")
@@ -179,6 +205,7 @@ export async function handleCfBrowserAct(
         if (body.submit === true) await page.keyboard.press("Enter");
         await delay(200);
         await hydrateLiveView(owner, env, page);
+        await stayOnLoginOrigin(owner, page);
         return Response.json({
           url: page.url(),
           title: await page.title().catch(() => "")
@@ -195,6 +222,7 @@ export async function handleCfBrowserAct(
         await page.evaluate(SCROLL_SCRIPT, { delta, selector });
         await delay(200);
         await hydrateLiveView(owner, env, page);
+        await stayOnLoginOrigin(owner, page);
         return Response.json({
           url: page.url(),
           title: await page.title().catch(() => "")
@@ -218,6 +246,7 @@ export async function handleCfBrowserAct(
         }
         await delay(200);
         await hydrateLiveView(owner, env, page);
+        await stayOnLoginOrigin(owner, page);
         return Response.json({
           url: page.url(),
           title: await page.title().catch(() => "")
@@ -320,7 +349,7 @@ async function readAcquireWaitMs(endpoint: BrowserWorker): Promise<number> {
 async function ensurePage(owner: object, env: Env): Promise<Page> {
   const rt = runtimeOf(owner);
   if (rt.page && rt.browser) return rt.page;
-  if (!env.BROWSER) throw new Error("BROWSER binding が無い");
+  if (!env.BROWSER) throw new Error("BROWSER binding がない");
   const endpoint = env.BROWSER as BrowserWorker;
 
   const reused = await tryReuseSessions(owner, endpoint);
@@ -387,7 +416,10 @@ async function closeRuntime(owner: object): Promise<void> {
   rt.page = null;
   rt.sessionId = null;
   rt.liveViewUrl = null;
+  rt.loginOrigin = null;
   await persistSessionId(owner, null);
+  const storage = doStorage(owner);
+  if (storage) await storage.delete(LOGIN_ORIGIN_KEY);
   if (browser) await browser.close().catch(() => undefined);
 }
 
@@ -704,8 +736,23 @@ async function snap(page: Page): Promise<{
   const parts: string[] = [];
   if (extras.length) parts.push(...extras, "");
   if (body.trim()) parts.push(body.trim());
-  const text = parts.join("\n").slice(0, 10_000);
+  const joined = parts.join("\n").slice(0, 10_000);
+  const values = await page.evaluate(PASSWORD_VALUES_EXPRESSION);
+  const secrets = Array.isArray(values) ? values.filter((value): value is string => typeof value === "string" && value.length > 0) : [];
+  const text = redactSecrets(joined, secrets);
   return { url, title, text, truncated: text.length >= 10_000 };
+}
+
+async function stayOnLoginOrigin(owner: object, page: Page): Promise<void> {
+  const rt = runtimeOf(owner);
+  if (!rt.loginOrigin) {
+    const storage = doStorage(owner);
+    const saved = storage ? await storage.get(LOGIN_ORIGIN_KEY) : null;
+    rt.loginOrigin = typeof saved === "string" && saved.trim() ? saved.trim() : null;
+  }
+  if (!leavesVaultOrigin(page.url(), rt.loginOrigin)) return;
+  await closeRuntime(owner);
+  throw new Error("vault_origin_left");
 }
 
 function flattenAx(node: {

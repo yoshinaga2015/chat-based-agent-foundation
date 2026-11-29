@@ -1,6 +1,8 @@
 import { LayerCard, Link, Text } from "@cloudflare/kumo";
-import { ArrowSquareOutIcon } from "@phosphor-icons/react";
+import { ArrowSquareOutIcon, DownloadSimpleIcon, FileArrowDownIcon, FileXlsIcon } from "@phosphor-icons/react";
+import { isArtifactHref } from "agent";
 import { useState, type ReactNode } from "react";
+import { DocumentPreviewDialog } from "./DocumentPreview";
 import type { MediaImage, PickItem, PlaceItem, UiPart } from "../types";
 import { ImageGalleryDialog } from "./ImageGallery";
 
@@ -436,6 +438,59 @@ export function LedgerFiguresPart(
         </li>
       ))}
     </ul>
+  );
+}
+
+const SPREADSHEET_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function FilePart(props: { part: Extract<UiPart, { kind: "file" }> }): ReactNode {
+  const { part } = props;
+  const [open, setOpen] = useState(false);
+  if (!isArtifactHref(part.href)) return null;
+  const Icon = part.media === SPREADSHEET_MEDIA ? FileXlsIcon : FileArrowDownIcon;
+  return (
+    <LayerCard>
+      <div className="flex items-center gap-1 rounded-lg py-1 pr-1">
+        <button
+          type="button"
+          aria-label={`${part.name}を開く`}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 text-left text-kumo-default transition-colors hover:bg-kumo-tint focus-visible:ring focus-visible:ring-kumo-interact focus-visible:outline-none"
+          onClick={() => setOpen(true)}
+        >
+          <Icon size={28} weight="duotone" className="shrink-0 text-kumo-success" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <Text size="sm" as="span" className="block truncate font-medium">
+              {part.name}
+            </Text>
+            <Text size="sm" variant="secondary" as="span" className="block tabular-nums">
+              {formatBytes(part.byteLength)}
+            </Text>
+          </span>
+        </button>
+        <a
+          href={part.href}
+          download={part.name}
+          aria-label={`${part.name}をダウンロード`}
+          className="shrink-0 rounded-lg p-2 text-kumo-subtle transition-colors hover:bg-kumo-tint hover:text-kumo-default focus-visible:ring focus-visible:ring-kumo-interact focus-visible:outline-none"
+        >
+          <DownloadSimpleIcon size={18} aria-hidden />
+        </a>
+      </div>
+      <DocumentPreviewDialog
+        open={open}
+        onOpenChange={setOpen}
+        title={part.name}
+        href={part.href}
+        media={part.media}
+      />
+    </LayerCard>
   );
 }
 
