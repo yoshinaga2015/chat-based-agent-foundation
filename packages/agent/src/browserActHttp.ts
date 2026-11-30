@@ -54,6 +54,11 @@ export function createHttpBrowserSession(
       return result;
     },
     snapshot: () => post<BrowserSessionSnapshot>("/snapshot"),
+    loginFields: (usernameSelector, passwordSelector) =>
+      post<{ username: number; password: number }>("/login-fields", { usernameSelector, passwordSelector }),
+    markLogin: async (origin) => {
+      await post<{ ok: true }>("/login-origin", { origin });
+    },
     click: (target: BrowserClickTarget) => post<{ url: string; title: string }>("/click", target),
     type: (selector, text, submit) =>
       post<{ url: string; title: string }>("/type", { selector, text, submit: submit === true }),

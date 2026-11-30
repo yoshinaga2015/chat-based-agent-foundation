@@ -83,6 +83,8 @@ function browser(seen: string[]): BrowserSession {
     type: async () => page,
     scroll: async () => page,
     select: async () => page,
+    loginFields: async () => ({ username: 0, password: 0 }),
+    markLogin: async () => undefined,
     insertText: async () => undefined,
     screenshot: async () => null,
     liveViewUrl: () => null,

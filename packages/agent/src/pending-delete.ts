@@ -2,6 +2,7 @@
 import type { Board } from "./kanban";
 import { applyCardChange } from "./kanban";
 import { commitWrites, type Ledger, type WriteOp } from "./ledger";
+import { installedSkillPackages, materializeSkills } from "./bundledSkills";
 import type { UserSkill } from "./skills";
 import type { Workflow } from "./workflow";
 
@@ -91,9 +92,14 @@ export function applyPendingDelete(
     };
   }
   if (pending.kind === "skill") {
-    if (!(pending.id in world.skills)) return { ok: false, reason: "record_not_found" };
-    const skills = { ...world.skills };
-    delete skills[pending.id];
+    const skills = materializeSkills(world.skills);
+    const current = skills[pending.id];
+    if (!current || current.hidden) return { ok: false, reason: "record_not_found" };
+    if (installedSkillPackages()[pending.id]) {
+      skills[pending.id] = { ...current, hidden: true };
+    } else {
+      delete skills[pending.id];
+    }
     return {
       ok: true,
       ledger: { ...world.ledger, planPending: false },
@@ -132,6 +138,9 @@ export function findPendingDeleteTarget(
     const card = world.board.cards.get(pending.id);
     return Boolean(card && card.deletedAt === null);
   }
-  if (pending.kind === "skill") return pending.id in world.skills;
+  if (pending.kind === "skill") {
+    const skill = materializeSkills(world.skills)[pending.id];
+    return Boolean(skill && !skill.hidden);
+  }
   return world.workflows.some((item) => item.id === pending.id);
 }

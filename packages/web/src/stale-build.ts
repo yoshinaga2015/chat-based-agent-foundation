@@ -1,9 +1,12 @@
 import { BUILD_ID } from "./build-id";
+import type { Pane } from "./types";
 
 export type StaleRestore = {
-  pane: "chat" | "kanban" | "ability";
+  pane: Pane;
   draft: string;
 };
+
+const PANES: readonly Pane[] = ["chat", "kanban", "ability", "documents", "settings"];
 
 export type ReloadPhase = "idle" | "reloading" | "failed";
 
@@ -62,9 +65,9 @@ export function parseRestoreState(raw: string | null, now: number): StaleRestore
   if (!state || typeof state !== "object") return null;
   const pane = state.pane;
   const draft = state.draft;
-  if (pane !== "chat" && pane !== "kanban" && pane !== "ability") return null;
+  if (typeof pane !== "string" || !PANES.includes(pane as Pane)) return null;
   if (typeof draft !== "string") return null;
-  return { pane, draft };
+  return { pane: pane as Pane, draft };
 }
 
 /** 起動時に一度だけ読み、読んだら消す。 */

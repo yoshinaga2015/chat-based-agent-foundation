@@ -1,5 +1,7 @@
+import { isArtifactHref, type SpeakPageImage } from "agent";
 import type { ProductView } from "./types";
 import { BUILD_HEADER, BUILD_ID, STALE_BUILD_STATUS } from "./build-id";
+import { base64Of, renderPdfPages } from "./pdfPages";
 import { handleStaleBuildResponse } from "./stale-build";
 
 function withBuildHeaders(init?: HeadersInit): Headers {
@@ -17,6 +19,28 @@ async function guardStale(response: Response): Promise<Response> {
 export async function getSession(): Promise<ProductView> {
   const response = await fetch("/api/session", { headers: withBuildHeaders() });
   return response.json() as Promise<ProductView>;
+}
+
+export async function deleteVault(origin: string): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string }> {
+  return postVault({ origin, username: "", password: "", op: "delete" });
+}
+
+export async function postVault(body: {
+  origin: string;
+  username: string;
+  password: string;
+  op?: "delete";
+}): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string }> {
+  const response = await guardStale(
+    await fetch("/api/vault", {
+      method: "POST",
+      headers: withBuildHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify(body)
+    })
+  );
+  const payload = (await response.json()) as ProductView & { reason?: string };
+  if (!response.ok) return { ok: false, reason: typeof payload.reason === "string" ? payload.reason : "vault_corrupt" };
+  return { ok: true, view: payload };
 }
 
 export async function postJson(path: string, body: unknown = {}): Promise<ProductView> {
@@ -49,6 +73,8 @@ export interface SpeakAttachPayload {
   name: string;
   media: "image/png" | "image/jpeg" | "application/pdf";
   dataBase64: string;
+  pages?: SpeakPageImage[];
+  pageCount?: number;
 }
 
 export async function openSpeak(
@@ -112,16 +138,21 @@ export async function postBrowserHandoffType(text: string): Promise<void> {
   }
 }
 
-export async function fileToSpeakAttach(file: File): Promise<SpeakAttachPayload | null> {
+export type SpeakAttachRead =
+  | { ok: true; payload: SpeakAttachPayload }
+  | { ok: false; reason: "bad_media" | "pdf_unreadable" | "pdf_page_too_large" };
+
+export async function fileToSpeakAttach(file: File): Promise<SpeakAttachRead> {
   const media = file.type === "image/png" || file.type === "image/jpeg" || file.type === "application/pdf"
     ? file.type
     : null;
-  if (!media) return null;
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!);
-  return { name: file.name, media, dataBase64: btoa(binary) };
+  if (!media) return { ok: false, reason: "bad_media" };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const dataBase64 = base64Of(bytes);
+  if (media !== "application/pdf") return { ok: true, payload: { name: file.name, media, dataBase64 } };
+  const rendered = await renderPdfPages(bytes);
+  if (!rendered.ok) return { ok: false, reason: rendered.reason === "unreadable" ? "pdf_unreadable" : "pdf_page_too_large" };
+  return { ok: true, payload: { name: file.name, media, dataBase64, pages: rendered.pages, pageCount: rendered.pageCount } };
 }
 
 export async function readEvents(response: Response, onEvent: (name: string, data: unknown) => void): Promise<void> {
@@ -189,4 +220,13 @@ export async function uploadDocument(file: File): Promise<{ ok: true } | { ok: f
 export function documentHref(docId: string, version?: number): string {
   const base = `/api/documents/${encodeURIComponent(docId)}`;
   return version === undefined ? base : `${base}?v=${version}`;
+}
+
+/** 同じ配信元の成果物を、画面で開くために取る。外部 URL は取らない。 */
+export async function fetchArtifact(href: string): Promise<{ bytes: Uint8Array; media: string } | null> {
+  if (!isArtifactHref(href)) return null;
+  const response = await guardStale(await fetch(href, { headers: withBuildHeaders() }));
+  if (!response.ok) return null;
+  const media = (response.headers.get("content-type") ?? "application/octet-stream").split(";")[0]!.trim();
+  return { bytes: new Uint8Array(await response.arrayBuffer()), media };
 }

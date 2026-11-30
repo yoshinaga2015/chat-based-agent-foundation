@@ -71,6 +71,22 @@ const server = createServer(async (req, res) => {
       json(res, 200, await ensure().snapshot());
       return;
     }
+    if (path === "/login-fields") {
+      const usernameSelector = typeof body.usernameSelector === "string" ? body.usernameSelector : "";
+      const passwordSelector = typeof body.passwordSelector === "string" ? body.passwordSelector : "";
+      json(res, 200, await ensure().loginFields(usernameSelector, passwordSelector));
+      return;
+    }
+    if (path === "/login-origin") {
+      const origin = typeof body.origin === "string" ? body.origin : "";
+      if (!origin) {
+        json(res, 400, { error: "origin required" });
+        return;
+      }
+      await ensure().markLogin(origin);
+      json(res, 200, { ok: true });
+      return;
+    }
     if (path === "/click") {
       json(
         res,

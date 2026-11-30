@@ -141,8 +141,14 @@ declare namespace Cloudflare {
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
     FUDO_OWNER_EMAIL?: string;
+    FUDO_GMAIL_CLIENT_ID?: string;
+    FUDO_GMAIL_CLIENT_SECRET?: string;
+    FUDO_GMAIL_REFRESH_TOKEN?: string;
     ASSETS?: Fetcher;
     FUDO_DAILY_TOKEN_CAP?: string;
+    FUDO_UNATTENDED_YEN_PER_RUN?: string;
+    FUDO_UNATTENDED_YEN_PER_DAY?: string;
+    FUDO_UNATTENDED_YEN_PER_MONTH?: string;
     FUDO_BUILD_ID?: string;
     FUDO_MCP_HOST_ALLOW?: string;
     FUDO_BROWSER_HOST_ALLOW?: string;
@@ -175,6 +181,8 @@ declare namespace Cloudflare {
     /** run_agent が触れてよいリポジトリ（owner/name をカンマ区切り）。 */
     FUDO_AGENT_REPOS?: string;
     FUDO_MCP_SECRET_KEY?: string;
+    /** サイトログインの封印鍵。MCP の鍵とは別。 */
+    FUDO_VAULT_KEY?: string;
     FUDO_MCP_OAUTH_CLIENT_GITHUB?: string;
     FUDO_MCP_OAUTH_SECRET_GITHUB?: string;
     FUDO_MCP_OAUTH_CLIENT_SLACK?: string;
@@ -201,6 +209,13 @@ declare module "cloudflare:workers" {
 
 interface ExportedHandler<Env = unknown> {
   fetch?(request: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response>;
+  scheduled?(controller: ScheduledController, env: Env, ctx: ExecutionContext): void | Promise<void>;
+}
+
+interface ScheduledController {
+  readonly scheduledTime: number;
+  readonly cron: string;
+  noRetry(): void;
 }
 
 interface ExecutionContext {

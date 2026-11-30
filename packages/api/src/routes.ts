@@ -8,7 +8,6 @@ import {
 } from "agent";
 import {
   addCard,
-  advanceClock,
   draftSkill,
   browserHandoffThreadId,
   completeBrowserHandoff,
@@ -39,6 +38,8 @@ import {
   viewOf,
   writeMemo,
   writeNote,
+  saveVaultLogin,
+  removeVaultLogin,
   type Session
 } from "session";
 import { resolveServerBuildId, staleBuildHttpResponse } from "./build-id";
@@ -58,10 +59,12 @@ import {
   startSpeakRun
 } from "./store";
 import { addTokens, loadTokensToday } from "./usage";
+import { tickClock } from "./clock";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { sandboxCliRunner } from "./user-sandbox";
 import { agentHostFor } from "./agent-host";
 import { documentsRoute } from "./documents-route";
+import { propertyDocumentStore } from "./documents";
 
 export { sseFrame };
 
@@ -231,7 +234,9 @@ export async function handleApi(
     }
     if (url.pathname === "/api/clock") {
       const body = await readJson(request);
-      return mutate(env, (s) => advanceClock(s, morningUtc(text(body, "date"), intOf(body, "hour", 9), intOf(body, "minute", 0))));
+      const tick = await tickClock(env, morningUtc(text(body, "date"), intOf(body, "hour", 9), intOf(body, "minute", 0)));
+      if (tick.kind === "busy") return json(409, { reason: "speak_active" });
+      return json(200, await productView(env, tick.session));
     }
     if (url.pathname === "/api/plan") {
       const body = await readJson(request);
@@ -245,6 +250,24 @@ export async function handleApi(
         );
       }
       return mutate(env, async (s) => proposePlan(s, text(body, "text"), Date.now()));
+    }
+    if (url.pathname === "/api/vault") {
+      const body = await readJson(request);
+      const session = await loadFullSession(env);
+      if (text(body, "op") === "delete") {
+        const saved = removeVaultLogin(session, text(body, "origin"));
+        if ("error" in saved) return json(400, { reason: saved.error });
+        await commitSession(env, saved);
+        return json(200, await productView(env, saved));
+      }
+      const saved = await saveVaultLogin(session, {
+        origin: text(body, "origin"),
+        username: text(body, "username"),
+        password: text(body, "password")
+      });
+      if ("error" in saved) return json(400, { reason: saved.error });
+      await commitSession(env, saved);
+      return json(200, await productView(env, saved));
     }
     if (url.pathname === "/api/note") {
       const body = await readJson(request);
@@ -339,7 +362,11 @@ async function productView(env: Env, session: Session, tokensToday?: number): Pr
         GITHUB_APP_ID: env.GITHUB_APP_ID,
         GITHUB_APP_PRIVATE_KEY: env.GITHUB_APP_PRIVATE_KEY,
         GITHUB_APP_INSTALLATION_ID: env.GITHUB_APP_INSTALLATION_ID,
-        FUDO_AGENT_REPOS: env.FUDO_AGENT_REPOS
+        FUDO_AGENT_REPOS: env.FUDO_AGENT_REPOS,
+        FUDO_OWNER_EMAIL: env.FUDO_OWNER_EMAIL,
+        FUDO_GMAIL_CLIENT_ID: env.FUDO_GMAIL_CLIENT_ID,
+        FUDO_GMAIL_CLIENT_SECRET: env.FUDO_GMAIL_CLIENT_SECRET,
+        FUDO_GMAIL_REFRESH_TOKEN: env.FUDO_GMAIL_REFRESH_TOKEN
       },
       Boolean(env.DOCS)
     )
@@ -386,6 +413,7 @@ async function speak(
         cliRunner: sandboxCliRunner(env, STUB_USER_ID),
         agentHost: agentHostFor(env, STUB_USER_ID),
         browserSession: productBrowserSessionFromWorker(env),
+        documentStore: propertyDocumentStore(env),
         onTool: (event) => {
           void push("tool", event);
           void push("status", { text: event.status === "running" ? event.label : "考えています…" });

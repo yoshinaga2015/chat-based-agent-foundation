@@ -55,6 +55,10 @@ export type BrowserSelectTarget = {
 export type BrowserSession = {
   navigate(url: string): Promise<BrowserSessionSnapshot>;
   snapshot(): Promise<BrowserSessionSnapshot>;
+  /** ユーザーID欄とパスワード欄が、それぞれ指定セレクタで1つずつあるか。 */
+  loginFields(usernameSelector: string, passwordSelector: string): Promise<{ username: number; password: number }>;
+  /** このブラウザでログインしたオリジン。離れたらセッションを閉じる。 */
+  markLogin(origin: string): Promise<void>;
   click(target: BrowserClickTarget): Promise<{ url: string; title: string }>;
   type(selector: string, text: string, submit?: boolean): Promise<{ url: string; title: string }>;
   scroll(target: BrowserScrollTarget): Promise<{ url: string; title: string }>;
@@ -187,7 +191,7 @@ export async function browserRequestHandoff(
       reason: "not_open",
       detail: {
         constraint:
-          "共有できるブラウザ画面が無い。handoff せず、URL と手順を本文で伝え数値はチャットで聞く"
+          "共有できるブラウザ画面がない。handoff せず、URL と手順を本文で伝え数値はチャットで聞く"
       }
     };
   }
@@ -248,7 +252,8 @@ export type BrowserSessionOutcome =
         | "unavailable"
         | "not_open"
         | "invalid_value"
-        | "act_error";
+        | "act_error"
+        | "vault_origin_left";
       detail?: { constraint?: string; unreachable?: boolean; backend?: "steel" };
     };
 
@@ -304,6 +309,9 @@ export async function browserNavigate(
       ...(backend ? { detail: { backend } } : {})
     };
   } catch (error) {
+    if (error instanceof Error && error.message === "vault_origin_left") {
+      return { ok: false, reason: "vault_origin_left" };
+    }
     const constraint = error instanceof Error ? error.message.slice(0, 200) : "navigate_failed";
     return {
       ok: false,
@@ -337,6 +345,9 @@ export async function browserSnapshot(
     if (denied) return denied;
     return { ok: true, result: truncateSnapshot(result) };
   } catch (error) {
+    if (error instanceof Error && error.message === "vault_origin_left") {
+      return { ok: false, reason: "vault_origin_left" };
+    }
     return {
       ok: false,
       reason: "act_error",
@@ -365,6 +376,9 @@ export async function browserClick(
     if (denied) return denied;
     return { ok: true, result };
   } catch (error) {
+    if (error instanceof Error && error.message === "vault_origin_left") {
+      return { ok: false, reason: "vault_origin_left" };
+    }
     return {
       ok: false,
       reason: "act_error",
@@ -401,6 +415,9 @@ export async function browserType(
     if (denied) return denied;
     return { ok: true, result };
   } catch (error) {
+    if (error instanceof Error && error.message === "vault_origin_left") {
+      return { ok: false, reason: "vault_origin_left" };
+    }
     return {
       ok: false,
       reason: "act_error",
@@ -432,6 +449,9 @@ export async function browserScroll(
     if (denied) return denied;
     return { ok: true, result };
   } catch (error) {
+    if (error instanceof Error && error.message === "vault_origin_left") {
+      return { ok: false, reason: "vault_origin_left" };
+    }
     return {
       ok: false,
       reason: "act_error",
@@ -463,6 +483,9 @@ export async function browserSelect(
     if (denied) return denied;
     return { ok: true, result };
   } catch (error) {
+    if (error instanceof Error && error.message === "vault_origin_left") {
+      return { ok: false, reason: "vault_origin_left" };
+    }
     return {
       ok: false,
       reason: "act_error",

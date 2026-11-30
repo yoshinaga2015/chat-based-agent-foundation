@@ -20,7 +20,7 @@ import { sealMcpSecret } from "./mcp-secret-crypto";
 import { cliAllowFromEnv, mcpHostAllowFromEnv } from "./mcp-cli-tools";
 import { commitMail, extractAddresses, mailTemplates, previewMail, type AddressCandidate, type MailDocument, type MailFields, type MailPreview, type MailRecord } from "./mail";
 import { emptyRegistries, registerCalc, registerJob, type Registries } from "./registry";
-import { bundledSkillShelf } from "./bundledSkills";
+import { installedSkillPackages, materializeSkills, visibleSkills } from "./bundledSkills";
 import type { UserSkill } from "./skills";
 import type { PendingBrowserHandoff } from "./browserSession";
 import {
@@ -30,7 +30,9 @@ import {
 } from "./runAgent";
 import { AGENT_CATALOG, agentAllowFromEnv } from "./agentCatalog";
 import { runTurn, type TurnResult } from "./turn";
-import { fireDue, saveWorkflow, type FlowWorld, type Workflow } from "./workflow";
+import { applyPendingWorkflow, type PendingWorkflow } from "./scheduleTools";
+import { fireDue, saveWorkflow, type FlowWorld, type QueuedAgentTurn, type Workflow } from "./workflow";
+import type { SealedVaultLogin } from "./vault";
 
 export const DEMO_JOB = "demo.ping";
 export const LEDGER_SNAPSHOT_JOB = "ledger.snapshot";
@@ -51,6 +53,7 @@ export interface Desk {
   pendingPlan: string | null;
   pendingDelete: PendingDelete | null;
   pendingMcp: PendingMcp | null;
+  pendingWorkflow: PendingWorkflow | null;
   pendingAgentWrite: PendingAgentWrite | null;
   pendingBrowserHandoff: PendingBrowserHandoff | null;
   pendingMcpOAuth: PendingMcpOAuth | null;
@@ -65,6 +68,8 @@ export interface Desk {
   mailCandidates: AddressCandidate[];
   sends: MailRecord[];
   mailCardOpen: boolean;
+  /** サイトごとのログイン。ユーザー名とパスワードは封じたまま。 */
+  vault: SealedVaultLogin[];
 }
 
 export function createDesk(): Desk {
@@ -73,7 +78,7 @@ export function createDesk(): Desk {
   return {
     ledger: emptyLedger(),
     board: emptyBoard(),
-    skills: {},
+    skills: materializeSkills({}),
     workflows: [],
     sendEnabled: false,
     posts: [],
@@ -84,6 +89,7 @@ export function createDesk(): Desk {
     pendingPlan: null,
     pendingDelete: null,
     pendingMcp: null,
+    pendingWorkflow: null,
     pendingAgentWrite: null,
     pendingBrowserHandoff: null,
     pendingMcpOAuth: null,
@@ -96,6 +102,7 @@ export function createDesk(): Desk {
     mailCandidates: [],
     sends: [],
     mailCardOpen: false,
+    vault: [],
     registries: registerJob(registerJob(withCalcs, DEMO_JOB), LEDGER_SNAPSHOT_JOB)
   };
 }
@@ -183,6 +190,7 @@ export async function deskResolvePlan(
       pendingPlan: null,
       pendingDelete: null,
       pendingMcp: null,
+      pendingWorkflow: null,
       pendingAgentWrite: null,
       notice: resolved.notice
     };
@@ -194,6 +202,7 @@ export async function deskResolvePlan(
       pendingPlan: null,
       pendingDelete: null,
       pendingMcp: null,
+      pendingWorkflow: null,
       pendingAgentWrite: null,
       notice: "実行計画を却下しました"
     };
@@ -215,8 +224,23 @@ export async function deskResolvePlan(
       pendingPlan: null,
       pendingDelete: null,
       pendingMcp: null,
+      pendingWorkflow: null,
       pendingAgentWrite: null,
       notice: desk.pendingMcp.op === "remove" ? "MCP を削除しました" : "MCP を登録しました"
+    };
+  }
+  if (desk.pendingWorkflow) {
+    const pending = desk.pendingWorkflow;
+    return {
+      ...desk,
+      ledger: { ...desk.ledger, planPending: false },
+      workflows: applyPendingWorkflow(desk.workflows, pending),
+      pendingPlan: null,
+      pendingDelete: null,
+      pendingMcp: null,
+      pendingWorkflow: null,
+      pendingAgentWrite: null,
+      notice: pending.op === "create" ? `定期実行「${pending.workflow.name}」を登録しました` : `定期実行「${pending.workflow.name}」を再開しました`
     };
   }
   if (!desk.pendingDelete) {
@@ -226,6 +250,7 @@ export async function deskResolvePlan(
       pendingPlan: null,
       pendingDelete: null,
       pendingMcp: null,
+      pendingWorkflow: null,
       pendingAgentWrite: null,
       notice: "実行計画を承認しました"
     };
@@ -243,6 +268,7 @@ export async function deskResolvePlan(
     pendingPlan: null,
     pendingDelete: null,
     pendingMcp: null,
+    pendingWorkflow: null,
     pendingAgentWrite: null,
     notice: "削除しました"
   };
@@ -448,10 +474,15 @@ export function deskRestoreCard(desk: Desk, id: string, now: number): Desk {
 }
 
 export function deskAdvance(desk: Desk, now: number): Desk {
+  return deskFireDue(desk, now).desk;
+}
+
+/** 期限の来たワークフローを回す。無人のターンは実行せず queued に返す。 */
+export function deskFireDue(desk: Desk, now: number): { desk: Desk; queued: QueuedAgentTurn[] } {
   const out = fireDue(desk.workflows, worldOf(desk, now), now);
   const calc = [...out.log].reverse().find((entry) => entry.type === "run_calc");
   const job = [...out.log].reverse().find((entry) => entry.type === "start_job");
-  return {
+  return { queued: out.queued, desk: {
     ...desk,
     ledger: out.ledger,
     board: out.board,
@@ -459,7 +490,7 @@ export function deskAdvance(desk: Desk, now: number): Desk {
     posts: out.posts,
     ran: out.ran,
     notice: calc ? calcNotice(calc) : job ? jobNotice(job) : out.ran.length === 0 ? "この時刻に実行対象のワークフローはありません" : null
-  };
+  } };
 }
 
 export function deskAllowSend(desk: Desk, sendEnabled: boolean): Desk {
@@ -519,7 +550,7 @@ export function deskSpeak(desk: Desk, text: string, now: number): Desk {
     return deskApplyTurn(desk, turn);
   }
   const name = read[1]?.trim() ?? "";
-  const skill = desk.skills[name];
+  const skill = visibleSkills(materializeSkills(desk.skills))[name];
   const turn = runTurn({
     ...deskTurnInput(desk, now, text),
     steps: skill
@@ -553,6 +584,7 @@ export function snapshot(desk: Desk): unknown {
     pendingPlan: desk.pendingPlan,
     pendingDelete: desk.pendingDelete,
     pendingMcp: desk.pendingMcp,
+    pendingWorkflow: desk.pendingWorkflow ? { op: desk.pendingWorkflow.op, id: desk.pendingWorkflow.workflow.id } : null,
     pendingAgentWrite: desk.pendingAgentWrite,
     pendingBrowserHandoff: desk.pendingBrowserHandoff,
     mcpServers: viewMcpServers(desk.mcpServers),
@@ -565,7 +597,7 @@ export function snapshot(desk: Desk): unknown {
     notes: [...desk.ledger.notes].flatMap(([id, note]) => note.deletedAt === null ? [{ id, title: note.title, body: note.body, value: note.value }] : []),
     memos: [...desk.ledger.memos].map(([id, memo]) => ({ id, body: memo.body, version: memo.version })),
     jobs: [...desk.registries.jobs],
-    skills: Object.values({ ...bundledSkillShelf(), ...desk.skills }),
+    skills: Object.values(visibleSkills(materializeSkills(desk.skills))),
     cards: [...desk.board.cards].flatMap(([id, card]) => card.deletedAt === null ? [{ id, title: card.title, state: card.state, due: card.due, body: card.body, refs: card.refs }] : []),
     workflows: desk.workflows.map((workflow) => ({
       id: workflow.id,
@@ -590,6 +622,7 @@ export function snapshot(desk: Desk): unknown {
       line: candidate.line
     })),
     mailCardOpen: desk.mailCardOpen,
+    vaultSites: desk.vault.map((entry) => ({ origin: entry.origin, account: entry.account ?? "" })),
     sends: desk.sends.map((record) => ({
       kind: record.kind,
       subject: record.subject,
@@ -620,6 +653,7 @@ export function deskApplyTurn(desk: Desk, turn: TurnResult): Desk {
     pendingPlan: planPending ? (turn.pendingPlan ?? desk.pendingPlan) : null,
     pendingDelete: planPending ? turn.pendingDelete : null,
     pendingMcp: planPending ? turn.pendingMcp : null,
+    pendingWorkflow: planPending ? turn.pendingWorkflow ?? null : null,
     pendingAgentWrite: planPending ? turn.pendingAgentWrite : null,
     pendingBrowserHandoff: turn.pendingBrowserHandoff,
     mcpServers: turn.mcpServers,
@@ -638,7 +672,7 @@ export function deskTurnInput(desk: Desk, now: number, userText: string) {
   return {
     ledger: desk.ledger,
     board: desk.board,
-    userSkills: desk.skills,
+    userSkills: materializeSkills(desk.skills),
     workflows: desk.workflows,
     mcpServers: desk.mcpServers,
     mcpUserHosts: desk.mcpUserHosts,

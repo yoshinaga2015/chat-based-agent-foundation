@@ -16,8 +16,14 @@ export const STEP_TYPES = [
   "web_search",
   "run_calc",
   "start_job",
-  "send"
+  "send",
+  "agent_turn"
 ] as const;
+
+/** 無人のターンの頼みごとの文字数。 */
+export const AGENT_TURN_PROMPT_MAX = 1000;
+/** 実行の記録を残す日数。月の上限を数えるのに足りる長さ。 */
+export const WORKFLOW_RUN_KEEP_MS = 62 * 24 * 60 * 60 * 1000;
 
 export type StepType = (typeof STEP_TYPES)[number];
 
@@ -43,6 +49,31 @@ export interface FlowStep {
   templateId?: string;
   preview?: string;
   button?: boolean;
+  /** agent_turn で開くスキル。 */
+  skill?: string;
+}
+
+/** 1 回の実行。yen は無人のターンの費用。 */
+export interface WorkflowRun {
+  at: number;
+  yen: number;
+  /** budget: 実行中に予算に届いた。no_budget: 残りがなく実行しなかった。timeout: 時間の上限で止めた。failed: モデルの呼び出しが失敗した。 */
+  stopped?: "budget" | "no_budget" | "timeout" | "failed";
+  /** 持ち主宛ての報告メール。送る設定がないときは持たない。 */
+  mail?: "sent" | "failed";
+}
+
+/** 終了条件。どちらかに届いたら無効にする。 */
+export interface WorkflowEnd {
+  maxRuns?: number;
+  until?: number;
+}
+
+/** fireDue が実行せずに積んだ無人のターン。 */
+export interface QueuedAgentTurn {
+  workflowId: string;
+  skill: string;
+  prompt: string;
 }
 
 export interface Workflow {
@@ -51,6 +82,10 @@ export interface Workflow {
   enabled: boolean;
   schedule: Schedule | null;
   steps: readonly FlowStep[];
+  end?: WorkflowEnd;
+  runs?: readonly WorkflowRun[];
+  /** 無人のターンの報告を書くスレッド。初回の実行で作る。 */
+  threadId?: string;
 }
 
 export interface FlowWorld {
@@ -74,7 +109,7 @@ export interface FlowLog {
 
 export type SaveWorkflowResult =
   | { ok: true; workflow: Workflow }
-  | { ok: false; reason: "name_required" | "unregistered_calc" | "unregistered_job" | "send_blocked" | "unknown_step" | "disconnected"; detail?: unknown };
+  | { ok: false; reason: "name_required" | "unregistered_calc" | "unregistered_job" | "send_blocked" | "unknown_step" | "disconnected" | "invalid_value"; detail?: unknown };
 
 export function saveWorkflow(
   raw: unknown,
@@ -105,12 +140,79 @@ export function saveWorkflow(
   }
   const ids = new Set(steps.map((step) => step.id));
   if (ids.size !== steps.length) return { ok: false, reason: "disconnected" };
+  if (steps.some((step) => step.type === "agent_turn") && steps.length !== 1) {
+    return { ok: false, reason: "invalid_value", detail: { constraint: "agent_turn は1つのワークフローに1段だけ。他の段と混ぜない" } };
+  }
+  const end = parseEnd("end" in raw ? raw.end : undefined);
+  if (!end.ok) return end;
   for (const step of steps) {
     if ((step.onEmpty && !ids.has(step.onEmpty)) || (step.onMissing && !ids.has(step.onMissing))) {
       return { ok: false, reason: "disconnected", detail: { id: step.id } };
     }
   }
-  return { ok: true, workflow: { id, name, enabled, schedule, steps } };
+  const runs = "runs" in raw && Array.isArray(raw.runs) ? raw.runs.filter(isRun) : [];
+  return {
+    ok: true,
+    workflow: { id, name, enabled, schedule, steps, ...(end.end ? { end: end.end } : {}), ...(runs.length > 0 ? { runs } : {}) }
+  };
+}
+
+function parseEnd(raw: unknown): { ok: true; end: WorkflowEnd | null } | { ok: false; reason: "invalid_value"; detail: { constraint: string } } {
+  if (raw == null) return { ok: true, end: null };
+  if (typeof raw !== "object") return { ok: false, reason: "invalid_value", detail: { constraint: "終了条件は回数か期限" } };
+  const maxRuns = "maxRuns" in raw ? raw.maxRuns : undefined;
+  const until = "until" in raw ? raw.until : undefined;
+  if (maxRuns !== undefined && (typeof maxRuns !== "number" || !Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > 1000)) {
+    return { ok: false, reason: "invalid_value", detail: { constraint: "回数は1以上1000以下の整数" } };
+  }
+  if (until !== undefined && (typeof until !== "number" || !Number.isFinite(until))) {
+    return { ok: false, reason: "invalid_value", detail: { constraint: "期限は時刻（ミリ秒）" } };
+  }
+  if (maxRuns === undefined && until === undefined) return { ok: true, end: null };
+  return { ok: true, end: { ...(maxRuns !== undefined ? { maxRuns } : {}), ...(until !== undefined ? { until } : {}) } };
+}
+
+function isRun(raw: unknown): raw is WorkflowRun {
+  if (!raw || typeof raw !== "object") return false;
+  const run = raw as Record<string, unknown>;
+  return typeof run["at"] === "number" && typeof run["yen"] === "number" &&
+    (run["stopped"] === undefined || ["budget", "no_budget", "timeout", "failed"].includes(run["stopped"] as string)) &&
+    (run["mail"] === undefined || run["mail"] === "sent" || run["mail"] === "failed");
+}
+
+/** 終了条件に届いたか。回数は記録の数で数える。 */
+export function workflowEnded(workflow: Workflow, now: number): boolean {
+  const end = workflow.end;
+  if (!end) return false;
+  if (end.until !== undefined && now >= end.until) return true;
+  return end.maxRuns !== undefined && (workflow.runs?.length ?? 0) >= end.maxRuns;
+}
+
+/**
+ * 並んで走ったターンの確定で、時計の記録を古い値に戻さない。
+ * spoken の一覧を正本にし、同じ id があれば実行の記録は和集合、次の実行時刻は遅いほう、スレッドは残っているほうを使う。
+ */
+export function mergeWorkflowBookkeeping(spoken: readonly Workflow[], latest: readonly Workflow[]): Workflow[] {
+  return spoken.map((workflow) => {
+    const fresher = latest.find((item) => item.id === workflow.id);
+    if (!fresher) return workflow;
+    const byAt = new Map<number, WorkflowRun>();
+    for (const run of [...(workflow.runs ?? []), ...(fresher.runs ?? [])]) byAt.set(run.at, { ...byAt.get(run.at), ...run });
+    const runs = [...byAt.values()].sort((left, right) => left.at - right.at);
+    const schedule = workflow.schedule && fresher.schedule && workflow.schedule.kind === fresher.schedule.kind
+      ? { ...workflow.schedule, nextFireAt: Math.max(workflow.schedule.nextFireAt, fresher.schedule.nextFireAt) }
+      : workflow.schedule;
+    const threadId = workflow.threadId ?? fresher.threadId;
+    const merged: Workflow = { ...workflow, schedule, ...(runs.length > 0 ? { runs } : {}), ...(threadId ? { threadId } : {}) };
+    return workflowEnded(merged, runs.at(-1)?.at ?? 0) ? { ...merged, enabled: false } : merged;
+  });
+}
+
+/** 実行を記録し、古い記録を捨て、終了条件に届いたら無効にする。 */
+export function recordWorkflowRun(workflow: Workflow, run: WorkflowRun): Workflow {
+  const runs = [...(workflow.runs ?? []).filter((item) => run.at - item.at < WORKFLOW_RUN_KEEP_MS), run];
+  const next = { ...workflow, runs };
+  return workflowEnded(next, run.at) ? { ...next, enabled: false } : next;
 }
 
 export function runWorkflow(workflow: Workflow, world: FlowWorld): {
@@ -169,11 +271,16 @@ export function fireDue(
   workflows: readonly Workflow[],
   world: FlowWorld,
   now: number
-): FlowWorld & { workflows: Workflow[]; ran: string[]; log: FlowLog[] } {
+): FlowWorld & { workflows: Workflow[]; ran: string[]; log: FlowLog[]; queued: QueuedAgentTurn[] } {
   let current: FlowWorld = { ...world, now };
   const ran: string[] = [];
   const log: FlowLog[] = [];
+  const queued: QueuedAgentTurn[] = [];
   const nextWorkflows: Workflow[] = [];
+  // 無人のターンは 1 刻み 1 件。期日の古い順に回し、残りは期日のまま次の刻みに回す。
+  const turnId = workflows
+    .filter((workflow) => workflow.enabled && workflow.schedule && isDue(workflow.schedule, now) && !workflowEnded(workflow, now) && workflow.steps[0]?.type === "agent_turn")
+    .sort((left, right) => left.schedule!.nextFireAt - right.schedule!.nextFireAt)[0]?.id;
   for (const workflow of workflows) {
     if (!workflow.enabled || !workflow.schedule) {
       nextWorkflows.push(workflow);
@@ -181,6 +288,21 @@ export function fireDue(
     }
     if (!isDue(workflow.schedule, now)) {
       nextWorkflows.push(workflow);
+      continue;
+    }
+    if (workflowEnded(workflow, now)) {
+      nextWorkflows.push({ ...workflow, enabled: false });
+      continue;
+    }
+    const turn = workflow.steps[0];
+    if (turn?.type === "agent_turn") {
+      if (workflow.id !== turnId) {
+        nextWorkflows.push(workflow);
+        continue;
+      }
+      queued.push({ workflowId: workflow.id, skill: turn.skill ?? "", prompt: turn.prompt ?? "" });
+      ran.push(workflow.id);
+      nextWorkflows.push({ ...workflow, schedule: advanceSchedule(workflow.schedule, now) });
       continue;
     }
     const out = runWorkflow(workflow, current);
@@ -192,7 +314,7 @@ export function fireDue(
       schedule: advanceSchedule(workflow.schedule, now)
     });
   }
-  return { ...current, workflows: nextWorkflows, ran, log };
+  return { ...current, workflows: nextWorkflows, ran, log, queued };
 }
 
 function parseStep(
@@ -266,6 +388,16 @@ function parseStep(
     if (!prompt) return { ok: false, reason: "disconnected", detail: { id } };
     step.prompt = prompt;
   }
+  if (type === "agent_turn") {
+    const skill = "skill" in item && typeof item.skill === "string" ? item.skill.trim() : "";
+    const prompt = "prompt" in item && typeof item.prompt === "string" ? item.prompt.trim() : "";
+    if (!skill) return { ok: false, reason: "invalid_value", detail: { constraint: "開くスキルの名前が要る" } };
+    if (!prompt || prompt.length > AGENT_TURN_PROMPT_MAX) {
+      return { ok: false, reason: "invalid_value", detail: { constraint: `頼みごとは1文字以上${AGENT_TURN_PROMPT_MAX}文字以内` } };
+    }
+    step.skill = skill;
+    step.prompt = prompt;
+  }
   if (type === "web_search") {
     const query = "query" in item && typeof item.query === "string" ? item.query : "";
     if (!query) return { ok: false, reason: "disconnected", detail: { id } };
@@ -301,6 +433,9 @@ function execute(step: FlowStep, world: FlowWorld): { ledger: Ledger; board: Boa
     const value = fn(step.input);
     const ok = !(value && typeof value === "object" && "ok" in value && value.ok === false);
     return { ledger: world.ledger, board: world.board, posts: world.posts, log: { id: step.id, type: step.type, ok, detail: value } };
+  }
+  if (step.type === "agent_turn") {
+    return { ledger: world.ledger, board: world.board, posts: world.posts, log: { id: step.id, type: step.type, ok: false, detail: { constraint: "無人のターンは待ち行列で回す" } } };
   }
   if (step.type === "start_job") {
     const fn = step.name ? world.jobs.get(step.name) : undefined;

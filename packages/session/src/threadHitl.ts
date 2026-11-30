@@ -4,7 +4,8 @@ import {
   type PendingAgentWrite,
   type PendingBrowserHandoff,
   type PendingDelete,
-  type PendingMcp
+  type PendingMcp,
+  type PendingWorkflow
 } from "agent";
 import type { Session, Thread } from "./session";
 
@@ -16,6 +17,7 @@ export interface ThreadHitl {
   pendingPlan: string | null;
   pendingDelete: PendingDelete | null;
   pendingMcp: PendingMcp | null;
+  pendingWorkflow?: PendingWorkflow | null;
   pendingAgentWrite: PendingAgentWrite | null;
 }
 
@@ -25,6 +27,7 @@ function deskHitl(desk: Desk): ThreadHitl | null {
     pendingPlan: desk.pendingPlan,
     pendingDelete: desk.pendingDelete,
     pendingMcp: desk.pendingMcp,
+    pendingWorkflow: desk.pendingWorkflow,
     pendingAgentWrite: desk.pendingAgentWrite
   };
 }
@@ -40,6 +43,7 @@ function clearDeskHitl(desk: Desk): Desk {
     pendingPlan: null,
     pendingDelete: null,
     pendingMcp: null,
+    pendingWorkflow: null,
     pendingAgentWrite: null,
     pendingBrowserHandoff: null
   };
@@ -79,6 +83,7 @@ export function mountThreadHitl(session: Session, threadId: string | null): Sess
       pendingPlan: hitl?.pendingPlan ?? null,
       pendingDelete: hitl?.pendingDelete ?? null,
       pendingMcp: hitl?.pendingMcp ?? null,
+      pendingWorkflow: hitl?.pendingWorkflow ?? null,
       pendingAgentWrite: hitl?.pendingAgentWrite ?? null,
       pendingBrowserHandoff: thread?.browserHandoff ?? null
     }

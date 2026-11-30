@@ -22,6 +22,30 @@ describe("チャット添付", () => {
     ])).toEqual({ ok: false, reason: "too_many" });
   });
 
+  it("PDF はページ画像と総ページ数を添えて受理する", () => {
+    const parsed = parseSpeakAttachments([{
+      name: "a.pdf",
+      media: "application/pdf",
+      dataBase64: "AAAA",
+      pages: [{ media: "image/jpeg", dataBase64: "qq==" }],
+      pageCount: 8
+    }]);
+    expect(parsed).toEqual({
+      ok: true,
+      attachments: [{ name: "a.pdf", media: "application/pdf", dataBase64: "AAAA", pages: [{ media: "image/jpeg", dataBase64: "qq==" }], pageCount: 8 }]
+    });
+  });
+
+  it("ページ画像のない PDF、上限を超えるページ、総数より多いページ、画像に付いたページは拒む", () => {
+    const page = { media: "image/jpeg", dataBase64: "qq==" };
+    const pdf = { name: "a.pdf", media: "application/pdf", dataBase64: "AAAA" };
+    expect(parseSpeakAttachments([pdf])).toEqual({ ok: false, reason: "bad_pages" });
+    expect(parseSpeakAttachments([{ ...pdf, pages: Array(5).fill(page), pageCount: 9 }])).toEqual({ ok: false, reason: "bad_pages" });
+    expect(parseSpeakAttachments([{ ...pdf, pages: [page, page], pageCount: 1 }])).toEqual({ ok: false, reason: "bad_pages" });
+    expect(parseSpeakAttachments([{ ...pdf, pages: [{ media: "image/png", dataBase64: "qq==" }], pageCount: 1 }])).toEqual({ ok: false, reason: "bad_pages" });
+    expect(parseSpeakAttachments([{ name: "a.png", media: "image/png", dataBase64: "qq==", pages: [page], pageCount: 1 }])).toEqual({ ok: false, reason: "bad_pages" });
+  });
+
   it("画像は Chat Completions に載せない（観察文は呼び出し側）", () => {
     expect(userContentWithAttachments("見て", [
       { name: "x.png", media: "image/png", dataBase64: "qq==" }

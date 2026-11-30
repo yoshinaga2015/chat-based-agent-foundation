@@ -52,6 +52,7 @@ const KIND_BY_TOOL: Record<string, ActivityKind> = {
   browser_snapshot: "browser",
   browser_click: "browser",
   browser_type: "browser",
+  browser_login: "browser",
   browser_scroll: "browser",
   browser_select: "browser",
   browser_close: "browser",
@@ -245,6 +246,11 @@ export function describeToolActivity(
       return {
         kind,
         label: status === "running" ? "入力しています" : status === "ok" ? "入力した" : "入力に失敗"
+      };
+    case "browser_login":
+      return {
+        kind,
+        label: status === "running" ? "ログイン情報を入れています" : status === "ok" ? "ログイン情報を入れた" : "ログイン情報を入れられなかった"
       };
     case "browser_scroll":
       return {

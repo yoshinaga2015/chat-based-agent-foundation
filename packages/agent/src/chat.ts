@@ -1,5 +1,6 @@
 // AI バインディングで対話モデルを呼ぶ。OpenAI 互換と Workers AI 旧形式の両方の応答を読む。
 import type { ChatConfig } from "./config";
+import type { TokenUsage } from "./pricing";
 import { tokensFromChatUsage } from "./usage";
 
 export type ChatContentPart =
@@ -34,6 +35,8 @@ export interface ChatCompletion {
   toolCalls: ChatToolCall[];
   /** プロバイダ usage の合計。無いときは 0。 */
   tokens: number;
+  /** 入力と出力の内訳。プロバイダが分けて返したときだけ。 */
+  usage?: TokenUsage;
 }
 
 export type ChatComplete = (input: {
@@ -85,8 +88,14 @@ export function readChatOutput(output: unknown): ChatCompletion {
   return {
     content: typeof content === "string" ? content : content == null ? null : JSON.stringify(content),
     toolCalls: (Array.isArray(rawCalls) ? rawCalls : []).flatMap((call, index) => toolCall(call, index)),
-    tokens: tokensFromChatUsage(record.usage)
+    tokens: tokensFromChatUsage(record.usage),
+    ...usageOf(record.usage)
   };
+}
+
+function usageOf(raw?: { prompt_tokens?: number; completion_tokens?: number }): { usage?: TokenUsage } {
+  if (typeof raw?.prompt_tokens !== "number" || typeof raw.completion_tokens !== "number") return {};
+  return { usage: { input: Math.max(0, Math.floor(raw.prompt_tokens)), output: Math.max(0, Math.floor(raw.completion_tokens)) } };
 }
 
 function toolCall(raw: RawToolCall, index: number): ChatToolCall[] {

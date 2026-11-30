@@ -10,6 +10,7 @@ import { clickWithPlaywright } from "./browserClick";
 import { insertTextIntoPage } from "./browserInsertText";
 import { screenshotPage } from "./browserScreenshot";
 import { scrollOnPage, selectOnPage } from "./browserScrollSelect";
+import { leaveVaultOrigin, readLoginFields, redactPasswordText } from "./browserVault";
 
 type PlaywrightModule = typeof import("playwright");
 type Browser = import("playwright").Browser;
@@ -24,6 +25,26 @@ export function createLocalBrowserSession(
   let browser: Browser | null = null;
   let page: Page | null = null;
   let closed = false;
+  let loginOrigin: string | null = null;
+
+  async function closeSession(): Promise<void> {
+    loginOrigin = null;
+    closed = true;
+    const current = browser;
+    browser = null;
+    page = null;
+    if (current) await current.close().catch(() => undefined);
+  }
+
+  async function stay(url: string): Promise<void> {
+    const origin = loginOrigin;
+    await leaveVaultOrigin(url, origin, closeSession);
+  }
+
+  function openPage(): Page {
+    if (!page) throw new Error("先に browser_navigate");
+    return page;
+  }
 
   async function ensurePage(): Promise<Page> {
     if (closed) throw new Error("browser_session_closed");
@@ -45,8 +66,9 @@ export function createLocalBrowserSession(
 
   async function snapOf(current: Page): Promise<BrowserSessionSnapshot> {
     const url = current.url();
+    await stay(url);
     const title = await current.title().catch(() => "");
-    const text = await accessibilityText(current);
+    const text = await redactPasswordText(current, await accessibilityText(current));
     return { url, title, text, truncated: false };
   }
 
@@ -68,10 +90,15 @@ export function createLocalBrowserSession(
       const current = await ensurePage();
       return snapOf(current);
     },
+    loginFields: (usernameSelector, passwordSelector) => readLoginFields(openPage(), usernameSelector, passwordSelector),
+    async markLogin(origin) {
+      loginOrigin = origin;
+    },
     async click(target: BrowserClickTarget) {
       const current = await ensurePage();
       await clickWithPlaywright(current, target);
       await delay(200);
+      await stay(current.url());
       return { url: current.url(), title: await current.title().catch(() => "") };
     },
     async type(selector, text, submit = false) {
@@ -80,18 +107,21 @@ export function createLocalBrowserSession(
       await loc.fill(text, { timeout: 10_000 });
       if (submit) await loc.press("Enter");
       await delay(200);
+      await stay(current.url());
       return { url: current.url(), title: await current.title().catch(() => "") };
     },
     async scroll(target: BrowserScrollTarget) {
       const current = await ensurePage();
       const result = await scrollOnPage(current, target);
       await delay(200);
+      await stay(result.url);
       return result;
     },
     async select(target: BrowserSelectTarget) {
       const current = await ensurePage();
       const result = await selectOnPage(current, target);
       await delay(200);
+      await stay(result.url);
       return result;
     },
     async insertText(text) {
@@ -112,13 +142,7 @@ export function createLocalBrowserSession(
     async detachForHandoff() {
       // CDP は残す（local は同一プロセスのウィンドウが操作面）。
     },
-    async close() {
-      closed = true;
-      const b = browser;
-      browser = null;
-      page = null;
-      if (b) await b.close().catch(() => undefined);
-    }
+    close: () => closeSession()
   };
 }
 
@@ -130,7 +154,7 @@ async function loadPlaywright(): Promise<PlaywrightModule> {
   try {
     return await import("playwright");
   } catch {
-    throw new Error("playwright が無い。packages/agent で pnpm add playwright && npx playwright install chromium");
+    throw new Error("playwright がない。packages/agent で pnpm add playwright && npx playwright install chromium");
   }
 }
 

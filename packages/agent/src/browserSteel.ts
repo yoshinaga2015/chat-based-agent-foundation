@@ -10,6 +10,8 @@ import type {
 import { screenshotPage } from "./browserScreenshot";
 import { scrollOnPage, selectOnPage } from "./browserScrollSelect";
 import { wrapSteelLivePlayerUrl } from "./browserSteelPlayer";
+import { readLoginFields, redactPasswordText } from "./browserVault";
+import { leavesVaultOrigin } from "./vault";
 
 type PlaywrightModule = typeof import("playwright");
 type Browser = import("playwright").Browser;
@@ -32,7 +34,7 @@ export function createSteelBrowserSession(
   env: Readonly<Record<string, string | undefined>> = {}
 ): BrowserSession {
   const apiKey = env["STEEL_API_KEY"]?.trim() ?? "";
-  if (!apiKey) throw new Error("STEEL_API_KEY が無い");
+  if (!apiKey) throw new Error("STEEL_API_KEY がない");
   const base = (env["STEEL_BASE_URL"]?.trim() || "https://api.steel.dev").replace(/\/$/, "");
 
   let steelId: string | null = null;
@@ -41,6 +43,33 @@ export function createSteelBrowserSession(
   let browser: Browser | null = null;
   let page: Page | null = null;
   let closed = false;
+  let loginOrigin: string | null = null;
+
+  async function release(): Promise<void> {
+    closed = true;
+    const current = browser;
+    const id = steelId;
+    browser = null;
+    page = null;
+    steelId = null;
+    websocketUrl = null;
+    viewerUrl = null;
+    if (current) await current.close().catch(() => undefined);
+    if (id) await releaseRemoteSession(base, apiKey, id).catch(() => undefined);
+    closed = false;
+  }
+
+  async function stay(url: string): Promise<void> {
+    if (!leavesVaultOrigin(url, loginOrigin)) return;
+    loginOrigin = null;
+    await release();
+    throw new Error("vault_origin_left");
+  }
+
+  function openPage(): Page {
+    if (!page) throw new Error("先に browser_navigate");
+    return page;
+  }
 
   async function connectPage(sessionId: string, wsHint: string | null): Promise<Page> {
     const pw = await loadPlaywright();
@@ -83,8 +112,9 @@ export function createSteelBrowserSession(
 
   async function snapOf(current: Page): Promise<BrowserSessionSnapshot> {
     const url = current.url();
+    await stay(url);
     const title = await current.title().catch(() => "");
-    const text = await accessibilityText(current);
+    const text = await redactPasswordText(current, await accessibilityText(current));
     return { url, title, text, truncated: false };
   }
 
@@ -105,10 +135,15 @@ export function createSteelBrowserSession(
       const current = await ensurePage();
       return snapOf(current);
     },
+    loginFields: (usernameSelector, passwordSelector) => readLoginFields(openPage(), usernameSelector, passwordSelector),
+    async markLogin(origin) {
+      loginOrigin = origin;
+    },
     async click(target: BrowserClickTarget) {
       const current = await ensurePage();
       await clickWithPlaywright(current, target);
       await delay(200);
+      await stay(current.url());
       return { url: current.url(), title: await current.title().catch(() => "") };
     },
     async type(selector, text, submit = false) {
@@ -117,18 +152,21 @@ export function createSteelBrowserSession(
       await loc.fill(text, { timeout: 10_000 });
       if (submit) await loc.press("Enter");
       await delay(200);
+      await stay(current.url());
       return { url: current.url(), title: await current.title().catch(() => "") };
     },
     async scroll(target: BrowserScrollTarget) {
       const current = await ensurePage();
       const result = await scrollOnPage(current, target);
       await delay(200);
+      await stay(result.url);
       return result;
     },
     async select(target: BrowserSelectTarget) {
       const current = await ensurePage();
       const result = await selectOnPage(current, target);
       await delay(200);
+      await stay(result.url);
       return result;
     },
     async insertText(text) {
@@ -178,18 +216,8 @@ export function createSteelBrowserSession(
       if (b) await b.close().catch(() => undefined);
     },
     async close() {
-      closed = true;
-      const b = browser;
-      const id = steelId;
-      browser = null;
-      page = null;
-      steelId = null;
-      websocketUrl = null;
-      viewerUrl = null;
-      if (b) await b.close().catch(() => undefined);
-      if (id) await releaseRemoteSession(base, apiKey, id).catch(() => undefined);
-      // 同一プロセスで開き直せる（sidecar がインスタンスを使い回す場合）
-      closed = false;
+      loginOrigin = null;
+      await release();
     }
   };
 }
@@ -302,7 +330,7 @@ async function loadPlaywright(): Promise<PlaywrightModule> {
   try {
     return await import("playwright");
   } catch {
-    throw new Error("playwright が無い。packages/agent で pnpm add playwright");
+    throw new Error("playwright がない。packages/agent で pnpm add playwright");
   }
 }
 

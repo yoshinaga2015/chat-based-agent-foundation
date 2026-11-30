@@ -81,11 +81,11 @@ export class BrowserAct extends DurableObject<Env> {
       if (!container.running) {
         const key = this.env.STEEL_API_KEY?.trim() ?? "";
         if (!key) {
-          return Response.json({ error: "STEEL_API_KEY が無い" }, { status: 503 });
+          return Response.json({ error: "STEEL_API_KEY がない" }, { status: 503 });
         }
         const actToken = this.env.FUDO_BROWSER_ACT_TOKEN?.trim() ?? "";
         if (!actToken) {
-          return Response.json({ error: "FUDO_BROWSER_ACT_TOKEN が無い" }, { status: 503 });
+          return Response.json({ error: "FUDO_BROWSER_ACT_TOKEN がない" }, { status: 503 });
         }
         const image = container.images?.["browser-act"];
         if (!image) {
@@ -172,6 +172,8 @@ function withSteelHttpFallback(env: Env, primary: BrowserSession): BrowserSessio
   return {
     navigate: (url) => via((s) => s.navigate(url)),
     snapshot: () => via((s) => s.snapshot()),
+    loginFields: (usernameSelector, passwordSelector) => via((s) => s.loginFields(usernameSelector, passwordSelector)),
+    markLogin: (origin) => via((s) => s.markLogin(origin)),
     click: (target) => via((s) => s.click(target)),
     type: (selector, text, submit) => via((s) => s.type(selector, text, submit)),
     scroll: (target) => via((s) => s.scroll(target)),
@@ -283,6 +285,11 @@ function createDoBrowserSession(env: Env): BrowserSession {
       return result;
     },
     snapshot: () => call<BrowserSessionSnapshot>("/snapshot"),
+    loginFields: (usernameSelector, passwordSelector) =>
+      call<{ username: number; password: number }>("/login-fields", { usernameSelector, passwordSelector }),
+    markLogin: async (origin) => {
+      await call<{ ok: true }>("/login-origin", { origin });
+    },
     click: (target) => call<{ url: string; title: string }>("/click", target),
     type: (selector, text, submit) =>
       call<{ url: string; title: string }>("/type", { selector, text, submit: submit === true }),

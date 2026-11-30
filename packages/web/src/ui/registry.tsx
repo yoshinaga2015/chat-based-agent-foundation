@@ -4,6 +4,7 @@ import type { FormValue, PickItem, PlaceItem, UiPart } from "../types";
 import { HITL_CATALOG } from "./hitl";
 import {
   FactRowsPart,
+  FilePart,
   JobProgressPart,
   KanbanSnipPart,
   LedgerFiguresPart,
@@ -48,7 +49,8 @@ export const UI_PART_KINDS = [
   "place_list",
   "map_snip",
   "checklist",
-  "draft_preview"
+  "draft_preview",
+  "file"
 ] as const;
 
 export type UiRenderOptions = {
@@ -131,6 +133,8 @@ export function renderUiPart(
       );
     case "draft_preview":
       return <DraftPreviewPart part={part} disabled={options.pickDisabled} />;
+    case "file":
+      return <FilePart part={part} />;
     default: {
       const _exhaustive: never = part;
       void _exhaustive;

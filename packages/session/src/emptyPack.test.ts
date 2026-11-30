@@ -32,8 +32,9 @@ describe("ドメインのパックが無い殻", () => {
     expect(domainPack().id).toBe("none");
     const session = createSession();
     expect(session.desk.domain).toBeNull();
-    const view = viewOf(session) as Record<string, unknown>;
+    const view = viewOf(session) as Record<string, unknown> & { skills: { name: string }[] };
     for (const key of ["properties", "proforma", "files", "unread", "income"]) expect(view).not.toHaveProperty(key);
+    expect(view.skills.map((skill) => skill.name)).not.toContain("read-flyer");
     const blob = dumpSession(session);
     expect(blob.files).toEqual([]);
     expect(blob.domain).toBeNull();
@@ -51,6 +52,18 @@ describe("ドメインのパックが無い殻", () => {
     expect(tools).toEqual(expect.arrayContaining(["web_search", "browser_fetch", "write_records", "kanban_add"]));
     const write = seen[0]!.find((tool) => tool.function.name === "write_records");
     expect(JSON.stringify(write?.function.parameters)).not.toContain("property");
+    const read = seen[0]!.find((tool) => tool.function.name === "read_records");
+    expect(JSON.stringify(read?.function.parameters)).not.toContain("property");
+  });
+
+  it("チャット：画面状態に物件の行を足さない", async () => {
+    let system = "";
+    await draftSpeak(createSession(), "状況を教えて", 1, async ({ messages }) => {
+      system = String(messages.find((message) => message.role === "system")?.content ?? "");
+      return { content: "了解です。", toolCalls: [], tokens: 1 };
+    });
+    expect(system).toContain("【現在の画面状態】");
+    expect(system).not.toContain("物件");
   });
 
   it("チャット：比較の発話もモデルへ渡す", async () => {
