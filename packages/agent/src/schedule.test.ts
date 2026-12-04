@@ -104,6 +104,7 @@ describe("無人のターン", () => {
       complete: async () => ({ content: "呼ばれない", toolCalls: [], tokens: 1 })
     });
     expect(turn.timeStopped).toBe(true);
+    expect(turn.text).toBe("時間の上限に達したため、ここまでで止めています。");
     expect(turn.text).not.toBe(TIME_STOP_TEXT);
   });
 

@@ -2,6 +2,7 @@ import {
   Banner,
   Badge,
   Button,
+  Popover,
   Checkbox,
   Collapsible,
   Dialog,
@@ -40,6 +41,7 @@ import {
   PlugsConnectedIcon,
   PlayIcon,
   PlusIcon,
+  QuestionIcon,
   SealCheckIcon,
   SidebarSimpleIcon,
   SparkleIcon,
@@ -65,6 +67,7 @@ import {
   type KeyboardEvent,
   type ReactNode
 } from "react";
+import { matchShortcut, shortcutHelp } from "./shortcuts";
 import {
   capabilityCatalog,
   MCP_FREE_BEARER_HINT,
@@ -84,6 +87,8 @@ import {
   postBrowserHandoffType,
   postJson,
   deleteVault,
+  postBrokerMail,
+  postMailEnabled,
   postVault,
   readEvents,
   documentHref,
@@ -103,7 +108,7 @@ import {
   readyCapabilities,
   writeDismissedCapabilityGaps
 } from "./capabilityGapNotice";
-import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, PlanHitlBanner } from "./ui/hitl";
+import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, isSettingsPlan, PlanHitlBanner } from "./ui/hitl";
 import { DismissibleNoticeBanner } from "./ui/noticeBanner";
 import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
 import { pickSelectionText, placeSelectionText } from "./ui/parts";
@@ -152,6 +157,7 @@ import {
   type ProductView,
   type SkillView,
   type ThreadLine,
+  type UiPart,
   type ChatModelChoice,
   type WorkflowView
 } from "./types";
@@ -516,6 +522,47 @@ export function App() {
     }
   }
 
+  function createThread() {
+    setEditingThreadId(null);
+    leaveGallery();
+    setPane("chat");
+    showThreadProgress(null);
+    void postJson("/api/thread", {}).then((next) => {
+      setView(next);
+      showThreadProgress(next.activeThreadId);
+      setComposerFocusNonce((n) => n + 1);
+    });
+  }
+
+  function openThread(id: string) {
+    setEditingThreadId(null);
+    leaveGallery();
+    setPane("chat");
+    if (id === viewRef.current?.activeThreadId) return;
+    showThreadProgress(id);
+    void postJson("/api/thread", { id }).then((next) => {
+      setView(next);
+      showThreadProgress(next.activeThreadId);
+    });
+  }
+
+  function stepThread(delta: -1 | 1) {
+    const threads = viewRef.current?.threads ?? [];
+    if (!threads.length) return;
+    const current = viewRef.current?.activeThreadId;
+    const index = threads.findIndex((thread) => thread.id === current);
+    const nextIndex = index < 0 ? (delta > 0 ? 0 : threads.length - 1) : index + delta;
+    const next = threads[nextIndex];
+    if (!next || next.id === current) return;
+    openThread(next.id);
+  }
+
+  function focusComposer() {
+    leaveGallery();
+    setPane("chat");
+    setComposerFocusNonce((n) => n + 1);
+  }
+
   return (
     <Sidebar.Provider
       className="h-dvh"
@@ -527,6 +574,13 @@ export function App() {
       mobileBreakpoint={760}
       onWidthChange={(next) => localStorage.setItem("nav-width", String(next))}
     >
+      <ShortcutKeys
+        onNewThread={createThread}
+        onPrevThread={() => stepThread(-1)}
+        onNextThread={() => stepThread(1)}
+        onStop={() => void stopSpeaking()}
+        onFocusComposer={focusComposer}
+      />
       <Sidebar>
         <Sidebar.Header>
           <div className="flex min-w-0 flex-1 items-center gap-2 px-2 group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:px-0">
@@ -551,14 +605,12 @@ export function App() {
             runningThreadIds={runningThreads}
             editingThreadId={editingThreadId}
             onEditingThreadId={setEditingThreadId}
-            onPane={setPane}
             onView={(next) => {
               setView(next);
               showThreadProgress(next.activeThreadId);
             }}
-            onLeaveGallery={leaveGallery}
-            onShowThreadProgress={showThreadProgress}
-            onNewThread={() => setComposerFocusNonce((n) => n + 1)}
+            onCreateThread={createThread}
+            onOpenThread={openThread}
           />
         </Sidebar.Content>
         <Sidebar.Footer>
@@ -572,6 +624,7 @@ export function App() {
             }}
             onColorPreference={() => setColorPreference((current) => nextColorPreference(current))}
           />
+          <ShortcutHelp />
           <Sidebar.Trigger className="ml-auto">
             <SidebarSimpleIcon size={16} aria-hidden />
           </Sidebar.Trigger>
@@ -653,8 +706,8 @@ export function App() {
               void postJson("/api/notice", { scope: "notice" }).then(setView);
             }}
             onPlan={(decision) => {
-              // 削除 HITL は承認時に卓が適用済み。「続けて。」だと再削除して見つからないと誤る。
-              const skipContinue = decision === "approve" && (view!.pendingDelete !== null || view!.pendingMcp !== null || view!.pendingWorkflow !== null);
+              // 削除と投資基準は承認時に卓が適用済み。「続けて。」だと、済んだ操作をもう一度承認待ちと言い直す。
+              const skipContinue = decision === "approve" && (view!.pendingDelete !== null || view!.pendingMcp !== null || view!.pendingWorkflow !== null || isSettingsPlan(view!.pendingPlan));
               void postJson("/api/plan", { decision, threadId: view!.activeThreadId }).then((next) => {
                 setView(next);
                 if (decision === "approve" && !skipContinue) void send("続けて。", null);
@@ -662,6 +715,12 @@ export function App() {
             }}
             onPick={(text) => {
               void send(text, null);
+            }}
+            sendEnabled={view!.sendEnabled === true}
+            onBrokerMail={async (fields) => {
+              const result = await postBrokerMail(fields);
+              if (result.ok) setView(result.view);
+              return result.ok ? { ok: true } : { ok: false, reason: result.reason };
             }}
             onFormCommit={(values, speakSummary) => {
               if (speakSummary) {
@@ -703,6 +762,12 @@ export function App() {
           <SettingsPane
             capabilityGaps={view?.capabilityGaps ?? []}
             vaultSites={view?.vaultSites ?? []}
+            sendEnabled={view?.sendEnabled === true}
+            onMailEnabled={(enabled) => {
+              void postMailEnabled(enabled).then((result) => {
+                if (result.ok) setView(result.view);
+              });
+            }}
             developerMode={developerMode}
             onChange={setView}
             onDeveloperMode={(next) => {
@@ -871,6 +936,82 @@ function SidebarPaneButtons(props: {
   );
 }
 
+function ShortcutHelp() {
+  const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        render={
+          <Button size="sm" shape="square" variant="ghost" type="button" aria-label="ヘルプ">
+            <QuestionIcon size={16} aria-hidden />
+          </Button>
+        }
+      />
+      <Popover.Content side="top" align="end" className="w-72 px-4 py-4">
+        <Popover.Title>ショートカット</Popover.Title>
+        <ul className="mt-4 flex flex-col gap-2">
+          {shortcutHelp(mod).map((row) => (
+            <li key={row.action} className="flex min-h-8 items-center justify-between gap-4">
+              <span>{row.action}</span>
+              <span className="flex shrink-0 items-center gap-1">
+                {row.keys.map((chord) => (
+                  <kbd
+                    key={chord}
+                    className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-kumo-tint px-1.5 text-xs text-kumo-default tabular-nums ring ring-kumo-line"
+                  >
+                    {chord}
+                  </kbd>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Popover.Content>
+    </Popover.Root>
+  );
+}
+
+function ShortcutKeys(props: {
+  onNewThread: () => void;
+  onPrevThread: () => void;
+  onNextThread: () => void;
+  onStop: () => void;
+  onFocusComposer: () => void;
+}) {
+  const closeDrawer = useCloseMobileDrawer();
+  const propsRef = useRef(props);
+  const closeRef = useRef(closeDrawer);
+  propsRef.current = props;
+  closeRef.current = closeDrawer;
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      const action = matchShortcut({
+        key: event.key,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        repeat: event.repeat,
+        composing: event.isComposing
+      });
+      if (!action || event.defaultPrevented) return;
+      if (action === "stop") {
+        propsRef.current.onStop();
+        return;
+      }
+      event.preventDefault();
+      closeRef.current();
+      if (action === "new-thread") propsRef.current.onNewThread();
+      else if (action === "prev-thread") propsRef.current.onPrevThread();
+      else if (action === "next-thread") propsRef.current.onNextThread();
+      else propsRef.current.onFocusComposer();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  return null;
+}
+
 function SidebarThreadList(props: {
   pane: Pane;
   threads: ProductView["threads"];
@@ -878,19 +1019,12 @@ function SidebarThreadList(props: {
   runningThreadIds: readonly string[];
   editingThreadId: string | null;
   onEditingThreadId: (id: string | null) => void;
-  onPane: (pane: Pane) => void;
   onView: (view: ProductView) => void;
-  onLeaveGallery: () => void;
-  onShowThreadProgress: (threadId: string | null) => void;
-  onNewThread: () => void;
+  onCreateThread: () => void;
+  onOpenThread: (id: string) => void;
 }) {
   const closeDrawer = useCloseMobileDrawer();
   const running = new Set(props.runningThreadIds);
-  function openChat() {
-    props.onLeaveGallery();
-    props.onPane("chat");
-    closeDrawer();
-  }
   return (
     <Sidebar.Group>
       <div className="mt-4 mb-2 flex items-center gap-1 px-1 [[data-sidebar=group]:first-child_&]:mt-2">
@@ -901,14 +1035,11 @@ function SidebarThreadList(props: {
           variant="ghost"
           type="button"
           aria-label="新しい会話"
+          aria-keyshortcuts="Meta+Shift+O Control+Shift+O Meta+N Control+N"
+          title="⌘⇧O"
           onClick={() => {
-            props.onEditingThreadId(null);
-            openChat();
-            props.onShowThreadProgress(null);
-            void postJson("/api/thread", {}).then((next) => {
-              props.onView(next);
-              props.onNewThread();
-            });
+            closeDrawer();
+            props.onCreateThread();
           }}
         >
           <PlusIcon size={14} aria-hidden />
@@ -930,11 +1061,8 @@ function SidebarThreadList(props: {
               <Sidebar.MenuButton
                 active={props.pane === "chat" && thread.id === props.activeThreadId}
                 onClick={() => {
-                  openChat();
-                  if (thread.id !== props.activeThreadId) {
-                    props.onShowThreadProgress(thread.id);
-                    void postJson("/api/thread", { id: thread.id }).then(props.onView);
-                  }
+                  closeDrawer();
+                  props.onOpenThread(thread.id);
                 }}
                 onDoubleClick={(event) => {
                   event.preventDefault();
@@ -1060,6 +1188,10 @@ function ChatPane(props: {
   onPlan: (decision: "approve" | "reject") => void;
   onPick: (text: string) => void;
   onFormCommit: (values: Record<string, FormValue>, speakSummary?: string) => void;
+  sendEnabled: boolean;
+  onBrokerMail: (
+    fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
+  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
   onBrowserHandoffComplete: (outcome?: "done" | "failed") => void;
   onBrowserHandoffType: (text: string) => Promise<void>;
   onAttach: (file: File | null) => void | Promise<void>;
@@ -1154,6 +1286,8 @@ function ChatPane(props: {
             }
             threadLineKey={`line-${index}`}
             cardTitles={cardTitles}
+            sendEnabled={props.sendEnabled}
+            onBrokerMail={props.onBrokerMail}
             speaking={props.speaking}
             modelLabel={
               line.role === "assistant" && line.model && line.model !== props.model
@@ -1321,9 +1455,9 @@ const KANBAN_LANES: Record<
   { icon: Icon; fill: string; accent: string }
 > = {
   未着手: { icon: CircleDashedIcon, fill: "bg-kumo-tint", accent: "text-kumo-subtle" },
-  実行中: { icon: PlayIcon, fill: "bg-kumo-info-tint", accent: "text-kumo-info" },
-  確認待ち: { icon: HourglassMediumIcon, fill: "bg-kumo-warning-tint", accent: "text-kumo-warning" },
-  完了: { icon: SealCheckIcon, fill: "bg-kumo-success-tint", accent: "text-kumo-success" }
+  実行中: { icon: PlayIcon, fill: "bg-kumo-tint", accent: "text-kumo-info" },
+  確認待ち: { icon: HourglassMediumIcon, fill: "bg-kumo-tint", accent: "text-kumo-warning" },
+  完了: { icon: SealCheckIcon, fill: "bg-kumo-tint", accent: "text-kumo-success" }
 };
 
 function KanbanPane(props: {
@@ -1384,7 +1518,7 @@ function KanbanPane(props: {
           }}
         />
       ) : null}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-4">
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-3 overflow-x-auto p-0.5 md:grid-cols-[repeat(4,minmax(16rem,1fr))]">
         {CARD_STATES.map((state) => {
           const lane = KANBAN_LANES[state];
           const LaneIcon = lane.icon;
@@ -1393,8 +1527,8 @@ function KanbanPane(props: {
           return (
             <div
               key={state}
-              className={`flex h-full min-h-0 flex-col overflow-hidden rounded-lg p-3 shadow-xs ring ${lane.fill} ${
-                showDropSlot ? "ring-2 ring-white/70" : "ring-kumo-line"
+              className={`flex h-full min-h-0 min-w-64 flex-col overflow-hidden rounded-lg p-3 ring ${lane.fill} ${
+                showDropSlot ? "ring-2 ring-kumo-line" : "ring-kumo-line"
               }`}
               onDragEnter={(event) => acceptLaneDrag(event, state)}
               onDragOver={(event) => acceptLaneDrag(event, state)}
@@ -1406,9 +1540,9 @@ function KanbanPane(props: {
               onDrop={(event) => dropOnLane(event, state)}
             >
               <div className="flex shrink-0 items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <LaneIcon size={16} className={`shrink-0 ${lane.accent}`} aria-hidden />
-                  <Text variant="secondary" size="sm" as="h2">{state}</Text>
+                  <Text variant="secondary" size="sm" as="h2" className="whitespace-nowrap">{state}</Text>
                 </div>
                 <Button
                   size="sm"
@@ -1427,7 +1561,7 @@ function KanbanPane(props: {
               <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-0.5">
                 {showDropSlot ? (
                   <div
-                    className="pointer-events-none h-14 shrink-0 rounded-lg bg-white/25 ring-1 ring-white/80 dark:bg-white/10 dark:ring-white/55"
+                    className="pointer-events-none h-14 shrink-0 rounded-lg bg-kumo-base ring-1 ring-kumo-line"
                     aria-hidden
                   />
                 ) : null}
@@ -1468,7 +1602,7 @@ function KanbanPane(props: {
                       <DotsSixVerticalIcon size={16} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <Text as="p">{card.title}</Text>
+                      <Text as="p" className="break-keep">{card.title}</Text>
                       <div className="mt-2 flex flex-wrap items-center gap-2" data-no-drag>
                         <Select
                           className="min-w-0 flex-1"
@@ -2158,6 +2292,8 @@ function vaultHostLabel(origin: string): string {
 function SettingsPane(props: {
   capabilityGaps: NonNullable<ProductView["capabilityGaps"]>;
   vaultSites: { origin: string; account?: string }[];
+  sendEnabled: boolean;
+  onMailEnabled: (enabled: boolean) => void;
   developerMode: boolean;
   onDeveloperMode: (next: boolean) => void;
   onChange: (view: ProductView) => void;
@@ -2238,7 +2374,12 @@ function SettingsPane(props: {
             <AbilityRow key={item.id} item={item} />
           ))}
         </ul>
-        <div className="border-t border-kumo-hairline py-3">
+        <div className="flex flex-col gap-3 border-t border-kumo-hairline py-3">
+          <Switch
+            label="対外送信"
+            checked={props.sendEnabled}
+            onCheckedChange={(checked) => props.onMailEnabled(checked === true)}
+          />
           <Switch
             label="開発者モード"
             checked={props.developerMode}
@@ -3349,7 +3490,8 @@ function uiNeedsColumnWidth(ui: ThreadLine["ui"]): boolean {
       part.kind === "map_snip" ||
       part.kind === "place_list" ||
       part.kind === "compare_table" ||
-      part.kind === "draft_preview"
+      part.kind === "draft_preview" ||
+      part.kind === "mail_card"
   );
 }
 
@@ -3367,6 +3509,8 @@ function Message({
   onFormCommit,
   threadLineKey,
   cardTitles,
+  sendEnabled = false,
+  onBrokerMail,
   speaking = false,
   modelLabel
 }: {
@@ -3384,6 +3528,10 @@ function Message({
   onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string) => void;
   threadLineKey?: string;
   cardTitles?: Record<string, string>;
+  sendEnabled?: boolean;
+  onBrokerMail?: (
+    fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
+  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
   speaking?: boolean;
   modelLabel?: string;
 }) {
@@ -3482,6 +3630,8 @@ function Message({
                 onFormCommit,
                 threadLineKey,
                 cardTitles,
+                sendEnabled,
+                onBrokerMail,
                 onComparePick: onPick
                   ? (rowId) => {
                       const compare = line.ui?.find((p) => p.kind === "compare_table");

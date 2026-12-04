@@ -76,5 +76,10 @@ describe("run_calc tool contract", () => {
     expect(delegate?.function.description).toMatch(/単一ゴール/);
     expect(delegate?.function.description).not.toMatch(/日銀|CPI|総務省/);
   });
+
+  it("資料の宛先を持たないパックでは仲介メールのツールを出さない", () => {
+    const names = toolDefs(emptyRegistries()).map((def) => def.function.name);
+    expect(names).not.toContain("draft_broker_mail");
+  });
 });
 

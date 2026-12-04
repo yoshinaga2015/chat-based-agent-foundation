@@ -316,6 +316,26 @@ type UiPartBody =
       body: string;
     }
   | {
+      kind: "mail_card";
+      subject: string;
+      body: string;
+      candidates: { address: string }[];
+      fields: {
+        kind: string;
+        propertyId: string;
+        propertyName: string;
+        location: string;
+        offerYen: number | null;
+        purpose: string;
+        senderName: string;
+        senderContact: string;
+        note: string;
+        askedYen: number | null;
+        grounds: string;
+        address: string;
+      };
+    }
+  | {
       /** 卓が作ったファイル。href は同じ配信元の /api/ だけ。 */
       kind: "file";
       name: string;
@@ -750,6 +770,9 @@ export function mapToolToUiParts(name: string, args: unknown, result: unknown): 
     case "present_draft":
       parts = mapPresentDraftResult(result);
       break;
+    case "draft_broker_mail":
+      parts = mapBrokerMailResult(result);
+      break;
     default:
       return [];
   }
@@ -801,6 +824,39 @@ function mapPresentChecklistResult(result: unknown): UiPart[] {
   return title ? [{ kind: "checklist", title, items }] : [{ kind: "checklist", items }];
 }
 
+function mapBrokerMailResult(result: unknown): UiPart[] {
+  if (!isRecord(result) || result.ok !== true || result.sent !== false) return [];
+  if (typeof result.subject !== "string" || typeof result.body !== "string") return [];
+  if (!Array.isArray(result.candidates) || !isRecord(result.fields)) return [];
+  const candidates: { address: string }[] = [];
+  for (const row of result.candidates) {
+    if (!isRecord(row) || typeof row.address !== "string" || !row.address.trim()) continue;
+    candidates.push({ address: row.address });
+  }
+  if (candidates.length === 0) return [];
+  const fields = mailFieldsOf(result.fields);
+  if (!fields) return [];
+  return [{ kind: "mail_card", subject: result.subject, body: result.body, candidates, fields }];
+}
+
+function mailFieldsOf(row: Record<string, unknown>): Extract<UiPart, { kind: "mail_card" }>["fields"] | null {
+  if (typeof row.kind !== "string" || typeof row.propertyId !== "string" || typeof row.address !== "string") return null;
+  return {
+    kind: row.kind,
+    propertyId: row.propertyId,
+    propertyName: typeof row.propertyName === "string" ? row.propertyName : "",
+    location: typeof row.location === "string" ? row.location : "",
+    offerYen: typeof row.offerYen === "number" ? row.offerYen : null,
+    purpose: typeof row.purpose === "string" ? row.purpose : "",
+    senderName: typeof row.senderName === "string" ? row.senderName : "",
+    senderContact: typeof row.senderContact === "string" ? row.senderContact : "",
+    note: typeof row.note === "string" ? row.note : "",
+    askedYen: typeof row.askedYen === "number" ? row.askedYen : null,
+    grounds: typeof row.grounds === "string" ? row.grounds : "",
+    address: row.address
+  };
+}
+
 function mapPresentDraftResult(result: unknown): UiPart[] {
   if (!isRecord(result) || result.ok !== true || typeof result.body !== "string") return [];
   const body = result.body.trim();
@@ -834,6 +890,7 @@ const UI_KINDS = new Set([
   "map_snip",
   "checklist",
   "draft_preview",
+  "mail_card",
   "file"
 ]);
 
@@ -868,6 +925,10 @@ export function sanitizeUiParts(raw: unknown): UiPart[] {
     }
     if (row.kind === "draft_preview") {
       if (typeof row.body !== "string") continue;
+    }
+    if (row.kind === "mail_card") {
+      if (typeof row.subject !== "string" || typeof row.body !== "string" || !Array.isArray(row.candidates)) continue;
+      if (!isRecord(row.fields) || typeof row.fields.kind !== "string" || typeof row.fields.propertyId !== "string") continue;
     }
     if (row.kind === "file") {
       if (
@@ -1086,6 +1147,8 @@ export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   if (checklist) out.push(checklist);
   const draft = lastOfKind(parts, "draft_preview");
   if (draft) out.push(draft);
+  const mail = lastOfKind(parts, "mail_card");
+  if (mail) out.unshift(mail);
   const files = new Map<string, Extract<UiPart, { kind: "file" }>>();
   for (const part of parts) if (part.kind === "file") files.set(part.href, part);
   out.push(...files.values());

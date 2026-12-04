@@ -171,6 +171,20 @@ export function deskProposePlan(
   return deskApplyTurn(desk, turn);
 }
 
+function applyHeldDomain(desk: Desk, decision: "approve" | "reject"): { desk: Desk; notice: string | null } {
+  const pack = domainPack();
+  const raw = decision === "approve" ? pack.confirmHeld?.(desk.domain) : pack.rejectHeld?.(desk.domain);
+  if (raw && typeof raw === "object" && "state" in raw && "notice" in raw) {
+    const wrapped = raw as { state: unknown; notice: unknown };
+    return {
+      desk: { ...desk, domain: wrapped.state },
+      notice: typeof wrapped.notice === "string" ? wrapped.notice : null
+    };
+  }
+  if (raw !== undefined) return { desk: { ...desk, domain: raw }, notice: null };
+  return { desk, notice: null };
+}
+
 export async function deskResolvePlan(
   desk: Desk,
   decision: "approve" | "reject",
@@ -178,6 +192,9 @@ export async function deskResolvePlan(
   opts: { agentHost?: AgentHost } = {}
 ): Promise<Desk> {
   if (!desk.ledger.planPending) return { ...desk, notice: "承認待ちの実行計画はありません" };
+  const settled = applyHeldDomain(desk, decision);
+  desk = settled.desk;
+  const settingsNotice = settled.notice;
   if (desk.pendingAgentWrite) {
     const resolved = await resolvePendingAgentWrite(desk.pendingAgentWrite, decision, opts.agentHost);
     if (!resolved.ok && decision === "approve") {
@@ -204,7 +221,7 @@ export async function deskResolvePlan(
       pendingMcp: null,
       pendingWorkflow: null,
       pendingAgentWrite: null,
-      notice: "実行計画を却下しました"
+      notice: settingsNotice ?? "実行計画を却下しました"
     };
   }
   if (desk.pendingMcp) {
@@ -252,7 +269,7 @@ export async function deskResolvePlan(
       pendingMcp: null,
       pendingWorkflow: null,
       pendingAgentWrite: null,
-      notice: "実行計画を承認しました"
+      notice: settingsNotice ?? "実行計画を承認しました"
     };
   }
   const applied = applyPendingDelete(desk, desk.pendingDelete, now);

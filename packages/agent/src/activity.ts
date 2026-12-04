@@ -66,6 +66,7 @@ const KIND_BY_TOOL: Record<string, ActivityKind> = {
   compare_rows: "ui",
   present_checklist: "ui",
   present_draft: "ui",
+  draft_broker_mail: "ui",
   delegate_tasks: "other",
   resolve_places: "other",
   resolve_route: "other"
@@ -346,6 +347,11 @@ export function describeToolActivity(
         kind,
         label: status === "running" ? "下書きを出しています" : status === "ok" ? "下書きを出した" : "下書きを出せなかった"
       };
+    case "draft_broker_mail":
+      return {
+        kind,
+        label: status === "running" ? "文面を組んでいます" : status === "ok" ? "文面を組んだ" : "文面を組めなかった"
+      };
     case "delegate_tasks": {
       const count =
         args && typeof args === "object" && "tasks" in args && Array.isArray((args as { tasks: unknown }).tasks)
@@ -491,7 +497,27 @@ export function finishToolProgress(
               ? constraint
               : described.label
       : null;
-  const label = hold
+  const writeFailed = !ok && started.name === "write_records" && constraint
+    ? `記憶への書き込みに失敗。${constraint}`
+    : null;
+  const mailFailed = !ok && started.name === "draft_broker_mail"
+    ? constraint
+      ? `文面を組めなかった。${constraint}`
+      : reason === "no_address"
+        ? "資料に宛先がない"
+        : reason === "address_not_candidate"
+          ? "資料にない宛先"
+          : reason === "missing_field"
+            ? "文面に足りない項目がある"
+            : "文面を組めなかった"
+    : null;
+  const label = reason === "unknown_tool"
+    ? "できない操作でした"
+    : writeFailed
+    ? writeFailed
+    : mailFailed
+    ? mailFailed
+    : hold
     ? "確認が必要"
     : missing
       ? "項目が不足"

@@ -514,6 +514,29 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
       required: ["items"]
     }
   },
+  draft_broker_mail: {
+    description: "保存済み資料の本文に含まれる宛先へ出す手紙の確認カードを作る。subject と body は、相手が読む手紙として書く。項目の羅列にしない。送信はしない。宛先を引数で足さない。アドレスが資料にないときは no_address を返し、口で聞いたアドレスは使わない。",
+    parameters: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["purchase-offer", "document-request", "price-inquiry"] },
+        propertyId: { type: "string" },
+        propertyName: { type: "string" },
+        location: { type: "string" },
+        offerYen: { type: "number", description: "purchase-offer の提示価格。0以上の整数" },
+        purpose: { type: "string", description: "document-request の請求趣旨。80字まで" },
+        askedYen: { type: "number", description: "price-inquiry の希望額。0以上の整数" },
+        grounds: { type: "string", description: "price-inquiry の根拠。利用者が言った言葉。200字まで" },
+        senderName: { type: "string" },
+        senderContact: { type: "string" },
+        note: { type: "string", description: "補足。400字まで。本文に織り込む" },
+        subject: { type: "string", description: "件名。80字まで。改行しない" },
+        body: { type: "string", description: "本文。相手への手紙。2000字まで。利用者が言った金額と根拠だけを使い、言っていない手付、契約日、決済日、融資特約は書かない" },
+        address: { type: "string", description: "省略可。資料の候補が複数のとき、利用者が選んだもの" }
+      },
+      required: ["kind", "propertyId", "propertyName", "location", "senderName", "senderContact", "subject", "body"]
+    }
+  },
   delegate_tasks: {
     description: [
       "互いに依存しない調査・試算・下書きを並列で進める。最大3件。子は会話せず成果だけ戻る。",
@@ -625,6 +648,7 @@ export function toolDefs(registries: Registries): ChatToolDef[] {
   const pack = domainPack();
   return listTools(registries).flatMap((name) => {
     if (name === "compare_rows" && !pack.compareRows) return [];
+    if (name === "draft_broker_mail" && !pack.mailSources) return [];
     const def = withDomain(name, DEFS[name], pack, registries);
     if (!def) return [];
     return [{ type: "function" as const, function: { name, ...def } }];
@@ -718,7 +742,7 @@ export const SYSTEM_PROMPT = [
   "言い回しに『MCP』『登録』があっても、求めが公開 Web の内容を読む・調べることなら mcp_configure は呼ばない。web_search / browser_fetch で読み、必要なら接続対象ではない旨を短く言う。mcp_configure の upsert/remove は Remote MCP の接続・切断を求めているときだけ（承認待ち）。list と mcp_list_tools / mcp_call / run_cli は即時。許可外ホストや許可外コマンドは拒否理由を伝える。",
   "run_agent が道具にあるときだけ、コード実装・リポジトリ作業・書類（表・文書）の編集を run_agent（agent=claude-code）に任せる。対象の書類やリポジトリは workspace で指定する。変更は承認カードで差分を見せてから書き戻すので、実行前に許可を求めない。サンドボックスは外部サイトへ出られないので、Web 調査には使わない。道具に無いときは外部エージェントに任せられると言わない。run_cli の代わりにエージェント委譲しない（run_cli は短い許可コマンド専用）。",
   "ユーザーが時計やジョブ名の削除を頼んだら、ツールを呼ばず、削除できない操作であることと、消せるワークフロー一覧（無ければ無し）を短く伝える。",
-  "実行計画が承認された直後の「続けて」等は、提示した計画の実行再開として扱う。書き込みとツールを進めて結果を報告する。削除や MCP 設定の承認は卓側で適用済みなので、同じ操作を繰り返さない。",
+  "実行計画が承認された直後の「続けて」等は、提示した計画の実行再開として扱う。書き込みとツールを進めて結果を報告する。削除、MCP 設定、投資基準の承認は卓側で適用済みなので、同じ操作を繰り返さず、承認を求め直さない。",
   `カンバンの状態は「未着手」「実行中」「確認待ち」「完了」のみ。作業中・進行中は「実行中」へ置く。「準備済み」は使わない。`,
   "公の Web の数値・最新・推移・価格・統計・レポートを答えるときは web_search で URL を特定し、続けて browser_fetch で本文を取る（cite-then-fetch）。snippet や title だけで現値・終値を断定しない。fetch が失敗・content_wall・unusable_content なら未精読の別ホスト候補を優先する。同一ホスト連打や同趣旨クエリの連打で検索予算を使い切らない。results が空のときだけ見つからないと言い、候補と精読残があるのに『確認できない』で終わらない。",
   "調査は予算内で粘る。tool 結果の検索残・精読残・カバレッジ／ギャップ誘導を見て配分する。予算尽きか候補尽きたら欠測と試行レジャーだけ書く。推測で埋めない。すり抜け・CAPTCHA 回避はしない。",

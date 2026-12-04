@@ -263,6 +263,26 @@ type UiPartBody =
       body: string;
     }
   | {
+      kind: "mail_card";
+      subject: string;
+      body: string;
+      candidates: { address: string }[];
+      fields: {
+        kind: string;
+        propertyId: string;
+        propertyName: string;
+        location: string;
+        offerYen: number | null;
+        purpose: string;
+        senderName: string;
+        senderContact: string;
+        note: string;
+        askedYen: number | null;
+        grounds: string;
+        address: string;
+      };
+    }
+  | {
       kind: "file";
       name: string;
       media: string;
@@ -375,6 +395,8 @@ export interface ProductView {
   activeSpeak?: ActiveSpeak | null;
   /** 書類の置き場（R2）がある配備だけ true。 */
   documentsEnabled?: boolean;
+  /** 仲介メールを外へ出してよいか。初期値はオフ。 */
+  sendEnabled?: boolean;
   /** 設定が足りずに使えない能力。設定ページに出す。値は出さず、足りない名前だけ。 */
   capabilityGaps?: { id: string; label: string; missing: string[] }[];
   /** 保存済みサイト。ユーザーIDは出す。パスワードは返さない。 */

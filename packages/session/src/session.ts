@@ -1274,6 +1274,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     ],
     localOnly: true,
     home: false,
+    sendEnabled: session.desk.sendEnabled,
     ...viewNotices(session.desk),
     tokensToday,
     tokenCap,

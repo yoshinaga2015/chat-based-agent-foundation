@@ -249,12 +249,15 @@ export {
 export { calcChoices, emptyRegistries, jobChoices, listTools, registerCalc, registerJob, type Registries } from "./registry";
 export {
   MAIL_DAILY_CAP,
+  MAIL_GROUNDS_CHARS,
   MAIL_NOTE_CHARS,
   MAIL_PURPOSE_CHARS,
   MAIL_TEMPLATE_IDS,
   commitMail,
   extractAddresses,
+  mailRecordTitle,
   mailTemplates,
+  openBrokerMail,
   previewMail,
   type AddressCandidate,
   type MailDocument,

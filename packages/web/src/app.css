@@ -4,7 +4,7 @@
 
 @theme {
   /* User chat bubble fill — elevated is too close to base in both modes for 1.4.11. */
-  --color-fudo-chat-mine: light-dark(oklch(0.94 0 0), oklch(0.49 0 0));
+  --color-fudo-chat-mine: light-dark(oklch(0.94 0 0), oklch(0.32 0 0));
 }
 
 #root {
