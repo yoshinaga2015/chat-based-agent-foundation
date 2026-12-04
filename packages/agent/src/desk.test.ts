@@ -66,6 +66,8 @@ describe("評価卓", () => {
       location: "札幌市北区",
       offerYen: 18_000_000,
       purpose: "",
+      askedYen: null,
+      grounds: "",
       senderName: "山田",
       senderContact: "buyer@example.com",
       note: "",

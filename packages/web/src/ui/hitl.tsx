@@ -28,6 +28,11 @@ export const HITL_CATALOG: {
   }
 ];
 
+/** 投資基準の承認は、押した時点で反映が終わる。続けて実行する計画ではない。 */
+export function isSettingsPlan(plan: string | null): boolean {
+  return plan?.startsWith("投資基準を変更する") === true;
+}
+
 export function PlanHitlBanner(props: {
   pendingPlan: string | null;
   pendingDelete: ProductView["pendingDelete"];
@@ -46,7 +51,9 @@ export function PlanHitlBanner(props: {
       ? "MCP 設定の承認待ち"
       : props.pendingWorkflow
         ? "定期実行の承認待ち"
-        : "実行計画の承認待ち";
+        : isSettingsPlan(props.pendingPlan)
+          ? "投資基準の承認待ち"
+          : "実行計画の承認待ち";
   const body = props.pendingPlan?.trim() || "本文なし";
   // 長文を Kumo Banner description＋横並び Action に載せない（handoff と同系の縦積み）。
   return (

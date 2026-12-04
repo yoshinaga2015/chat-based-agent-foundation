@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyBoard } from "./kanban";
-import { commitMail, extractAddresses, MAIL_DAILY_CAP, MAIL_NOTE_CHARS, mailTemplates, previewMail, type MailFields } from "./mail";
+import { commitMail, extractAddresses, MAIL_DAILY_CAP, MAIL_GROUNDS_CHARS, MAIL_NOTE_CHARS, mailTemplates, openBrokerMail, previewMail, type MailFields } from "./mail";
 import { runWorkflow, saveWorkflow } from "./workflow";
 import { emptyLedger } from "./ledger";
 import { emptyRegistries } from "./registry";
@@ -20,6 +20,8 @@ const fields = (over: Partial<MailFields> = {}): MailFields => ({
   senderName: "山田",
   senderContact: "buyer@example.com",
   note: "",
+  askedYen: null,
+  grounds: "",
   address: "seller@example.com",
   ...over
 });
@@ -87,5 +89,118 @@ describe("買付と資料請求", () => {
     });
     expect(ran.log[0]).toMatchObject({ ok: false, detail: { constraint: "送信段は実行しない" } });
     expect(ran.posts).toEqual([]);
+  });
+
+  it("指値は希望額と根拠だけで組み、買付の提示価格にはしない", () => {
+    const preview = previewMail(fields({
+      kind: "price-inquiry",
+      offerYen: 18_000_000,
+      askedYen: 16_000_000,
+      grounds: "路線価と賃料から"
+    }), documents);
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) return;
+    expect(preview.preview.subject).toBe("指値の打診（北の戸建）");
+    expect(preview.preview.body).toContain("希望額: 16000000円");
+    expect(preview.preview.body).toContain("根拠: 路線価と賃料から");
+    expect(preview.preview.body).not.toContain("提示価格");
+    expect(preview.preview.body).not.toContain("18000000");
+    const sent = commitMail(fields({
+      kind: "price-inquiry",
+      askedYen: 16_000_000,
+      grounds: "路線価と賃料から"
+    }), documents, { button: true, sendEnabled: true, sentAt: 1, prior: [] }, emptyBoard());
+    expect(sent.ok).toBe(true);
+    if (!sent.ok) return;
+    expect(sent.board.cards.get("mail-1")?.title).toBe("指値の打診を記録した");
+  });
+
+  it("根拠が空、または200字を超えた指値は組まない", () => {
+    expect(previewMail(fields({ kind: "price-inquiry", askedYen: 1, grounds: "  " }), documents)).toMatchObject({
+      ok: false,
+      reason: "missing_field"
+    });
+    expect(previewMail(fields({
+      kind: "price-inquiry",
+      askedYen: 1,
+      grounds: "あ".repeat(MAIL_GROUNDS_CHARS + 1)
+    }), documents)).toMatchObject({ ok: false, reason: "invalid_value" });
+  });
+
+  it("確認カードは資料にないアドレスを受け取らず、送ったことにもしない", () => {
+    const spoken = openBrokerMail(documents, {
+      kind: "price-inquiry",
+      propertyId: "p1",
+      propertyName: "北の戸建",
+      location: "札幌市北区",
+      askedYen: 16_000_000,
+      grounds: "路線価",
+      senderName: "山田",
+      senderContact: "buyer@example.com",
+      subject: "北の戸建の価格について",
+      body: "16000000円でご相談できますでしょうか。",
+      address: "spoken@example.com"
+    });
+    expect(spoken).toMatchObject({ ok: false, reason: "address_not_candidate" });
+    const body = "お世話になっております。山田です。\n北の戸建について、レントロールをご送付いただけますでしょうか。";
+    const opened = openBrokerMail(documents, {
+      kind: "document-request",
+      propertyId: "p1",
+      propertyName: "北の戸建",
+      location: "札幌市北区",
+      purpose: "レントロール",
+      senderName: "山田",
+      senderContact: "buyer@example.com",
+      subject: "北の戸建の資料について",
+      body
+    });
+    expect(opened).toMatchObject({
+      ok: true,
+      drafted: true,
+      sent: false,
+      subject: "北の戸建の資料について",
+      body,
+      fields: { address: "seller@example.com" }
+    });
+    const missing = openBrokerMail(documents, {
+      kind: "price-inquiry",
+      propertyId: "p1",
+      propertyName: "北の戸建",
+      location: "札幌市北区",
+      askedYen: 16_000_000,
+      grounds: "路線価",
+      senderName: "山田",
+      senderContact: "buyer@example.com"
+    });
+    expect(missing).toMatchObject({ ok: false, reason: "missing_field" });
+    const numeric = openBrokerMail(documents, {
+      kind: "price-inquiry",
+      propertyId: "p1",
+      propertyName: "北の戸建",
+      location: "札幌市北区",
+      askedYen: "16000000",
+      grounds: "路線価",
+      senderName: "山田",
+      senderContact: "buyer@example.com",
+      subject: "北の戸建の価格について",
+      body: "16000000円でご相談できますでしょうか。"
+    });
+    expect(numeric).toMatchObject({ ok: true, fields: { askedYen: 16_000_000 } });
+    const only = openBrokerMail(
+      documents.filter((document) => document.propertyId === "p1"),
+      {
+        kind: "price-inquiry",
+        propertyId: "",
+        propertyName: "北の戸建",
+        location: "札幌市北区",
+        askedYen: 16_000_000,
+        grounds: "路線価",
+        senderName: "山田",
+        senderContact: "buyer@example.com",
+        subject: "北の戸建の価格について",
+        body: "16000000円でご相談できますでしょうか。"
+      }
+    );
+    expect(only).toMatchObject({ ok: true, fields: { propertyId: "p1", address: "seller@example.com" } });
   });
 });

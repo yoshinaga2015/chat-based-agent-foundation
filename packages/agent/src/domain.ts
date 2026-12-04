@@ -5,6 +5,7 @@
 import type { ToolProgress } from "./activity";
 import type { SkillPackage } from "./agentSkills";
 import type { Desk } from "./desk";
+import type { MailDocument } from "./mail";
 import type { UiPart } from "./uiParts";
 
 export type DomainCalc = (input: unknown) => unknown;
@@ -29,7 +30,7 @@ export interface DomainCommitContext {
 }
 
 export type DomainCommit =
-  | { ok: true; state: unknown }
+  | { ok: true; state: unknown; held?: string }
   | { ok: false; reason: "invalid_value" | "record_not_found" | "field_unknown" | "plan_pending"; detail: unknown };
 
 /** 保存は2つに分かれる。dialogue は対話と同じ場所、files は資料の表。 */
@@ -122,6 +123,11 @@ export interface DomainPack {
   mapCalcResult?(result: unknown): UiPart[];
   /** read_records で読んだパックの記録を画面の部品へ。 */
   mapRecordResult?(kind: string, result: unknown): UiPart[];
+  /** 承認で確定する保留。投資基準など、承認前に合否へ使わない変更。 */
+  confirmHeld?(state: unknown): unknown;
+  rejectHeld?(state: unknown): unknown;
+  /** 資料本文から宛先を拾う。無いパックでは仲介メールのツールを出さない。 */
+  mailSources?(state: unknown): readonly MailDocument[];
   /** モデルへ渡す画面状態の末尾に足す行。 */
   brief?(state: unknown): readonly string[];
   /** システムプロンプトの末尾に足す行。 */

@@ -1,5 +1,6 @@
 // 1ターン。書き込みは末尾まで保留し、割り込みは捨て、時間切れは検証済みだけ確定する。
 import { domainPack, type DomainCommitContext, type DomainReadPage, type DomainRecordOp } from "./domain";
+import { openBrokerMail } from "./mail";
 import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from "./vault";
 import { numberTokens } from "./grounding";
 import { reviewAnswer } from "./answer";
@@ -314,6 +315,8 @@ interface Draft {
   openedBoard: Board;
   openedSkills: Readonly<Record<string, UserSkill>>;
   domainOps: DomainRecordOp[];
+  /** 承認待ちとして先に保存したドメイン。ターン末の再コミットより優先する。 */
+  domainState: unknown;
   /** browser_fetch と browser_snapshot で読んだ本文。上限は READ_PAGES_MAX。 */
   pages: DomainReadPage[];
   usage: TokenUsage;
@@ -370,7 +373,10 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
     const timedOut = () => (input.elapsedMs ?? Date.now() - started) >= limitMs;
     const timeStop = (tokens: number) => {
       draft.timeStopped = true;
-      return closeTurn(input, draft, "timeout", input.unattended ? TIME_STOP_TEXT : "", tokens);
+      const text = input.unattended
+        ? TIME_STOP_TEXT
+        : pickFinalReply("時間の上限に達したため、ここまでで止めています。", draft.toolLog);
+      return closeTurn(input, draft, "timeout", text, tokens);
     };
     let tools = toolDefs(input.registries ?? { calcs: new Set(), jobs: new Set() });
     if (input.agentHost) {
@@ -415,7 +421,15 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
         messages.push(assistant);
         for (const toolCall of completion.toolCalls) {
           if (timedOut()) return timeStop(tokensUsed);
-          if (calls >= maxCalls) return closeTurn(input, draft, "timeout", "", tokensUsed);
+          if (calls >= maxCalls) {
+            return closeTurn(
+              input,
+              draft,
+              "timeout",
+              pickFinalReply("ツール呼び出しの上限に達したため、ここまでの結果で止めます。", draft.toolLog),
+              tokensUsed
+            );
+          }
           calls += 1;
           const parsed = parseToolCall(toolCall);
           const progress = beginToolProgress(parsed.name, parsed.args, draft.mcpServers);
@@ -595,6 +609,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     openedBoard,
     openedSkills,
     domainOps: [],
+    domainState: null,
     pages: [],
     usage: ZERO_USAGE,
     budgetStopped: false,
@@ -742,7 +757,7 @@ function closeTurn(
   const base = {
     workflows: draft.workflows,
     mcpServers: draft.mcpServers,
-    domain: input.domain,
+    domain: draft.domainState ?? input.domain,
     tokensUsed,
     uiParts,
     usage: draft.usage,
@@ -851,7 +866,7 @@ function closeTurn(
     pendingBrowserHandoff: handoff,
     workflows: draft.workflows,
     mcpServers: draft.mcpServers,
-    domain: committed.ok && domainCommit?.ok ? domainCommit.state : input.domain,
+    domain: draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain),
     tokensUsed,
     uiParts,
     usage: draft.usage,
@@ -968,6 +983,11 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   }
   if (call.name === "present_checklist") return presentChecklistTool(call.args);
   if (call.name === "present_draft") return presentDraftTool(call.args);
+  if (call.name === "draft_broker_mail") {
+    const sources = domainPack().mailSources;
+    if (!sources) return { ok: false, reason: "unknown_tool", detail: { name: call.name } };
+    return openBrokerMail(sources(input.domain), call.args);
+  }
   if (call.name === "delegate_tasks") {
     return {
       ok: false,
@@ -1057,6 +1077,17 @@ function stageWrites(input: TurnInput, draft: Draft, args: unknown): unknown {
   if (domainOps.length > 0 && records) {
     const domainChecked = records.commit(input.domain, domainOps, input.ledger.planPending, commitContext(input, draft));
     if (!domainChecked.ok) return rejectWrites(draft, domainChecked);
+    if (domainChecked.held) {
+      if (notes.length > 0) {
+        return { ok: false, reason: "invalid_value", detail: { constraint: "投資基準の変更は他の書き込みと混ぜない" } };
+      }
+      draft.rejected = null;
+      draft.ops = [];
+      draft.domainOps = [];
+      draft.domainState = domainChecked.state;
+      draft.planText = domainChecked.held;
+      return { ok: true, accepted: false, reason: "plan_pending", note: "投資基準の変更は承認待ちです。フォームで承認してください。" };
+    }
   }
   draft.rejected = null;
   draft.ops = notes;
@@ -1497,8 +1528,14 @@ function registered(calcs: TurnInput["calcs"], args: unknown): unknown {
   const fn = name ? calcs?.get(name) : undefined;
   if (!fn) return { ok: false, reason: "unknown_tool", detail: { name } };
   const value = fn(args && typeof args === "object" && "input" in args ? args.input : undefined);
-  if (value && typeof value === "object" && "ok" in value) return value;
-  return { ok: true, value };
+  const settle = (row: unknown) => {
+    if (row && typeof row === "object" && "ok" in row) return row;
+    return { ok: true, value: row };
+  };
+  if (value && typeof (value as { then?: unknown }).then === "function") {
+    return Promise.resolve(value).then(settle);
+  }
+  return settle(value);
 }
 
 function registeredJob(jobs: TurnInput["jobs"], args: unknown): unknown {

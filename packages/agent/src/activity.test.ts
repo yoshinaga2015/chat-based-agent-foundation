@@ -15,6 +15,24 @@ describe("activity ラベル", () => {
     expect(activityKindForTool("unknown_x")).toBe("other");
   });
 
+  it("書き込みの失敗は、届いた値が数ではないことを出す", () => {
+    const started = beginToolProgress("write_records", {}, []);
+    const finished = finishToolProgress(started, {
+      ok: false,
+      reason: "invalid_value",
+      detail: { field: "dcr_min", constraint: "返済余力の下限に届いた値は数ではない" }
+    }, {});
+    expect(finished.label).toBe("記憶への書き込みに失敗。返済余力の下限に届いた値は数ではない");
+    expect(finished.status).toBe("fail");
+  });
+
+  it("無い操作は、失敗の中身が分からないラベルにしない", () => {
+    const started = beginToolProgress("read_flyer", {}, []);
+    const finished = finishToolProgress(started, { ok: false, reason: "unknown_tool", detail: { name: "read_flyer" } }, {});
+    expect(finished.label).toBe("できない操作でした");
+    expect(finished.status).toBe("fail");
+  });
+
   it("run_agent は Claude Code 名でラベルする", () => {
     const running = describeToolActivity("run_agent", { agent: "claude-code", prompt: "要約" }, "running");
     expect(running.kind).toBe("cli");

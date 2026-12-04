@@ -60,6 +60,10 @@ export interface SessionBlob {
   domain?: unknown;
   /** 封じたログイン情報。旧 blob には無い。 */
   vault?: import("agent").SealedVaultLogin[];
+  /** 仲介メールを外へ出してよいか。旧 blob には無く、無いときはオフ。 */
+  sendEnabled?: boolean;
+  /** 送った記録。1日の上限に使う。旧 blob には無い。 */
+  sends?: import("agent").MailRecord[];
 }
 
 export function dumpSession(session: Session): SessionBlob {
@@ -91,7 +95,9 @@ export function dumpSession(session: Session): SessionBlob {
     mcpUserHosts: [...session.desk.mcpUserHosts],
     files: stored.files,
     domain: stored.dialogue,
-    vault: session.desk.vault
+    vault: session.desk.vault,
+    sendEnabled: session.desk.sendEnabled,
+    sends: session.desk.sends
   };
 }
 
@@ -134,6 +140,8 @@ export function loadSession(blob: SessionBlob): Session {
     ),
     mcpUserHosts: blob.mcpUserHosts ?? [],
     vault: blob.vault ?? [],
+    sendEnabled: blob.sendEnabled === true,
+    sends: normalizeSends(blob.sends),
     domain: domainPack().load({ dialogue: blob.domain, files: blob.files ?? [] }, blob)
   };
   // 旧 blob は承認待ちを desk 1枠で持っていた。保存時の表示中スレッドへ移す。
@@ -221,6 +229,8 @@ export function dialogueFromSession(session: Session): Pick<
   | "mcpUserHosts"
   | "domain"
   | "vault"
+  | "sendEnabled"
+  | "sends"
 > {
   const full = dumpSession(session);
   return {
@@ -244,8 +254,31 @@ export function dialogueFromSession(session: Session): Pick<
     mcpServers: full.mcpServers,
     vault: full.vault ?? [],
     mcpUserHosts: full.mcpUserHosts,
-    domain: full.domain
+    domain: full.domain,
+    sendEnabled: full.sendEnabled === true,
+    sends: full.sends ?? []
   };
+}
+
+function normalizeSends(raw: unknown): import("agent").MailRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: import("agent").MailRecord[] = [];
+  for (const row of raw) {
+    if (!row || typeof row !== "object") continue;
+    const item = row as Record<string, unknown>;
+    if (item.kind !== "purchase-offer" && item.kind !== "document-request" && item.kind !== "price-inquiry") continue;
+    if (typeof item.subject !== "string" || typeof item.address !== "string") continue;
+    if (typeof item.sentAt !== "number" || !Number.isFinite(item.sentAt)) continue;
+    out.push({
+      kind: item.kind,
+      subject: item.subject,
+      address: item.address,
+      sentAt: item.sentAt,
+      body: typeof item.body === "string" ? item.body : "",
+      audit: typeof item.audit === "string" ? item.audit : ""
+    });
+  }
+  return out;
 }
 
 function normalizePendingAgentWrite(raw: unknown): import("agent").PendingAgentWrite | null {

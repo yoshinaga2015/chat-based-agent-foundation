@@ -24,6 +24,7 @@ import {
   PlaceListPart
 } from "./surfaces";
 import { checklistStateKey } from "./checklistState";
+import { MailCard } from "./MailCard";
 
 /**
  * Generative UI カタログ。
@@ -50,6 +51,7 @@ export const UI_PART_KINDS = [
   "map_snip",
   "checklist",
   "draft_preview",
+  "mail_card",
   "file"
 ] as const;
 
@@ -63,6 +65,11 @@ export type UiRenderOptions = {
   /** checklist item.cardId → カンバン件名。無い id は表示しない。 */
   cardTitles?: Record<string, string>;
   pickDisabled?: boolean;
+  /** 仲介メールを外へ出してよいか。 */
+  sendEnabled?: boolean;
+  onBrokerMail?: (
+    fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
+  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
 };
 
 export function renderUiPart(
@@ -135,6 +142,14 @@ export function renderUiPart(
       return <DraftPreviewPart part={part} disabled={options.pickDisabled} />;
     case "file":
       return <FilePart part={part} />;
+    case "mail_card":
+      return (
+        <MailCard
+          part={part}
+          sendEnabled={options.sendEnabled === true}
+          onSend={options.onBrokerMail}
+        />
+      );
     default: {
       const _exhaustive: never = part;
       void _exhaustive;

@@ -1,6 +1,9 @@
 import {
   capabilityGapsFromEnv,
+  deskAllowSend,
+  domainPack,
   domainRoute,
+  gmailCredentials,
   parseSpeakAttachments,
   productBrowserSession,
   resolveDailyTokenCap,
@@ -59,6 +62,7 @@ import {
   startSpeakRun
 } from "./store";
 import { addTokens, loadTokensToday } from "./usage";
+import { deliverBrokerMail } from "./broker-mail";
 import { tickClock } from "./clock";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { sandboxCliRunner } from "./user-sandbox";
@@ -250,6 +254,33 @@ export async function handleApi(
         );
       }
       return mutate(env, async (s) => proposePlan(s, text(body, "text"), Date.now()));
+    }
+    if (url.pathname === "/api/mail-enabled") {
+      const body = await readJson(request);
+      if (typeof body["enabled"] !== "boolean") return json(400, { reason: "invalid_value" });
+      const enabled = body["enabled"];
+      return mutate(env, (session) => ({ ...session, desk: deskAllowSend(session.desk, enabled) }));
+    }
+    if (url.pathname === "/api/broker-mail") {
+      const body = await readJson(request);
+      const session = await loadFullSession(env);
+      const documents = domainPack().mailSources?.(session.desk.domain) ?? [];
+      const delivered = await deliverBrokerMail({
+        desk: session.desk,
+        documents,
+        raw: body,
+        now: Date.now(),
+        from: env.FUDO_OWNER_EMAIL?.trim() ?? "",
+        credentials: gmailCredentials({
+          FUDO_GMAIL_CLIENT_ID: env.FUDO_GMAIL_CLIENT_ID,
+          FUDO_GMAIL_CLIENT_SECRET: env.FUDO_GMAIL_CLIENT_SECRET,
+          FUDO_GMAIL_REFRESH_TOKEN: env.FUDO_GMAIL_REFRESH_TOKEN
+        })
+      });
+      if (!delivered.ok) return json(delivered.status, { reason: delivered.reason, detail: delivered.detail });
+      const next = { ...session, desk: delivered.desk };
+      await commitSession(env, next);
+      return json(200, await productView(env, next));
     }
     if (url.pathname === "/api/vault") {
       const body = await readJson(request);

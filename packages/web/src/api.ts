@@ -43,6 +43,32 @@ export async function postVault(body: {
   return { ok: true, view: payload };
 }
 
+export async function postMailEnabled(enabled: boolean): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string }> {
+  return postChecked("/api/mail-enabled", { enabled });
+}
+
+export async function postBrokerMail(
+  fields: Record<string, unknown>
+): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string }> {
+  return postChecked("/api/broker-mail", fields);
+}
+
+async function postChecked(
+  path: string,
+  body: unknown
+): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string }> {
+  const response = await guardStale(
+    await fetch(path, {
+      method: "POST",
+      headers: withBuildHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify(body)
+    })
+  );
+  const payload = (await response.json()) as ProductView & { reason?: string };
+  if (!response.ok) return { ok: false, reason: typeof payload.reason === "string" ? payload.reason : "invalid_value" };
+  return { ok: true, view: payload };
+}
+
 export async function postJson(path: string, body: unknown = {}): Promise<ProductView> {
   const response = await guardStale(
     await fetch(path, {
