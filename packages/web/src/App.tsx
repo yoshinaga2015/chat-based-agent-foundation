@@ -33,7 +33,6 @@ import {
   DesktopIcon,
   GlobeIcon,
   MagnifyingGlassIcon,
-  MoonIcon,
   NotebookIcon,
   NoteIcon,
   PaperclipIcon,
@@ -46,7 +45,6 @@ import {
   SidebarSimpleIcon,
   SparkleIcon,
   StopIcon,
-  SunIcon,
   TerminalWindowIcon,
   CalculatorIcon,
   EnvelopeSimpleIcon,
@@ -142,11 +140,11 @@ import {
 import {
   applyColorPreference,
   colorPreferenceLabel,
-  nextColorPreference,
   readColorPreference,
   type ColorPreference
 } from "./color-mode";
 import { readDeveloperMode, writeDeveloperMode } from "./developer-mode";
+import { registeredWorkspace, type WorkspaceSlot } from "./workspace";
 import {
   CARD_STATES,
   type CardView,
@@ -180,7 +178,8 @@ export function App() {
       fromQuery === "kanban" ||
       fromQuery === "chat" ||
       fromQuery === "documents" ||
-      fromQuery === "settings"
+      fromQuery === "settings" ||
+      fromQuery === "workspace"
     ) {
       const url = new URL(window.location.href);
       url.searchParams.delete("pane");
@@ -447,6 +446,18 @@ export function App() {
     await attachSpeakStream(response, originThreadId, mine);
   }
 
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    const onSpeak = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: unknown }>).detail;
+      const text = detail && typeof detail.text === "string" ? detail.text : "";
+      if (text.trim()) void sendRef.current(text, null);
+    };
+    window.addEventListener("fudo-speak", onSpeak);
+    return () => window.removeEventListener("fudo-speak", onSpeak);
+  }, []);
+
   async function completeHandoff(outcome: "done" | "failed" = "done") {
     const prevOrigin = speakThreadIdRef.current;
     speakAbort.current?.abort();
@@ -574,6 +585,12 @@ export function App() {
       mobileBreakpoint={760}
       onWidthChange={(next) => localStorage.setItem("nav-width", String(next))}
     >
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-kumo-base focus:px-3 focus:py-2 focus:text-sm focus:ring focus:ring-kumo-focus"
+      >
+        本文へ
+      </a>
       <ShortcutKeys
         onNewThread={createThread}
         onPrevThread={() => stepThread(-1)}
@@ -587,6 +604,7 @@ export function App() {
             <div className="min-w-0 flex-1 truncate group-data-[state=collapsed]/sidebar:hidden">
               <Text variant="heading" as="p">fudo</Text>
             </div>
+            <ShortcutHelp />
             <SidebarSettings
               active={pane === "settings"}
               onOpen={() => {
@@ -616,21 +634,20 @@ export function App() {
         <Sidebar.Footer>
           <SidebarPaneButtons
             pane={pane}
-            colorPreference={colorPreference}
             documentsEnabled={view?.documentsEnabled === true}
+            workspaceLabel={registeredWorkspace()?.label ?? null}
+            workspaceIcon={registeredWorkspace()?.icon ?? null}
             onPane={(next) => {
               leaveGallery();
               setPane(next);
             }}
-            onColorPreference={() => setColorPreference((current) => nextColorPreference(current))}
           />
-          <ShortcutHelp />
-          <Sidebar.Trigger className="ml-auto">
+          <Sidebar.Trigger className="ml-auto" aria-label="サイドバー">
             <SidebarSimpleIcon size={16} aria-hidden />
           </Sidebar.Trigger>
         </Sidebar.Footer>
       </Sidebar>
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base">
+      <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base">
         <MobileSidebarOpen />
         {buildPhase === "failed" ? (
           <div className="px-5 py-3">
@@ -720,7 +737,7 @@ export function App() {
             onBrokerMail={async (fields) => {
               const result = await postBrokerMail(fields);
               if (result.ok) setView(result.view);
-              return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+              return result.ok ? { ok: true } : { ok: false, reason: result.reason, ...(result.detail ? { detail: result.detail } : {}) };
             }}
             onFormCommit={(values, speakSummary) => {
               if (speakSummary) {
@@ -754,6 +771,8 @@ export function App() {
             }}
             onClearAttach={() => setAttach(null)}
           />
+        ) : pane === "workspace" && registeredWorkspace() ? (
+          <WorkspaceFrame />
         ) : pane === "kanban" ? (
           <KanbanPane cards={view.cards} notice={view.notice} onChange={setView} />
         ) : pane === "documents" ? (
@@ -769,6 +788,8 @@ export function App() {
               });
             }}
             developerMode={developerMode}
+            colorPreference={colorPreference}
+            onColorPreference={setColorPreference}
             onChange={setView}
             onDeveloperMode={(next) => {
               setDeveloperMode(next);
@@ -867,14 +888,20 @@ function SidebarSettings(props: { active: boolean; onOpen: () => void }) {
   );
 }
 
+function WorkspaceFrame() {
+  const Panel = registeredWorkspace()?.Panel;
+  return Panel ? <Panel /> : null;
+}
+
 function SidebarPaneButtons(props: {
   pane: Pane;
-  colorPreference: ColorPreference;
   documentsEnabled: boolean;
+  workspaceLabel: string | null;
+  workspaceIcon: WorkspaceSlot["icon"] | null;
   onPane: (pane: Pane) => void;
-  onColorPreference: () => void;
 }) {
   const closeDrawer = useCloseMobileDrawer();
+  const WorkspaceIcon = props.workspaceIcon;
   function openPane(next: Pane) {
     props.onPane(next);
     closeDrawer();
@@ -892,6 +919,19 @@ function SidebarPaneButtons(props: {
       >
         <KanbanIcon size={16} aria-hidden />
       </Button>
+      {props.workspaceLabel ? (
+        <Button
+          size="sm"
+          shape="square"
+          variant={props.pane === "workspace" ? "secondary" : "ghost"}
+          type="button"
+          aria-label={props.workspaceLabel}
+          aria-pressed={props.pane === "workspace"}
+          onClick={() => openPane("workspace")}
+        >
+          {WorkspaceIcon ? <WorkspaceIcon size={16} aria-hidden /> : null}
+        </Button>
+      ) : null}
       {props.documentsEnabled ? (
         <Button
           size="sm"
@@ -916,22 +956,6 @@ function SidebarPaneButtons(props: {
       >
         <SparkleIcon size={16} aria-hidden />
       </Button>
-      <Button
-        size="sm"
-        shape="square"
-        variant="ghost"
-        type="button"
-        aria-label={`表示: ${colorPreferenceLabel(props.colorPreference)}。次へ切替`}
-        onClick={props.onColorPreference}
-      >
-        {props.colorPreference === "dark" ? (
-          <MoonIcon size={16} aria-hidden />
-        ) : props.colorPreference === "system" ? (
-          <DesktopIcon size={16} aria-hidden />
-        ) : (
-          <SunIcon size={16} aria-hidden />
-        )}
-      </Button>
     </>
   );
 }
@@ -942,12 +966,12 @@ function ShortcutHelp() {
     <Popover.Root>
       <Popover.Trigger
         render={
-          <Button size="sm" shape="square" variant="ghost" type="button" aria-label="ヘルプ">
+          <Button size="sm" shape="square" variant="ghost" type="button" aria-label="ヘルプ" className="shrink-0">
             <QuestionIcon size={16} aria-hidden />
           </Button>
         }
       />
-      <Popover.Content side="top" align="end" className="w-72 px-4 py-4">
+      <Popover.Content side="bottom" align="end" className="w-72 px-4 py-4">
         <Popover.Title>ショートカット</Popover.Title>
         <ul className="mt-4 flex flex-col gap-2">
           {shortcutHelp(mod).map((row) => (
@@ -1191,7 +1215,7 @@ function ChatPane(props: {
   sendEnabled: boolean;
   onBrokerMail: (
     fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
-  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  ) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
   onBrowserHandoffComplete: (outcome?: "done" | "failed") => void;
   onBrowserHandoffType: (text: string) => Promise<void>;
   onAttach: (file: File | null) => void | Promise<void>;
@@ -2296,6 +2320,8 @@ function SettingsPane(props: {
   onMailEnabled: (enabled: boolean) => void;
   developerMode: boolean;
   onDeveloperMode: (next: boolean) => void;
+  colorPreference: ColorPreference;
+  onColorPreference: (next: ColorPreference) => void;
   onChange: (view: ProductView) => void;
 }) {
   const [dismissedGaps, setDismissedGaps] = useState(() => readDismissedCapabilityGaps(localStorage));
@@ -2375,6 +2401,19 @@ function SettingsPane(props: {
           ))}
         </ul>
         <div className="flex flex-col gap-3 border-t border-kumo-hairline py-3">
+          <Select
+            label="表示"
+            size="sm"
+            value={props.colorPreference}
+            renderValue={(value: string) => colorPreferenceLabel(value === "light" || value === "dark" || value === "system" ? value : "light")}
+            onValueChange={(value) => {
+              if (value === "light" || value === "dark" || value === "system") props.onColorPreference(value);
+            }}
+          >
+            <Select.Option value="light">ライト</Select.Option>
+            <Select.Option value="dark">ダーク</Select.Option>
+            <Select.Option value="system">システム</Select.Option>
+          </Select>
           <Switch
             label="対外送信"
             checked={props.sendEnabled}
@@ -3531,7 +3570,7 @@ function Message({
   sendEnabled?: boolean;
   onBrokerMail?: (
     fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
-  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  ) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
   speaking?: boolean;
   modelLabel?: string;
 }) {

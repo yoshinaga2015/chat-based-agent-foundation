@@ -25,7 +25,7 @@ const part: Extract<UiPart, { kind: "mail_card" }> = {
   }
 };
 
-describe("仲介メールのカード", () => {
+describe("確認カード", () => {
   it("全文と宛先を出し、対外送信がオフならボタンを止める", () => {
     const html = renderToStaticMarkup(createElement(MailCard, { part, sendEnabled: false }));
     expect(html).toContain("指値の打診（北の戸建）");

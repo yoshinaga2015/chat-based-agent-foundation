@@ -295,7 +295,7 @@ export type UiPart = UiPartBody & UiPartMeta;
 export type PickItem = Extract<UiPart, { kind: "picks" }>["items"][number];
 export type PlaceItem = Extract<UiPart, { kind: "place_list" }>["items"][number];
 
-export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings";
+export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings" | "workspace";
 
 export interface ThreadLine {
   role: "user" | "assistant";

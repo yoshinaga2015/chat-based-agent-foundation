@@ -144,6 +144,11 @@ export interface DomainPack {
   readDocument?(state: unknown, document: DomainDocument, complete: DomainComplete, now: number): Promise<DomainDocumentRead>;
   view?(desk: Desk): Record<string, unknown>;
   routes?: readonly DomainRoute[];
+  /**
+   * 時計の前に、パック自身の定期実行を揃える。殻は中身を見ない。
+   * 変えないときは同じ desk を返す。
+   */
+  prepareClock?(desk: Desk, now: number): Desk;
 }
 
 export const EMPTY_DOMAIN_PACK: DomainPack = {

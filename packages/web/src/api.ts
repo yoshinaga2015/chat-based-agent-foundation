@@ -49,8 +49,23 @@ export async function postMailEnabled(enabled: boolean): Promise<{ ok: true; vie
 
 export async function postBrokerMail(
   fields: Record<string, unknown>
-): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string }> {
-  return postChecked("/api/broker-mail", fields);
+): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string; detail?: string }> {
+  const response = await guardStale(
+    await fetch("/api/broker-mail", {
+      method: "POST",
+      headers: withBuildHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify(fields)
+    })
+  );
+  const payload = (await response.json()) as ProductView & { reason?: string; detail?: string };
+  if (!response.ok) {
+    return {
+      ok: false,
+      reason: typeof payload.reason === "string" ? payload.reason : "invalid_value",
+      ...(typeof payload.detail === "string" ? { detail: payload.detail } : {})
+    };
+  }
+  return { ok: true, view: payload };
 }
 
 async function postChecked(

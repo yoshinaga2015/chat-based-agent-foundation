@@ -6,7 +6,7 @@ export type StaleRestore = {
   draft: string;
 };
 
-const PANES: readonly Pane[] = ["chat", "kanban", "ability", "documents", "settings"];
+const PANES: readonly Pane[] = ["chat", "kanban", "ability", "documents", "settings", "workspace"];
 
 export type ReloadPhase = "idle" | "reloading" | "failed";
 
