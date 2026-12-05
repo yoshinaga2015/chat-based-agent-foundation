@@ -2,27 +2,16 @@ import { Button, LayerCard, Text } from "@cloudflare/kumo";
 import { useState } from "react";
 import type { UiPart } from "../types";
 
-const REASONS: Record<string, string> = {
-  send_blocked: "対外送信がオフです",
-  no_address: "この物件の資料に宛先がありません",
-  address_not_candidate: "資料にない宛先には送れません",
-  daily_cap: "今日の送信は5通までです",
-  gmail_unconfigured: "送信の設定が足りません",
-  gmail_failed: "送れませんでした",
-  missing_field: "文面に足りない項目があります",
-  unknown_template: "この文面は送れません",
-  note_too_long: "補足が長すぎます",
-  invalid_value: "文面の値を確認してください"
-};
-
-export function mailReason(reason: string): string {
-  return REASONS[reason] ?? "送れませんでした";
+export function mailReason(reason: string, detail?: string): string {
+  if (detail && detail.trim()) return detail;
+  if (reason === "send_blocked") return "対外送信がオフです";
+  return "送れませんでした";
 }
 
 export function MailCard(props: {
   part: Extract<UiPart, { kind: "mail_card" }>;
   sendEnabled: boolean;
-  onSend?: (fields: Extract<UiPart, { kind: "mail_card" }>["fields"]) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  onSend?: (fields: Extract<UiPart, { kind: "mail_card" }>["fields"]) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
 }) {
   const { part } = props;
   const [address, setAddress] = useState(part.fields.address);
@@ -42,7 +31,7 @@ export function MailCard(props: {
       setSent(true);
       return;
     }
-    setReason(mailReason(result.reason));
+    setReason(mailReason(result.reason, result.detail));
   }
 
   return (

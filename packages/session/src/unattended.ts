@@ -4,6 +4,7 @@ import {
   costYen,
   dayYen,
   deskFireDue,
+  domainPack,
   monthYen,
   recordWorkflowRun,
   unattendedCaps,
@@ -37,7 +38,8 @@ export async function runClock(
   now: number,
   deps: ClockDeps
 ): Promise<{ session: Session; tokensUsed: number; runs: ClockRun[] }> {
-  const fired = deskFireDue(session.desk, now);
+  const desk = domainPack().prepareClock?.(session.desk, now) ?? session.desk;
+  const fired = deskFireDue(desk, now);
   let next = withClockDesk(session, fired.desk, now);
   const caps = unattendedCaps(deps.env);
   const runs: ClockRun[] = [];

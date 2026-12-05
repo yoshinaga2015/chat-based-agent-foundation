@@ -1,5 +1,5 @@
 // 壁時計。cron（5 分ごと）と /api/clock（試験の時刻送り）が同じ処理を通る。
-import { UNATTENDED_MODEL, aiChat, gmailCredentials, gmailSend, installedAi, mergeWorkflowBookkeeping, resolveDailyTokenCap } from "agent";
+import { UNATTENDED_MODEL, aiChat, domainPack, gmailCredentials, gmailSend, installedAi, mergeWorkflowBookkeeping, resolveDailyTokenCap } from "agent";
 import { clockReportMail, markRunMail, mergeSpeakCommit, runClock, type ClockRun, type Session } from "session";
 import { STUB_USER_ID } from "./constants";
 import { applyAi, applyProcessEnv } from "./env";
@@ -19,11 +19,16 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   applyAi(env);
   if (await activeSpeakRun(env)) return { kind: "busy" };
   const committed = await loadFullSession(env);
-  const due = committed.desk.workflows.some((workflow) => workflow.enabled && workflow.schedule && now >= workflow.schedule.nextFireAt);
-  if (!due) return { kind: "idle", session: committed };
+  const desk = domainPack().prepareClock?.(committed.desk, now) ?? committed.desk;
+  const session = desk === committed.desk ? committed : { ...committed, desk };
+  const due = session.desk.workflows.some((workflow) => workflow.enabled && workflow.schedule && now >= workflow.schedule.nextFireAt);
+  if (!due) {
+    if (session !== committed) await commitSession(env, session);
+    return { kind: "idle", session };
+  }
   const ai = installedAi();
   const tokensToday = await loadTokensToday(env.DB, STUB_USER_ID);
-  const out = await runClock(committed, now, {
+  const out = await runClock(session, now, {
     complete: ai ? aiChat({ model: UNATTENDED_MODEL, ai }) : null,
     env: process.env,
     quota: { tokensToday, tokenCap: resolveDailyTokenCap(process.env) },

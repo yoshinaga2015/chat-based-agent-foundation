@@ -65,11 +65,11 @@ export type UiRenderOptions = {
   /** checklist item.cardId → カンバン件名。無い id は表示しない。 */
   cardTitles?: Record<string, string>;
   pickDisabled?: boolean;
-  /** 仲介メールを外へ出してよいか。 */
+  /** 対外送信がオンか。 */
   sendEnabled?: boolean;
   onBrokerMail?: (
     fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
-  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  ) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
 };
 
 export function renderUiPart(
