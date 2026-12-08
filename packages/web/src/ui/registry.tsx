@@ -73,8 +73,9 @@ export type UiRenderOptions = {
   pickDisabled?: boolean;
   /** 対外送信がオンか。 */
   sendEnabled?: boolean;
-  onBrokerMail?: (
-    fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
+  onMailSend?: (
+    payload: Record<string, unknown>,
+    address: string
   ) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
 };
 
@@ -153,7 +154,7 @@ export function renderUiPart(
         <MailCard
           part={part}
           sendEnabled={options.sendEnabled === true}
-          onSend={options.onBrokerMail}
+          onSend={options.onMailSend}
         />
       );
     default: {

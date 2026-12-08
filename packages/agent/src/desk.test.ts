@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDesk, deskAdvance, deskAllowSend, deskDeleteNote, deskDraftSkill, deskEnable, deskInterrupt, deskMailPreview, deskMailSend, deskMailSource, deskMoveCard, deskResolvePlan, deskSaveWorkflow, deskAddCard, deskSpeak, deskWriteNote, snapshot } from "./desk";
+import { createDesk, deskAdvance, deskAllowSend, deskDeleteNote, deskDraftSkill, deskEnable, deskInterrupt, deskMoveCard, deskResolvePlan, deskSaveWorkflow, deskAddCard, deskSpeak, deskWriteNote, snapshot } from "./desk";
 import { runTurn } from "./turn";
 
 const now = Date.parse("2026-10-15T00:00:00Z");
@@ -55,37 +55,6 @@ describe("評価卓", () => {
   });
 
 
-
-
-  it("送って、は確認カードを開くだけで記録しない", () => {
-    const sourced = deskMailSource(createDesk(), { id: "flyer-1", propertyId: "p1", text: "担当 seller@example.com" });
-    const opened = deskMailPreview(sourced, {
-      kind: "purchase-offer",
-      propertyId: "p1",
-      propertyName: "北の戸建",
-      location: "札幌市北区",
-      offerYen: 18_000_000,
-      purpose: "",
-      askedYen: null,
-      grounds: "",
-      senderName: "山田",
-      senderContact: "buyer@example.com",
-      note: "",
-      address: "seller@example.com"
-    });
-    const spoken = deskSpeak(opened, "送っておいて", now);
-    expect(spoken.sends).toHaveLength(0);
-    expect(spoken.mailCardOpen).toBe(true);
-    expect(spoken.notice).toContain("ボタン");
-    const blocked = deskMailSend(spoken, now);
-    expect(blocked.sends).toHaveLength(0);
-    expect(blocked.notice).toBe("send_blocked");
-    const sent = deskMailSend(deskAllowSend(spoken, true), now);
-    expect(sent.sends).toHaveLength(1);
-    expect(sent.posts[0]).not.toContain("18000000");
-    const view = snapshot(sent) as { sends: { audit: string }[] };
-    expect(view.sends[0]?.audit).not.toContain("提示価格");
-  });
 
 
   it("割り込みはカードを残さない", () => {

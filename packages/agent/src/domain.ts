@@ -5,7 +5,7 @@
 import type { ActivityKind, ToolProgress } from "./activity";
 import type { SkillPackage } from "./agentSkills";
 import type { Desk } from "./desk";
-import type { MailDocument } from "./mail";
+import type { ConfirmedMail } from "./mail";
 import type { UiPart } from "./uiParts";
 
 export type DomainCalc = (input: unknown) => unknown;
@@ -146,8 +146,16 @@ export interface DomainPack {
   /** 承認待ちの保留を持っているか。承認すると卓が適用を済ませるので、画面は「続けて」を送らない。 */
   held?(state: unknown): boolean;
   rejectHeld?(state: unknown): unknown;
-  /** 資料本文から宛先を拾う。無いパックでは仲介メールのツールを出さない。 */
-  mailSources?(state: unknown): readonly MailDocument[];
+  /**
+   * 確認してから送るメール。文面を組むツールはパックの tools に置く。
+   * 殻の /api/mail/send は、送る直前に confirm で文面を組み直させ、返った宛先・件名・本文だけを送る。
+   */
+  mail?: {
+    /** 定期実行の送信の段で使えるテンプレートの id。 */
+    templates: readonly string[];
+    /** payload は確認カードがパックから受け取ったまま返す値。address は利用者が選んだ宛先。 */
+    confirm(state: unknown, payload: unknown, address: string): ({ ok: true } & ConfirmedMail) | { ok: false; reason: string; detail?: string };
+  };
   /** モデルへ渡す画面状態の末尾に足す行。 */
   brief?(state: unknown): readonly string[];
   /** システムプロンプトの末尾に足す行。 */

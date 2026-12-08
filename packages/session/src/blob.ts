@@ -60,7 +60,7 @@ export interface SessionBlob {
   domain?: unknown;
   /** 封じたログイン情報。旧 blob には無い。 */
   vault?: import("agent").SealedVaultLogin[];
-  /** 仲介メールを外へ出してよいか。旧 blob には無く、無いときはオフ。 */
+  /** 確認したメールを外へ出してよいか。旧 blob には無く、無いときはオフ。 */
   sendEnabled?: boolean;
   /** 送った記録。1日の上限に使う。旧 blob には無い。 */
   sends?: import("agent").MailRecord[];
@@ -266,7 +266,7 @@ function normalizeSends(raw: unknown): import("agent").MailRecord[] {
   for (const row of raw) {
     if (!row || typeof row !== "object") continue;
     const item = row as Record<string, unknown>;
-    if (item.kind !== "purchase-offer" && item.kind !== "document-request" && item.kind !== "price-inquiry") continue;
+    if (typeof item.kind !== "string" || !item.kind) continue;
     if (typeof item.subject !== "string" || typeof item.address !== "string") continue;
     if (typeof item.sentAt !== "number" || !Number.isFinite(item.sentAt)) continue;
     out.push({

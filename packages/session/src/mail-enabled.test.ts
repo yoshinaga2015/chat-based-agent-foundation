@@ -11,12 +11,12 @@ describe("対外送信の保存", () => {
       desk: deskAllowSend({
         ...base.desk,
         sends: [{
-          kind: "price-inquiry" as const,
-          subject: "指値の打診（北の戸建）",
-          address: "seller@example.com",
+          kind: "inquiry",
+          subject: "在庫について",
+          address: "shop@example.com",
           sentAt: 1,
-          body: "希望額: 16000000円",
-          audit: "件名: 指値の打診（北の戸建）　宛先: seller@example.com"
+          body: "数量: 16000000個",
+          audit: "件名: 在庫について　宛先: shop@example.com"
         }]
       }, true)
     };
