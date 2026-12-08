@@ -31,10 +31,10 @@ const widgets: DashboardWidget[] = [
 
 describe("dashboardLayout", () => {
   it("key は title と id 集合で安定", () => {
-    expect(dashboardLayoutKey("年次", ["noi", "cf"])).toBe(
-      dashboardLayoutKey("年次", ["cf", "noi"])
+    expect(dashboardLayoutKey("年次", ["sales", "cf"])).toBe(
+      dashboardLayoutKey("年次", ["cf", "sales"])
     );
-    expect(dashboardLayoutKey("年次", ["noi"])).not.toBe(dashboardLayoutKey("年次", ["cf"]));
+    expect(dashboardLayoutKey("年次", ["sales"])).not.toBe(dashboardLayoutKey("年次", ["cf"]));
   });
 
   it("prefs なしはマッパ順・span", () => {

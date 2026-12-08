@@ -96,7 +96,7 @@ describe("mapToolToUiParts resolve_route", () => {
 
 describe("mapToolToUiParts run_calc（空のパック）", () => {
   it("計算結果の写像はパックが持つ。無ければ面を出さない", () => {
-    expect(mapToolToUiParts("run_calc", { name: "x" }, { ok: true, yearly: { noi: [1, 2] } })).toEqual([]);
+    expect(mapToolToUiParts("run_calc", { name: "x" }, { ok: true, yearly: { sales: [1, 2] } })).toEqual([]);
   });
 });
 
