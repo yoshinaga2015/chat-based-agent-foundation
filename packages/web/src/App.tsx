@@ -109,7 +109,7 @@ import {
 import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, isSettingsPlan, PlanHitlBanner } from "./ui/hitl";
 import { DismissibleNoticeBanner } from "./ui/noticeBanner";
 import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
-import { DuplicateListingDialog, type DuplicateListing } from "./ui/DuplicateListingDialog";
+import { ActionConfirmDialog, readActionConfirm, type ActionConfirm } from "./ui/ActionConfirmDialog";
 import { pickSelectionText, placeSelectionText } from "./ui/parts";
 import { DashboardGallery, readDashboardGalleryQuery } from "./ui/DashboardGallery";
 import { FormsGallery, clearGallerySearchParam, readFormsGalleryQuery } from "./ui/FormsGallery";
@@ -210,7 +210,7 @@ export function App() {
   const [tools, setTools] = useState<ToolProgress[]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [speakQueue, setSpeakQueue] = useState<QueuedSpeak | null>(null);
-  const [duplicateAsk, setDuplicateAsk] = useState<{ request: { path: string; body: Record<string, unknown> }; duplicates: DuplicateListing[] } | null>(null);
+  const [actionAsk, setActionAsk] = useState<{ request: { path: string; body: Record<string, unknown> }; confirm: ActionConfirm } | null>(null);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [buildPhase, setBuildPhase] = useState<ReloadPhase>(() => reloadPhase());
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
@@ -595,15 +595,14 @@ export function App() {
 
   return (
     <>
-    <DuplicateListingDialog
-      open={duplicateAsk !== null}
-      duplicates={duplicateAsk?.duplicates ?? []}
-      onCancel={() => setDuplicateAsk(null)}
+    <ActionConfirmDialog
+      confirm={actionAsk?.confirm ?? null}
+      onCancel={() => setActionAsk(null)}
       onConfirm={() => {
-        const asked = duplicateAsk;
-        setDuplicateAsk(null);
+        const asked = actionAsk;
+        setActionAsk(null);
         if (!asked) return;
-        void runCardAction({ path: asked.request.path, body: { ...asked.request.body, confirmDuplicate: true } }).then((result) => {
+        void runCardAction({ path: asked.request.path, body: { ...asked.request.body, ...asked.confirm.retry } }).then((result) => {
           if (result.kind === "view") setView(result.view);
           else if (result.kind === "error") setError(result.message);
         });
@@ -775,7 +774,7 @@ export function App() {
               }
               void runCardAction(request).then((result) => {
                 if (result.kind === "view") setView(result.view);
-                else if (result.kind === "duplicates") setDuplicateAsk({ request, duplicates: result.duplicates });
+                else if (result.kind === "confirm") setActionAsk({ request, confirm: result.confirm });
                 else setError(result.message);
               });
             }}
@@ -3630,7 +3629,7 @@ function Message({
   onHandoffComplete?: (outcome?: "done" | "failed") => void;
   onHandoffType?: (text: string) => Promise<void>;
   onPick?: (text: string) => void;
-  /** 候補カードの操作（検討中に追加など）。どの返答のカードからでも送る。 */
+  /** 候補カードの操作。どの返答のカードからでも送る。 */
   onAction?: (item: PickItem) => void;
   actionDone?: readonly string[];
   onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string) => void;
@@ -3832,23 +3831,23 @@ function ModelPicker(props: {
   );
 }
 
-/** 候補カードの直接の操作。モデルが作ったカードから任意の API を呼ばせないよう、許可した操作だけを通す。 */
-const CARD_ACTION_ALLOW: readonly { path: string; scope: string }[] = [{ path: "/api/workspace", scope: "listing" }];
-
+/**
+ * 候補カードの直接の操作。保存した返答から任意の API を呼ばせないよう、
+ * 登録したワークスペースが許した操作だけを通す。登録がなければ直接は呼ばず、チャットへ送る。
+ */
 function cardActionRequest(item: PickItem): { path: string; body: Record<string, unknown> } | null {
   const request = item.action?.request;
   if (!request) return null;
-  const allowed = CARD_ACTION_ALLOW.some((rule) => rule.path === request.path && request.body.scope === rule.scope);
-  return allowed ? request : null;
+  return registeredWorkspace()?.allowAction?.(request) === true ? request : null;
 }
 
 type CardActionResult =
   | { kind: "view"; view: ProductView }
-  | { kind: "duplicates"; duplicates: DuplicateListing[] }
+  | { kind: "confirm"; confirm: ActionConfirm }
   | { kind: "error"; message: string };
 
 async function runCardAction(request: { path: string; body: Record<string, unknown> }): Promise<CardActionResult> {
-  const failed: CardActionResult = { kind: "error", message: "追加できませんでした。時間を置いて試してください" };
+  const failed: CardActionResult = { kind: "error", message: "操作できませんでした。時間を置いて試してください" };
   try {
     const response = await fetch(request.path, {
       method: "POST",
@@ -3856,10 +3855,9 @@ async function runCardAction(request: { path: string; body: Record<string, unkno
       body: JSON.stringify(request.body)
     });
     if (!response.ok) return failed;
-    const result = (await response.json()) as { constraint?: unknown; duplicates?: unknown };
-    if (Array.isArray(result.duplicates) && result.duplicates.length > 0) {
-      return { kind: "duplicates", duplicates: result.duplicates as DuplicateListing[] };
-    }
+    const result = (await response.json()) as { constraint?: unknown; confirm?: unknown };
+    const confirm = readActionConfirm(result.confirm);
+    if (confirm) return { kind: "confirm", confirm };
     if (typeof result.constraint === "string" && result.constraint) return { kind: "error", message: result.constraint };
     return { kind: "view", view: await getSession() };
   } catch {

@@ -390,7 +390,7 @@ export interface ActiveSpeak {
 
 export interface ProductView {
   home: boolean;
-  /** 候補カードの操作が済んだ印（パックが返す。不動産なら台帳にある掲載ページ）。 */
+  /** 候補カードの操作が済んだ印（パックが返す）。 */
   actionDone?: string[];
   notice: string | null;
   /** 能力ペイン専用。スレッドには出さない。 */

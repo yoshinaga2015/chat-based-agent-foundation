@@ -213,7 +213,7 @@ function PickRow(props: {
   /** 無いときはボタンを出さない。 */
   onAction?: (item: PickItem) => void;
   sent: boolean;
-  /** 操作が済んでいる（台帳にあるなど）。 */
+  /** 操作が済んでいる。 */
   done?: boolean;
   /** 応答中など、いまは押せない。 */
   disabled?: boolean;
@@ -260,7 +260,7 @@ function PickRow(props: {
               {props.done
                 ? props.item.action?.doneLabel ?? `${pickActionLabel(props.item)}済み`
                 : props.item.action?.request
-                  ? "追加しています"
+                  ? "処理しています"
                   : "送信しました"}
             </Text>
           </div>
