@@ -141,7 +141,7 @@ export interface DomainPack {
   mapCalcResult?(result: unknown): UiPart[];
   /** read_records で読んだパックの記録を画面の部品へ。 */
   mapRecordResult?(kind: string, result: unknown): UiPart[];
-  /** 承認で確定する保留。投資基準など、承認前に合否へ使わない変更。 */
+  /** 承認で確定する保留。設定の変更など、承認前には使わない変更。 */
   confirmHeld?(state: unknown): unknown;
   /** 承認待ちの保留を持っているか。承認すると卓が適用を済ませるので、画面は「続けて」を送らない。 */
   held?(state: unknown): boolean;

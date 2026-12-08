@@ -1,7 +1,6 @@
 @import "tailwindcss";
 @import "@cloudflare/kumo/styles/tailwind";
 @source "../node_modules/@cloudflare/kumo/dist";
-@source "../../realestate/src";
 
 @theme {
   /* User chat bubble fill — elevated is too close to base in both modes for 1.4.11. */
