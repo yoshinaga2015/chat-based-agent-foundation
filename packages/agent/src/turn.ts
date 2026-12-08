@@ -618,7 +618,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     failedHosts: [],
     failureLedger: [],
     factLedger: [],
-    researchClass: classifyResearchQuery(input.userText),
+    researchClass: classifyResearchQuery(input.userText, domainPack().researchMarketWords ?? []),
     delegates: 0,
     browserActs: 0,
     browserOpened: input.browserOpened === true || Boolean(input.pendingBrowserHandoff),
@@ -1648,8 +1648,8 @@ function registeredJob(jobs: TurnInput["jobs"], args: unknown): unknown {
 
 function show(draft: Draft, args: unknown): unknown {
   const view = args && typeof args === "object" && "view" in args && typeof args.view === "string" ? args.view : "";
-  if (!view || view === "property") {
-    return { ok: false, reason: "invalid_value", detail: { constraint: "物件のタブはまだ無い" } };
+  if (!view) {
+    return { ok: false, reason: "invalid_value", detail: { constraint: "view が要る" } };
   }
   if (view === "kanban") {
     const focus = args && typeof args === "object" && "focus" in args && typeof args.focus === "string" ? args.focus : null;

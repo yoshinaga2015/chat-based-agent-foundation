@@ -284,9 +284,9 @@ export function FormFieldsShell(props: {
   title?: string;
   fields: FormField[];
   submitLabel?: string;
-  commit: "assumptions" | "speak_summary";
+  commit: "speak_summary" | { path: string };
   disabled?: boolean;
-  onCommit: (values: Record<string, FormValue>, speakSummary?: string) => void;
+  onCommit: (values: Record<string, FormValue>, speakSummary?: string, path?: string) => void;
 }): ReactNode {
   const [values, setValues] = useState(() => initialFormValues(props.fields));
   const [done, setDone] = useState(false);
@@ -326,7 +326,7 @@ export function FormFieldsShell(props: {
             props.commit === "speak_summary"
               ? props.fields.map((f) => `${f.label}=${formatFormValue(f, values[f.id])}`).join("、")
               : undefined;
-          props.onCommit(values, summary);
+          props.onCommit(values, summary, typeof props.commit === "object" ? props.commit.path : undefined);
         }}
       >
         {props.submitLabel ?? "反映"}

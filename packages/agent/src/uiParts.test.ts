@@ -384,7 +384,7 @@ describe("mergeUiParts / collectUiParts", () => {
     const merged = mergeUiParts([
       {
         kind: "form_fields",
-        commit: "assumptions",
+        commit: { path: "/api/assumptions" },
         fields: [{ id: "price", label: "価格", type: "number" }]
       },
       {
@@ -486,7 +486,7 @@ describe("resolveExclusivePresentSurfaces", () => {
     expect(resolved.map((p) => p.kind).sort()).toEqual(["checklist", "draft_preview"]);
   });
 
-  it("合図が無いときは後勝ち", () => {
+  it("合図がないときは後勝ち", () => {
     const resolved = resolveExclusivePresentSurfaces([checklist, draft], { userText: "お願い" });
     expect(resolved.map((p) => p.kind)).toEqual(["draft_preview"]);
   });

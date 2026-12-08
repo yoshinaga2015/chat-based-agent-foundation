@@ -68,7 +68,7 @@ import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { sandboxCliRunner } from "./user-sandbox";
 import { agentHostFor } from "./agent-host";
 import { documentsRoute } from "./documents-route";
-import { propertyDocumentStore } from "./documents";
+import { domainDocumentStore } from "./documents";
 
 export { sseFrame };
 
@@ -444,7 +444,7 @@ async function speak(
         cliRunner: sandboxCliRunner(env, STUB_USER_ID),
         agentHost: agentHostFor(env, STUB_USER_ID),
         browserSession: productBrowserSessionFromWorker(env),
-        documentStore: propertyDocumentStore(env),
+        documentStore: domainDocumentStore(env),
         onTool: (event) => {
           void push("tool", event);
           void push("status", { text: event.status === "running" ? event.label : "考えています…" });

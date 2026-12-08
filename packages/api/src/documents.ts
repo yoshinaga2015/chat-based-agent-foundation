@@ -131,8 +131,8 @@ async function putVersion(
   return { docId, name, media, version, bytes: bytes.byteLength, updatedAt: Date.now() };
 }
 
-/** 物件資料の原本の置き場。キーはパックが決める（u/{userId}/property/{id}/docs/{docId}）。 */
-export function propertyDocumentStore(env: Env): DocumentStore | undefined {
+/** パックの資料の原本の置き場。キーはパックが決める。 */
+export function domainDocumentStore(env: Env): DocumentStore | undefined {
   const bucket = env.DOCS;
   if (!bucket) return undefined;
   return {

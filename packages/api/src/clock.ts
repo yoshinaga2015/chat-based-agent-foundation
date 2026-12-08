@@ -4,7 +4,7 @@ import { clockReportMail, markRunMail, mergeSpeakCommit, runClock, type ClockRun
 import { STUB_USER_ID } from "./constants";
 import { applyAi, applyProcessEnv } from "./env";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
-import { propertyDocumentStore } from "./documents";
+import { domainDocumentStore } from "./documents";
 import { activeSpeakRun, commitSession, loadFullSession } from "./store";
 import { addTokens, loadTokensToday } from "./usage";
 
@@ -34,7 +34,7 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
     quota: { tokensToday, tokenCap: resolveDailyTokenCap(process.env) },
     adapters: {
       browserSession: productBrowserSessionFromWorker(env),
-      documentStore: propertyDocumentStore(env)
+      documentStore: domainDocumentStore(env)
     }
   });
   const reported = await sendReports(env, out.session, out.runs);

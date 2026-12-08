@@ -670,7 +670,7 @@ export function CompareTablePart(props: {
 export function FormFieldsPart(props: {
   part: Extract<UiPart, { kind: "form_fields" }>;
   disabled?: boolean;
-  onCommit: (values: Record<string, FormValue>, speakSummary?: string) => void;
+  onCommit: (values: Record<string, FormValue>, speakSummary?: string, path?: string) => void;
 }): ReactNode {
   return (
     <FormFieldsShell
@@ -687,7 +687,7 @@ export function FormFieldsPart(props: {
 export function FormsPart(props: {
   part: Extract<UiPart, { kind: "forms" }>;
   disabled?: boolean;
-  onCommit: (values: Record<string, FormValue>, speakSummary?: string) => void;
+  onCommit: (values: Record<string, FormValue>, speakSummary?: string, path?: string) => void;
 }): ReactNode {
   const allFields = useMemo(
     () => props.part.sections.flatMap((section) => section.fields),
@@ -745,7 +745,7 @@ export function FormsPart(props: {
               props.part.commit === "speak_summary"
                 ? allFields.map((f) => `${f.label}=${formatFormValue(f, values[f.id])}`).join("、")
                 : undefined;
-            props.onCommit(values, summary);
+            props.onCommit(values, summary, typeof props.part.commit === "object" ? props.part.commit.path : undefined);
           }}
         >
           {props.part.submitLabel ?? "反映"}

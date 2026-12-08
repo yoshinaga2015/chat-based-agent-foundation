@@ -6,7 +6,7 @@ export type WorkspaceSlot = {
   label: string;
   icon: Icon;
   Panel: ComponentType;
-  /** 候補カードのボタンが直接呼んでよい操作か。無ければ直接は呼ばず、チャットへ送る。 */
+  /** 画面の部品（候補カードのボタン、フォーム）が直接呼んでよいパックの経路か。無ければ直接は呼ばない。 */
   allowAction?: (request: { path: string; body: Record<string, unknown> }) => boolean;
 };
 

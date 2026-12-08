@@ -106,7 +106,7 @@ import {
   readyCapabilities,
   writeDismissedCapabilityGaps
 } from "./capabilityGapNotice";
-import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, isSettingsPlan, PlanHitlBanner } from "./ui/hitl";
+import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, PlanHitlBanner } from "./ui/hitl";
 import { DismissibleNoticeBanner } from "./ui/noticeBanner";
 import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
 import { ActionConfirmDialog, readActionConfirm, type ActionConfirm } from "./ui/ActionConfirmDialog";
@@ -715,6 +715,7 @@ export function App() {
             tokenCapMessage={view!.tokenCapMessage}
             planPending={view!.planPending}
             pendingPlan={view!.pendingPlan}
+            pendingHeld={view!.pendingHeld === true}
             pendingDelete={view!.pendingDelete}
             pendingMcp={view!.pendingMcp}
             pendingWorkflow={view!.pendingWorkflow}
@@ -756,8 +757,8 @@ export function App() {
               void postJson("/api/notice", { scope: "notice" }).then(setView);
             }}
             onPlan={(decision) => {
-              // 削除と投資基準は承認時に卓が適用済み。「続けて。」だと、済んだ操作をもう一度承認待ちと言い直す。
-              const skipContinue = decision === "approve" && (view!.pendingDelete !== null || view!.pendingMcp !== null || view!.pendingWorkflow !== null || isSettingsPlan(view!.pendingPlan));
+              // 削除とパックの保留は承認時に卓が適用済み。「続けて。」だと、済んだ操作をもう一度承認待ちと言い直す。
+              const skipContinue = decision === "approve" && (view!.pendingDelete !== null || view!.pendingMcp !== null || view!.pendingWorkflow !== null || view!.pendingHeld === true);
               void postJson("/api/plan", { decision, threadId: view!.activeThreadId }).then((next) => {
                 setView(next);
                 if (decision === "approve" && !skipContinue) void send("続けて。", null);
@@ -785,12 +786,18 @@ export function App() {
               if (result.ok) setView(result.view);
               return result.ok ? { ok: true } : { ok: false, reason: result.reason, ...(result.detail ? { detail: result.detail } : {}) };
             }}
-            onFormCommit={(values, speakSummary) => {
+            onFormCommit={(values, speakSummary, path) => {
               if (speakSummary) {
                 void send(`前提を更新します。${speakSummary}`, null);
                 return;
               }
-              void postJson("/api/assumptions", values).then(setView);
+              // パックの経路へ直接送る。登録したワークスペースが許した経路だけ。
+              const request = path ? { path, body: values as Record<string, unknown> } : null;
+              if (!request || registeredWorkspace()?.allowAction?.(request) !== true) {
+                setError("このフォームは送れません");
+                return;
+              }
+              void postJson(request.path, request.body).then(setView);
             }}
             onBrowserHandoffComplete={(outcome) => {
               void completeHandoff(outcome ?? "done");
@@ -1234,6 +1241,7 @@ function ChatPane(props: {
   tokenCapMessage: string;
   planPending: boolean;
   pendingPlan: string | null;
+  pendingHeld: boolean;
   pendingDelete: ProductView["pendingDelete"];
   pendingMcp: ProductView["pendingMcp"];
   pendingWorkflow: ProductView["pendingWorkflow"];
@@ -1261,7 +1269,7 @@ function ChatPane(props: {
   /** 候補カードの操作。直接の操作（request）があればそれを、無ければチャットへ送る。 */
   onCardAction: (item: PickItem) => void;
   actionDone: readonly string[];
-  onFormCommit: (values: Record<string, FormValue>, speakSummary?: string) => void;
+  onFormCommit: (values: Record<string, FormValue>, speakSummary?: string, path?: string) => void;
   sendEnabled: boolean;
   onBrokerMail: (
     fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
@@ -1409,6 +1417,7 @@ function ChatPane(props: {
         {props.planPending ? (
           <PlanHitlBanner
             pendingPlan={props.pendingPlan}
+            pendingHeld={props.pendingHeld}
             pendingDelete={props.pendingDelete}
             pendingMcp={props.pendingMcp}
             pendingWorkflow={props.pendingWorkflow}
@@ -3632,7 +3641,7 @@ function Message({
   /** 候補カードの操作。どの返答のカードからでも送る。 */
   onAction?: (item: PickItem) => void;
   actionDone?: readonly string[];
-  onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string) => void;
+  onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string, path?: string) => void;
   threadLineKey?: string;
   cardTitles?: Record<string, string>;
   sendEnabled?: boolean;

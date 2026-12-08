@@ -64,7 +64,7 @@ export type UiRenderOptions = {
   /** 済んだ操作の印（item.action.doneKey と照らす）。 */
   actionDone?: readonly string[];
   onPlace?: (item: PlaceItem) => void;
-  onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string) => void;
+  onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string, path?: string) => void;
   onComparePick?: (rowId: string) => void;
   /** checklist の UI State キー用。 */
   threadLineKey?: string;

@@ -1,4 +1,4 @@
-// 汎用レコードとスレッドメモの一括採否。物件の項目はここに置かない。
+// 汎用レコードとスレッドメモの一括採否。パックの記録の項目はここに置かない。
 import { z } from "zod";
 import { MEMO_CHARS, NOTE_TITLE_CHARS, UNDO_MS } from "./limits";
 

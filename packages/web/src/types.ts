@@ -222,14 +222,14 @@ type UiPartBody =
       kind: "form_fields";
       title?: string;
       fields: FormField[];
-      commit: "assumptions" | "speak_summary";
+      commit: "speak_summary" | { path: string };
       submitLabel?: string;
     }
   | {
       kind: "forms";
       title: string;
       sections: FormsSection[];
-      commit: "assumptions" | "speak_summary";
+      commit: "speak_summary" | { path: string };
       submitLabel?: string;
     }
   | {
@@ -423,6 +423,8 @@ export interface ProductView {
   last: LastTurn | null;
   planPending: boolean;
   pendingPlan: string | null;
+  /** 承認待ちがパックの保留（記録の変更や削除）か。承認で卓が適用を済ませる。 */
+  pendingHeld?: boolean;
   pendingDelete: { kind: string; id: string } | null;
   pendingMcp: { op: string; id?: string; server?: { id: string; name: string; url: string } } | null;
   pendingWorkflow: { op: "create" | "resume"; id: string } | null;

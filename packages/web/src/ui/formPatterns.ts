@@ -14,7 +14,7 @@ export const FORM_PATTERNS: FormPattern[] = [
     part: {
       kind: "forms",
       title: "不足している前提",
-      commit: "assumptions",
+      commit: "speak_summary",
       sections: [
         {
           id: "gap",
