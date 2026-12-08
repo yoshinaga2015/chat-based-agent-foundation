@@ -1291,7 +1291,7 @@ function deleteItem(input: TurnInput, draft: Draft, args: unknown): unknown {
   return holdPendingDelete(input, draft, pending);
 }
 
-/** パックのツールの結果を、ターン後の状態に覚えさせる（物件探しの候補など）。 */
+/** パックのツールの結果を、ターン後の状態に覚えさせる（検索の候補など）。 */
 function rememberPackTools(domain: unknown, draft: Draft): unknown {
   const remember = domainPack().rememberToolResult;
   if (!remember) return domain;

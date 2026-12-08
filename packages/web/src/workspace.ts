@@ -6,6 +6,8 @@ export type WorkspaceSlot = {
   label: string;
   icon: Icon;
   Panel: ComponentType;
+  /** 候補カードのボタンが直接呼んでよい操作か。無ければ直接は呼ばず、チャットへ送る。 */
+  allowAction?: (request: { path: string; body: Record<string, unknown> }) => boolean;
 };
 
 let slot: WorkspaceSlot | null = null;

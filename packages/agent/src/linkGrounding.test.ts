@@ -4,8 +4,8 @@ import { groundLinks, groundedUrls } from "./linkGrounding";
 const SEARCH_RESULT = {
   ok: true,
   results: [
-    { title: "【楽待】上尾駅の収益物件", url: "https://www.rakumachi.jp/syuuekibukken/area/prefecture/dimAll/?st%5B%5D=2160390" },
-    { title: "【楽待】埼玉県川越市の収益物件", url: "https://www.rakumachi.jp/syuuekibukken/area/prefecture/dimAll/?area=11201&page=11" }
+    { title: "店A の青い傘", url: "https://shop.example.com/items/?color=blue&id=2160390" },
+    { title: "店A の赤い傘", url: "https://shop.example.com/items/?color=red&page=11" }
   ]
 };
 
@@ -13,15 +13,15 @@ describe("返答のリンク", () => {
   it("ツール結果にない URL（途中で切れたもの）はリンクを外して文字を残す", () => {
     const allowed = groundedUrls([SEARCH_RESULT]);
     const text = [
-      "| エリア | リンク |",
+      "| 色 | リンク |",
       "| --- | --- |",
-      "| 上尾市 | [楽待で詳細を見る](https://www.rakumachi.jp/syuuekibukken/area/prefecture/dimAll/?st%5B%5D=2160390) |",
-      "| 川越市 | [楽待で詳細を見る](https://www.rakumachi.jp/syuuekibukken/area/prefectu) |"
+      "| 青 | [店A で見る](https://shop.example.com/items/?color=blue&id=2160390) |",
+      "| 赤 | [店A で見る](https://shop.example.com/items/?col) |"
     ].join("\n");
     const result = groundLinks(text, allowed);
-    expect(result.text).toContain("[楽待で詳細を見る](https://www.rakumachi.jp/syuuekibukken/area/prefecture/dimAll/?st%5B%5D=2160390)");
-    expect(result.text).toContain("| 川越市 | 楽待で詳細を見る |");
-    expect(result.removed).toEqual(["https://www.rakumachi.jp/syuuekibukken/area/prefectu"]);
+    expect(result.text).toContain("[店A で見る](https://shop.example.com/items/?color=blue&id=2160390)");
+    expect(result.text).toContain("| 赤 | 店A で見る |");
+    expect(result.removed).toEqual(["https://shop.example.com/items/?col"]);
   });
 
   it("裸の URL と角括弧のリンクも同じ基準で外す", () => {

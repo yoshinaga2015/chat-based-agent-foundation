@@ -57,7 +57,7 @@ export const UI_PART_KINDS = [
 
 export type UiRenderOptions = {
   onPick?: (item: PickItem) => void;
-  /** 候補カードの操作（検討中に追加、この候補で進めるなど）。最新の返答に限らず、どのカードからでも送る。 */
+  /** 候補カードの操作。最新の返答に限らず、どのカードからでも送る。 */
   onAction?: (item: PickItem) => void;
   /** 応答中。送ると応答を止めてしまうので、ボタンは出したまま押せなくする。 */
   actionDisabled?: boolean;
