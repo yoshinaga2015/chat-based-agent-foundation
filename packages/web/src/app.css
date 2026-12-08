@@ -7,6 +7,15 @@
   --color-fudo-chat-mine: light-dark(oklch(0.94 0 0), oklch(0.32 0 0));
 }
 
+/*
+ * Kumo のボタンは、欧文の字面に合わせて文字を 0.5〜1px 持ち上げる（pb-px / pb-0.5 と --kumo-button-text-lift）。
+ * 和文は字面が全角の枠いっぱいにあるので、持ち上げるとラベルが上にずれる。持ち上げだけを打ち消す。
+ */
+:is([data-kumo-component="Button"], [data-kumo-component="LinkButton"], [data-kumo-component="Collapsible"]):is(.pb-px, .pb-0\.5) {
+  padding-bottom: 0;
+  --kumo-button-text-lift: 0px;
+}
+
 #root {
   isolation: isolate;
 }
