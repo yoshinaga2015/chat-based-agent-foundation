@@ -10,6 +10,12 @@ describe("run_calc tool contract", () => {
     expect(SYSTEM_PROMPT).toMatch(/結果報告/);
   });
 
+  it("SYSTEM_PROMPT は本文でターンが終わることを伝え、予告で終えないよう促す", () => {
+    expect(SYSTEM_PROMPT).toMatch(/本文だけを返すとこのターンは終わり/);
+    expect(SYSTEM_PROMPT).toMatch(/予告で終えない/);
+    expect(SYSTEM_PROMPT).toMatch(/今の依頼の範囲に含まれる作業/);
+  });
+
   it("SYSTEM_PROMPT は試算金額と Web 事実を分離し cite-then-fetch を求める", () => {
     expect(SYSTEM_PROMPT).toMatch(/cite-then-fetch/);
     expect(SYSTEM_PROMPT).toMatch(/browser_fetch/);

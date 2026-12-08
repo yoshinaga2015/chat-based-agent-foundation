@@ -214,6 +214,17 @@ type UiPartBody =
         images?: MediaImage[];
         meta?: string;
         badge?: string;
+        /** この製品の操作。ラベル付きのボタンを押したときだけ prompt を送る。 */
+        action?: {
+          label: string;
+          /** request が無いときチャットへ送る文。 */
+          prompt: string;
+          /** 押したら直接呼ぶ製品の操作。web は許可した path だけを呼ぶ。 */
+          request?: { path: string; body: Record<string, unknown> };
+          /** 済んだかの印。画面データの actionDone に含まれていれば doneLabel を出して押せなくする。 */
+          doneKey?: string;
+          doneLabel?: string;
+        };
       }[];
     }
   | {
@@ -733,6 +744,8 @@ function mapKanban(result: unknown): UiPart[] {
 /** 1ツール結果 → 0個以上の UiPart（上限前）。 */
 export function mapToolToUiParts(name: string, args: unknown, result: unknown): UiPart[] {
   let parts: UiPart[] = [];
+  const packTool = domainPack().tools?.find((tool) => tool.name === name);
+  if (packTool) return packTool.ui?.(args, result) ?? [];
   switch (name) {
     case "web_search":
       parts = mapWebSearch(result);

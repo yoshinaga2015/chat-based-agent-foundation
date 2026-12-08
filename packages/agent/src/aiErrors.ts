@@ -4,7 +4,7 @@ export type AiStopReason = "free_allocation" | "paid_plan" | "credit";
 
 const STOP_TEXT: Record<AiStopReason, string> = {
   free_allocation:
-    "Workers AI の本日の無料枠（10,000 Neurons）を使い切りました。AI Gateway でクレジットを購入するか、プロバイダの API キーを AI Gateway に登録してください。",
+    "Workers AI の本日の無料枠（10,000 Neurons）を使い切りました。AI Gateway のゲートウェイ設定で Workers AI の課金を Unified billing にすると、クレジットで続けられます。クレジットで動く別のモデルに切り替えることもできます。",
   paid_plan:
     "このモデルを利用するには Workers Paid プランが必要です。AI Gateway でクレジットを購入するか、プロバイダの API キーを AI Gateway に登録してください。",
   credit:

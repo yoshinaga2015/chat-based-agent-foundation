@@ -35,6 +35,84 @@ describe("ライブターン", () => {
     expect(turn.tokensUsed).toBe(52);
   });
 
+  it("予告で終えた返答は一度だけ続行させ、続きの報告を返す", async () => {
+    let round = 0;
+    const seen: string[] = [];
+    const turn = await runLiveTurn({
+      ledger: emptyLedger(),
+      now,
+      userText: "カードを置いて",
+      registries: registerJob(emptyRegistries(), "demo.ping"),
+      complete: async ({ messages }) => {
+        round += 1;
+        seen.push(String(messages.at(-1)?.content ?? ""));
+        if (round === 1) return { content: "これからカードを置きます。少々お待ちください。", toolCalls: [], tokens: 10 };
+        if (round === 2) {
+          return {
+            content: null,
+            toolCalls: [{ id: "1", type: "function", function: { name: "kanban_add", arguments: JSON.stringify({ id: "c1", title: "調査" }) } }],
+            tokens: 20
+          };
+        }
+        return { content: "置きました。", toolCalls: [], tokens: 5 };
+      }
+    });
+    expect(round).toBe(3);
+    expect(seen[1]).toContain("今ツールを呼んで行え");
+    expect(turn.board.cards.get("c1")?.title).toBe("調査");
+    expect(turn.text).toBe("置きました。");
+  });
+
+  it("続行させても予告で終えたら、二度目は促さずにそのまま返す", async () => {
+    let round = 0;
+    const turn = await runLiveTurn({
+      ledger: emptyLedger(),
+      now,
+      userText: "調べて",
+      complete: async () => {
+        round += 1;
+        return { content: "これから調べます。少々お待ちください。", toolCalls: [], tokens: 10 };
+      }
+    });
+    expect(round).toBe(2);
+    expect(turn.text).toBe("これから調べます。少々お待ちください。");
+  });
+
+  it("引数が壊れた JSON の呼び出しは実行せず、履歴には正しい JSON を戻して呼び直させる", async () => {
+    let round = 0;
+    const history: unknown[] = [];
+    const turn = await runLiveTurn({
+      ledger: emptyLedger(),
+      now,
+      userText: "カードを置いて",
+      registries: registerJob(emptyRegistries(), "demo.ping"),
+      complete: async ({ messages }) => {
+        round += 1;
+        if (round === 1) {
+          return {
+            content: null,
+            toolCalls: [{ id: "1", type: "function", function: { name: "kanban_add", arguments: '{"id":"c1","title":"調' } }],
+            tokens: 10
+          };
+        }
+        if (round === 2) {
+          history.push(...messages);
+          return {
+            content: null,
+            toolCalls: [{ id: "2", type: "function", function: { name: "kanban_add", arguments: JSON.stringify({ id: "c1", title: "調査" }) } }],
+            tokens: 10
+          };
+        }
+        return { content: "置きました。", toolCalls: [], tokens: 5 };
+      }
+    });
+    const echoed = history.find((message) => (message as { role: string }).role === "assistant") as { tool_calls: { function: { arguments: string } }[] };
+    expect(echoed.tool_calls[0]?.function.arguments).toBe("{}");
+    expect(turn.toolLog[0]).toMatchObject({ ok: false, reason: "invalid_arguments" });
+    expect(turn.board.cards.get("c1")?.title).toBe("調査");
+    expect(turn.text).toBe("置きました。");
+  });
+
   it("日次上限では complete を呼ばない", async () => {
     let calls = 0;
     const turn = await runLiveTurn({
@@ -175,7 +253,7 @@ describe("ライブターン", () => {
     expect(turn.text).toBe("Claude Code に直してもらいます。");
   });
 
-  it("実行先が無ければ run_agent をモデルに見せない", async () => {
+  it("実行先がなければ run_agent をモデルに見せない", async () => {
     const offered: string[][] = [];
     await runLiveTurn({
       ledger: emptyLedger(),

@@ -2,7 +2,7 @@
  * 殻とドメインの境界。殻はドメインのパッケージを import せず、配備の合成ルートが
  * installDomainPack で1つだけ差し込む。差し込まれなければ空のパックで動く。
  */
-import type { ToolProgress } from "./activity";
+import type { ActivityKind, ToolProgress } from "./activity";
 import type { SkillPackage } from "./agentSkills";
 import type { Desk } from "./desk";
 import type { MailDocument } from "./mail";
@@ -27,6 +27,8 @@ export interface DomainReadPage {
 export interface DomainCommitContext {
   now: number;
   pages: readonly DomainReadPage[];
+  /** このターンのパックのツールの結果。 */
+  toolResults?: readonly { name: string; result: unknown }[];
 }
 
 export type DomainCommit =
@@ -103,6 +105,18 @@ export interface DomainRoute {
   handle: (request: DomainRouteRequest, desk: Desk, now: number) => Promise<DomainRouteResult> | DomainRouteResult;
 }
 
+/** パックが持つツール。殻は中身を見ず、定義をモデルへ渡し、ライブのターンで実行する。 */
+export interface DomainTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  /** 活動表示の文言。 */
+  activity: { kind: ActivityKind; running: string; ok: string; fail: string };
+  run(state: unknown, args: unknown, context: { now: number }): Promise<unknown>;
+  /** 結果を画面の部品へ。 */
+  ui?(args: unknown, result: unknown): UiPart[];
+}
+
 export interface DomainPack {
   id: string;
   empty(): unknown;
@@ -132,6 +146,8 @@ export interface DomainPack {
   brief?(state: unknown): readonly string[];
   /** システムプロンプトの末尾に足す行。 */
   prompt?: readonly string[];
+  /** browser_fetch で読まないホストと、その理由（モデルへ返す）。ブラウザ操作（ログインしての操作）は止めない。キーはホスト名で、サブドメインにも効く。 */
+  fetchBlockedHosts?: Readonly<Record<string, string>>;
   /** browser_fetch の1ターンのホスト別成功上限。キーはホスト名で、サブドメインにも効く。無いホストは MAX_FETCH_SUCCESS_PER_HOST。 */
   fetchHostCaps?: Readonly<Record<string, number>>;
   /** 道具の説明の末尾に足す文。 */
@@ -144,6 +160,10 @@ export interface DomainPack {
   readDocument?(state: unknown, document: DomainDocument, complete: DomainComplete, now: number): Promise<DomainDocumentRead>;
   view?(desk: Desk): Record<string, unknown>;
   routes?: readonly DomainRoute[];
+  /** パック独自のツール。ライブのターンだけで動く。 */
+  tools?: readonly DomainTool[];
+  /** パックのツールの結果を、ターン後の状態に覚える。変えないときは同じ state を返す。 */
+  rememberToolResult?(state: unknown, name: string, result: unknown): unknown;
   /**
    * 時計の前に、パック自身の定期実行を揃える。殻は中身を見ない。
    * 変えないときは同じ desk を返す。

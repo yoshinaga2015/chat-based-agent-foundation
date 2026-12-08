@@ -109,6 +109,7 @@ import {
 import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, isSettingsPlan, PlanHitlBanner } from "./ui/hitl";
 import { DismissibleNoticeBanner } from "./ui/noticeBanner";
 import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
+import { DuplicateListingDialog, type DuplicateListing } from "./ui/DuplicateListingDialog";
 import { pickSelectionText, placeSelectionText } from "./ui/parts";
 import { DashboardGallery, readDashboardGalleryQuery } from "./ui/DashboardGallery";
 import { FormsGallery, clearGallerySearchParam, readFormsGalleryQuery } from "./ui/FormsGallery";
@@ -152,6 +153,7 @@ import {
   type MemoView,
   type NoteView,
   type Pane,
+  type PickItem,
   type ProductView,
   type SkillView,
   type ThreadLine,
@@ -208,6 +210,7 @@ export function App() {
   const [tools, setTools] = useState<ToolProgress[]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [speakQueue, setSpeakQueue] = useState<QueuedSpeak | null>(null);
+  const [duplicateAsk, setDuplicateAsk] = useState<{ request: { path: string; body: Record<string, unknown> }; duplicates: DuplicateListing[] } | null>(null);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [buildPhase, setBuildPhase] = useState<ReloadPhase>(() => reloadPhase());
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
@@ -449,10 +452,26 @@ export function App() {
   const sendRef = useRef(send);
   sendRef.current = send;
   useEffect(() => {
+    // ワークスペースのボタンからチャットへ頼む。file があれば資料として添えて送る。
     const onSpeak = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ text?: unknown; file?: unknown }>).detail;
       const text = detail && typeof detail.text === "string" ? detail.text : "";
-      if (text.trim()) void sendRef.current(text, null);
+      const file = detail && detail.file instanceof File ? detail.file : null;
+      if (!file) {
+        if (text.trim()) void sendRef.current(text, null);
+        return;
+      }
+      if (file.size > SPEAK_ATTACH_MAX_BYTES) {
+        setError(`ファイルサイズが上限を超えています（${ATTACH_HINT}）`);
+        return;
+      }
+      void fileToSpeakAttach(file).then((read) => {
+        if (!read.ok) {
+          setError(attachReadError(read.reason));
+          return;
+        }
+        void sendRef.current(text, read.payload);
+      });
     };
     window.addEventListener("fudo-speak", onSpeak);
     return () => window.removeEventListener("fudo-speak", onSpeak);
@@ -575,6 +594,21 @@ export function App() {
   }
 
   return (
+    <>
+    <DuplicateListingDialog
+      open={duplicateAsk !== null}
+      duplicates={duplicateAsk?.duplicates ?? []}
+      onCancel={() => setDuplicateAsk(null)}
+      onConfirm={() => {
+        const asked = duplicateAsk;
+        setDuplicateAsk(null);
+        if (!asked) return;
+        void runCardAction({ path: asked.request.path, body: { ...asked.request.body, confirmDuplicate: true } }).then((result) => {
+          if (result.kind === "view") setView(result.view);
+          else if (result.kind === "error") setError(result.message);
+        });
+      }}
+    />
     <Sidebar.Provider
       className="h-dvh"
       defaultOpen
@@ -733,6 +767,19 @@ export function App() {
             onPick={(text) => {
               void send(text, null);
             }}
+            onCardAction={(item) => {
+              const request = cardActionRequest(item);
+              if (!request) {
+                void send(pickSelectionText(item), null);
+                return;
+              }
+              void runCardAction(request).then((result) => {
+                if (result.kind === "view") setView(result.view);
+                else if (result.kind === "duplicates") setDuplicateAsk({ request, duplicates: result.duplicates });
+                else setError(result.message);
+              });
+            }}
+            actionDone={view!.actionDone ?? []}
             sendEnabled={view!.sendEnabled === true}
             onBrokerMail={async (fields) => {
               const result = await postBrokerMail(fields);
@@ -821,6 +868,7 @@ export function App() {
         )}
       </main>
     </Sidebar.Provider>
+    </>
   );
 }
 
@@ -1211,6 +1259,9 @@ function ChatPane(props: {
   onDismissNotice: () => void;
   onPlan: (decision: "approve" | "reject") => void;
   onPick: (text: string) => void;
+  /** 候補カードの操作。直接の操作（request）があればそれを、無ければチャットへ送る。 */
+  onCardAction: (item: PickItem) => void;
+  actionDone: readonly string[];
   onFormCommit: (values: Record<string, FormValue>, speakSummary?: string) => void;
   sendEnabled: boolean;
   onBrokerMail: (
@@ -1252,6 +1303,14 @@ function ChatPane(props: {
   for (const card of props.cards) {
     if (card.id && card.title) cardTitles[card.id] = card.title;
   }
+  // 入場させるのは、同じスレッドに 1 件足されたときの末尾だけ。スレッド切替や履歴の再描画では動かさない。
+  const prevLineCount = useRef(props.lines.length);
+  const enterIndex = useRef(-1);
+  if (prevLineCount.current !== props.lines.length) {
+    enterIndex.current =
+      prevLineCount.current > 0 && props.lines.length === prevLineCount.current + 1 ? props.lines.length - 1 : -1;
+    prevLineCount.current = props.lines.length;
+  }
 
   useEffect(() => {
     if (props.focusNonce === 0) return;
@@ -1288,6 +1347,7 @@ function ChatPane(props: {
           <Message
             key={index}
             line={line}
+            enter={index === enterIndex.current}
             handoff={
               index === props.lines.length - 1 &&
               line.role === "assistant" &&
@@ -1303,6 +1363,8 @@ function ChatPane(props: {
                 ? props.onPick
                 : undefined
             }
+            onAction={line.role === "assistant" ? props.onCardAction : undefined}
+            actionDone={props.actionDone}
             onFormCommit={
               index === props.lines.length - 1 && line.role === "assistant" && !props.speaking
                 ? props.onFormCommit
@@ -1583,12 +1645,12 @@ function KanbanPane(props: {
                 </Button>
               </div>
               <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-0.5">
-                {showDropSlot ? (
-                  <div
-                    className="pointer-events-none h-14 shrink-0 rounded-lg bg-kumo-base ring-1 ring-kumo-line"
-                    aria-hidden
-                  />
-                ) : null}
+                <div
+                  className={`fudo-drop-slot pointer-events-none shrink-0 rounded-lg bg-kumo-base ${
+                    showDropSlot ? "fudo-drop-slot-open ring-1 ring-kumo-line" : ""
+                  }`}
+                  aria-hidden
+                />
                 {addingState === state ? (
                   <KanbanTitleDraft
                     title={title}
@@ -1600,8 +1662,8 @@ function KanbanPane(props: {
                 {props.cards.filter((card) => card.state === state).map((card) => (
                   <article
                     key={card.id}
-                    className={`flex gap-2 rounded-lg bg-kumo-base p-3 ring ring-kumo-line ${
-                      draggingId === card.id ? "opacity-50" : ""
+                    className={`fudo-kanban-card flex gap-2 rounded-lg bg-kumo-base p-3 ring ring-kumo-line ${
+                      draggingId === card.id ? "fudo-kanban-card-dragging" : ""
                     }`}
                     draggable
                     onDragStart={(event: DragEvent<HTMLElement>) => {
@@ -3502,11 +3564,11 @@ function ActivityDisclosure({
         <CaretDownIcon
           size={12}
           aria-hidden
-          className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+          className={`fudo-collapsible-caret shrink-0 ${open ? "rotate-180" : ""}`}
         />
         {activitySummary(rows)}
       </Collapsible.Trigger>
-      <Collapsible.Panel className="mt-0.5">
+      <Collapsible.Panel className="fudo-collapsible-panel mt-0.5">
         <ActivityRows rows={rows} />
       </Collapsible.Panel>
     </Collapsible.Root>
@@ -3545,14 +3607,18 @@ function Message({
   onHandoffComplete,
   onHandoffType,
   onPick,
+  onAction,
+  actionDone = [],
   onFormCommit,
   threadLineKey,
   cardTitles,
   sendEnabled = false,
   onBrokerMail,
   speaking = false,
-  modelLabel
+  modelLabel,
+  enter = false
 }: {
+  enter?: boolean;
   line: ThreadLine;
   busy?: boolean;
   /** 「考えています」等の待機表示。ストリーミング本文には付けない。 */
@@ -3564,6 +3630,9 @@ function Message({
   onHandoffComplete?: (outcome?: "done" | "failed") => void;
   onHandoffType?: (text: string) => Promise<void>;
   onPick?: (text: string) => void;
+  /** 候補カードの操作（検討中に追加など）。どの返答のカードからでも送る。 */
+  onAction?: (item: PickItem) => void;
+  actionDone?: readonly string[];
   onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string) => void;
   threadLineKey?: string;
   cardTitles?: Record<string, string>;
@@ -3601,7 +3670,7 @@ function Message({
         )
       ));
   return (
-    <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+    <div className={`flex ${mine ? "justify-end" : "justify-start"} ${enter ? "fudo-msg-enter" : ""}`}>
       <div
         className={`flex flex-col gap-2 ${wide ? "w-full max-w-full" : "max-w-[85%]"}`}
         {...(busy ? { "aria-busy": true } : {})}
@@ -3661,6 +3730,9 @@ function Message({
                       onPick(pickSelectionText(item));
                     }
                   : undefined,
+                onAction,
+                actionDone,
+                actionDisabled: speaking,
                 onPlace: onPick
                   ? (item) => {
                       onPick(placeSelectionText(item));
@@ -3758,4 +3830,39 @@ function ModelPicker(props: {
       })}
     </Select>
   );
+}
+
+/** 候補カードの直接の操作。モデルが作ったカードから任意の API を呼ばせないよう、許可した操作だけを通す。 */
+const CARD_ACTION_ALLOW: readonly { path: string; scope: string }[] = [{ path: "/api/workspace", scope: "listing" }];
+
+function cardActionRequest(item: PickItem): { path: string; body: Record<string, unknown> } | null {
+  const request = item.action?.request;
+  if (!request) return null;
+  const allowed = CARD_ACTION_ALLOW.some((rule) => rule.path === request.path && request.body.scope === rule.scope);
+  return allowed ? request : null;
+}
+
+type CardActionResult =
+  | { kind: "view"; view: ProductView }
+  | { kind: "duplicates"; duplicates: DuplicateListing[] }
+  | { kind: "error"; message: string };
+
+async function runCardAction(request: { path: string; body: Record<string, unknown> }): Promise<CardActionResult> {
+  const failed: CardActionResult = { kind: "error", message: "追加できませんでした。時間を置いて試してください" };
+  try {
+    const response = await fetch(request.path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request.body)
+    });
+    if (!response.ok) return failed;
+    const result = (await response.json()) as { constraint?: unknown; duplicates?: unknown };
+    if (Array.isArray(result.duplicates) && result.duplicates.length > 0) {
+      return { kind: "duplicates", duplicates: result.duplicates as DuplicateListing[] };
+    }
+    if (typeof result.constraint === "string" && result.constraint) return { kind: "error", message: result.constraint };
+    return { kind: "view", view: await getSession() };
+  } catch {
+    return failed;
+  }
 }

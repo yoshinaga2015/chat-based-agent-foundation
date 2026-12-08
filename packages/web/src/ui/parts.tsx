@@ -1,5 +1,5 @@
-import { LayerCard, Link, Text } from "@cloudflare/kumo";
-import { ArrowSquareOutIcon, DownloadSimpleIcon, FileArrowDownIcon, FileXlsIcon } from "@phosphor-icons/react";
+import { Button, LayerCard, Link, Text } from "@cloudflare/kumo";
+import { CheckCircleIcon, DownloadSimpleIcon, FileArrowDownIcon, FileXlsIcon } from "@phosphor-icons/react";
 import { isArtifactHref } from "agent";
 import { useState, type ReactNode } from "react";
 import { DocumentPreviewDialog } from "./DocumentPreview";
@@ -14,7 +14,13 @@ function formatYen(value: number | null): string {
   return `¥${Math.round(value).toLocaleString("ja-JP")}`;
 }
 
+/** ボタンの文言。製品の操作があればそれを、無ければ汎用の「この候補で進める」。 */
+export function pickActionLabel(item: PickItem): string {
+  return item.action?.label ?? "この候補で進める";
+}
+
 export function pickSelectionText(item: PickItem): string {
+  if (item.action) return item.action.prompt;
   return item.url
     ? `「${item.title}」を採用します。${item.url}`
     : `「${item.title}」を採用します。`;
@@ -203,38 +209,25 @@ function PickCopy(props: { item: PickItem }): ReactNode {
 
 function PickRow(props: {
   item: PickItem;
-  interactive: boolean;
-  selected: boolean;
-  onPick?: (item: PickItem) => void;
-  onChosen: (id: string) => void;
   openGallery?: (index: number) => void;
+  /** 無いときはボタンを出さない。 */
+  onAction?: (item: PickItem) => void;
+  sent: boolean;
+  /** 操作が済んでいる（台帳にあるなど）。 */
+  done?: boolean;
+  /** 応答中など、いまは押せない。 */
+  disabled?: boolean;
 }): ReactNode {
   const images = resolvePickImages(props.item);
   const multi = images.length >= 2;
   const host = hostOf(props.item.url);
 
+  // カードを押すと、ページを開くだけ。操作は下のボタンを押したときだけ起こす。
   const body = (
     <div className="flex min-w-0 flex-1 items-start gap-2.5">
       {!multi ? <PickThumb item={props.item} onOpenGallery={props.openGallery} /> : null}
-      {props.interactive ? (
-        <button
-          type="button"
-          className="min-w-0 flex-1 text-left hover:opacity-90 focus-visible:ring focus-visible:ring-kumo-interact"
-          aria-label={`${props.item.title}を採用`}
-          onClick={() => {
-            props.onChosen(props.item.id);
-            props.onPick?.(props.item);
-          }}
-        >
-          <PickCopy item={props.item} />
-        </button>
-      ) : props.item.url ? (
-        <Link
-          href={props.item.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="min-w-0 flex-1"
-        >
+      {props.item.url ? (
+        <Link href={props.item.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1">
           <PickCopy item={props.item} />
         </Link>
       ) : (
@@ -244,27 +237,12 @@ function PickRow(props: {
   );
 
   return (
-    <LayerCard className={props.selected ? "ring-kumo-interact" : undefined}>
-      {(host || (props.item.url && props.interactive)) ? (
-        <LayerCard.Secondary className="flex items-center justify-between gap-2">
-          {host ? (
-            <Text size="sm" variant="secondary" as="span" className="min-w-0 truncate">
-              {host}
-            </Text>
-          ) : (
-            <span />
-          )}
-          {props.item.url && props.interactive ? (
-            <Link
-              href={props.item.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-kumo-subtle no-underline hover:bg-kumo-tint hover:text-kumo-default"
-              aria-label="外部ページを開く"
-            >
-              <ArrowSquareOutIcon size={16} aria-hidden />
-            </Link>
-          ) : null}
+    <LayerCard className={props.sent || props.done ? "ring-kumo-interact" : undefined}>
+      {host ? (
+        <LayerCard.Secondary className="flex items-center gap-2">
+          <Text size="sm" variant="secondary" as="span" className="min-w-0 truncate">
+            {host}
+          </Text>
         </LayerCard.Secondary>
       ) : null}
       <LayerCard.Primary className="flex flex-col gap-2">
@@ -272,26 +250,61 @@ function PickRow(props: {
         {multi && props.openGallery ? (
           <PickStrip item={props.item} onOpenGallery={props.openGallery} />
         ) : null}
+        {props.done || props.sent ? (
+          // 済んだ操作はボタンにせず、状態として示す。
+          <div className="flex justify-end">
+            <Text size="sm" variant="secondary" as="span" className="inline-flex items-center gap-1">
+              {props.done ? (
+                <CheckCircleIcon size={16} weight="fill" className="text-kumo-success" aria-hidden />
+              ) : null}
+              {props.done
+                ? props.item.action?.doneLabel ?? `${pickActionLabel(props.item)}済み`
+                : props.item.action?.request
+                  ? "追加しています"
+                  : "送信しました"}
+            </Text>
+          </div>
+        ) : props.onAction ? (
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={props.disabled}
+              onClick={() => props.onAction?.(props.item)}
+            >
+              {pickActionLabel(props.item)}
+            </Button>
+          </div>
+        ) : null}
       </LayerCard.Primary>
     </LayerCard>
   );
 }
 
+/** 畳んだときに並べる件数。 */
+export const PICKS_COLLAPSED = 5;
+
 export function PicksPart(props: {
   part: Extract<UiPart, { kind: "picks" }>;
-  onPick?: (item: PickItem) => void;
+  /** カードの操作を送る。どの返答のカードからでも、何件でも送れる。 */
+  onAction?: (item: PickItem) => void;
   disabled?: boolean;
+  /** 済んだ操作の印。item.action.doneKey が含まれていれば済みにする（画面を読み込み直しても残る）。 */
+  done?: readonly string[];
 }): ReactNode {
-  const [chosenId, setChosenId] = useState<string | null>(null);
+  // 1件選んだら残りを閉じる作りにはしない。送ったカードだけを送信済みにする。
+  const [sentIds, setSentIds] = useState<ReadonlySet<string>>(() => new Set());
   const [gallery, setGallery] = useState<{ item: PickItem; index: number } | null>(null);
-  const interactive = Boolean(props.onPick) && !props.disabled && chosenId === null;
+  // チャット欄の中に別のスクロール領域を作らない。最初の数件だけ並べ、残りはボタンで広げる。
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? props.part.items : props.part.items.slice(0, PICKS_COLLAPSED);
+  const hidden = props.part.items.length - shown.length;
 
   return (
     <>
-      <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto p-0.5">
-        {props.part.items.map((item) => {
-          const selected = chosenId === item.id;
-          const dimmed = chosenId !== null && !selected;
+      <ul className="flex flex-col gap-2">
+        {shown.map((item) => {
           const images = resolvePickImages(item);
           const openGallery =
             images.length > 0
@@ -299,19 +312,31 @@ export function PicksPart(props: {
               : undefined;
 
           return (
-            <li key={item.id} className={dimmed ? "opacity-40" : undefined}>
+            <li key={item.id}>
               <PickRow
                 item={item}
-                interactive={interactive}
-                selected={selected}
-                onPick={props.onPick}
-                onChosen={setChosenId}
                 openGallery={openGallery}
+                sent={sentIds.has(item.id)}
+                done={Boolean(item.action?.doneKey && props.done?.includes(item.action.doneKey))}
+                disabled={props.disabled}
+                onAction={
+                  props.onAction
+                    ? (picked) => {
+                        setSentIds((current) => new Set(current).add(picked.id));
+                        props.onAction?.(picked);
+                      }
+                    : undefined
+                }
               />
             </li>
           );
         })}
       </ul>
+      {hidden > 0 ? (
+        <Button type="button" size="sm" variant="secondary" className="self-start" onClick={() => setExpanded(true)}>
+          残り{hidden}件を表示
+        </Button>
+      ) : null}
       {gallery ? (
         <ImageGalleryDialog
           open

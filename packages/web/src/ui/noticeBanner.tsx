@@ -12,6 +12,7 @@ export function DismissibleNoticeBanner(props: {
 }): ReactNode {
   const variant = props.variant ?? noticeBannerVariant(props.title);
   return (
+    <div className="fudo-notice-enter">
     <Banner
       variant={variant}
       title={props.title}
@@ -26,5 +27,6 @@ export function DismissibleNoticeBanner(props: {
         />
       }
     />
+    </div>
   );
 }

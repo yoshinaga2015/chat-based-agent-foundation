@@ -57,6 +57,12 @@ export const UI_PART_KINDS = [
 
 export type UiRenderOptions = {
   onPick?: (item: PickItem) => void;
+  /** 候補カードの操作（検討中に追加、この候補で進めるなど）。最新の返答に限らず、どのカードからでも送る。 */
+  onAction?: (item: PickItem) => void;
+  /** 応答中。送ると応答を止めてしまうので、ボタンは出したまま押せなくする。 */
+  actionDisabled?: boolean;
+  /** 済んだ操作の印（item.action.doneKey と照らす）。 */
+  actionDone?: readonly string[];
   onPlace?: (item: PlaceItem) => void;
   onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string) => void;
   onComparePick?: (rowId: string) => void;
@@ -81,7 +87,7 @@ export function renderUiPart(
   switch (part.kind) {
     case "picks":
       return (
-        <PicksPart part={part} onPick={options.onPick} disabled={options.pickDisabled} />
+        <PicksPart part={part} onAction={options.onAction} disabled={options.actionDisabled} done={options.actionDone} />
       );
     case "sources":
       return <SourcesPart part={part} />;

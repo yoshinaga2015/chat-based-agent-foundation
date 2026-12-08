@@ -164,6 +164,17 @@ type UiPartBody =
         images?: MediaImage[];
         meta?: string;
         badge?: string;
+        /** この製品の操作。ラベル付きのボタンを押したときだけ prompt を送る。 */
+        action?: {
+          label: string;
+          /** request が無いときチャットへ送る文。 */
+          prompt: string;
+          /** 押したら直接呼ぶ製品の操作。web は許可した path だけを呼ぶ。 */
+          request?: { path: string; body: Record<string, unknown> };
+          /** 済んだかの印。画面データの actionDone に含まれていれば doneLabel を出して押せなくする。 */
+          doneKey?: string;
+          doneLabel?: string;
+        };
       }[];
     }
   | {
@@ -379,6 +390,8 @@ export interface ActiveSpeak {
 
 export interface ProductView {
   home: boolean;
+  /** 候補カードの操作が済んだ印（パックが返す。不動産なら台帳にある掲載ページ）。 */
+  actionDone?: string[];
   notice: string | null;
   /** 能力ペイン専用。スレッドには出さない。 */
   abilityNotice: string | null;
