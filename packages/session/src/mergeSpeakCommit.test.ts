@@ -20,7 +20,7 @@ describe("mergeSpeakCommit", () => {
         thread.id === originId
           ? {
               ...thread,
-              title: "地価マップ",
+              title: "路線図",
               updatedAt: 5,
               lines: [
                 { role: "user" as const, text: "開けて" },
@@ -40,7 +40,7 @@ describe("mergeSpeakCommit", () => {
     expect(merged.threads).toHaveLength(2);
     const origin = merged.threads.find((thread) => thread.id === originId);
     expect(origin?.lines).toHaveLength(2);
-    expect(origin?.title).toBe("地価マップ");
+    expect(origin?.title).toBe("路線図");
     expect(merged.threads.find((thread) => thread.id === latest.activeThreadId)?.lines).toEqual([]);
   });
 

@@ -41,7 +41,7 @@ describe("Web検索アダプタ", () => {
       new Response(JSON.stringify({
         items: [{ url: "https://example.com/a", title: "甲", description: "要約です" }]
       }), { status: 200 })));
-    await expect(search("不動産")).resolves.toEqual([
+    await expect(search("天気")).resolves.toEqual([
       { url: "https://example.com/a", title: "甲", snippet: "要約です" }
     ]);
   });

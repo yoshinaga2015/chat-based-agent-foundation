@@ -17,23 +17,23 @@ export const patternYearly: DashboardPattern = {
     kind: "dashboard",
     title: "年次",
     metrics: [
-      { id: "noi", label: "NOI", value: "922,000円" },
-      { id: "ads", label: "ADS", value: "1,094,440円" },
-      { id: "atcf", label: "ATCF", value: "-172,440円", tone: "negative" },
-      { id: "pv", label: "PV", value: "-164,229円", tone: "negative" }
+      { id: "sales", label: "売上", value: "922,000円" },
+      { id: "cost", label: "費用", value: "1,094,440円" },
+      { id: "profit", label: "利益", value: "-172,440円", tone: "negative" },
+      { id: "total", label: "累計", value: "-164,229円", tone: "negative" }
     ],
     widgets: [
       {
-        id: "noi",
+        id: "sales",
         span: 1,
-        title: "NOI / ADS",
+        title: "売上 / 費用",
         body: {
           kind: "chart",
           chartType: "line",
           categories: years,
           series: [
-            { name: "NOI", data: years.map(() => 922_000) },
-            { name: "ADS", data: years.map((_, i) => 1_094_440 + i * 1200) }
+            { name: "売上", data: years.map(() => 922_000) },
+            { name: "費用", data: years.map((_, i) => 1_094_440 + i * 1200) }
           ]
         }
       },
@@ -46,20 +46,20 @@ export const patternYearly: DashboardPattern = {
           chartType: "bar",
           categories: years,
           series: [
-            { name: "BTCF", data: years.map((_, i) => -80_000 - i * 4_000) },
-            { name: "ATCF", data: years.map((_, i) => -172_440 - i * 6_000) }
+            { name: "税引前", data: years.map((_, i) => -80_000 - i * 4_000) },
+            { name: "税引後", data: years.map((_, i) => -172_440 - i * 6_000) }
           ]
         }
       },
       {
-        id: "pv",
+        id: "total",
         span: 2,
-        title: "現在価値",
+        title: "累計利益",
         body: {
           kind: "chart",
           chartType: "area",
           categories: years,
-          series: [{ name: "PV", data: years.map((_, i) => -164_000 + i * 7_000) }]
+          series: [{ name: "累計", data: years.map((_, i) => -164_000 + i * 7_000) }]
         }
       }
     ]
@@ -147,7 +147,7 @@ export const patternSensitivity: DashboardPattern = {
         body: {
           kind: "chart",
           chartType: "tornado",
-          categories: ["賃料", "空室率", "金利", "Capex", "税率"],
+          categories: ["単価", "数量", "原価", "人件費", "税率"],
           series: [{ name: "ΔNPV", data: [8.2, -5.1, -3.4, 2.1, -1.2] }]
         }
       },
@@ -158,7 +158,7 @@ export const patternSensitivity: DashboardPattern = {
         body: {
           kind: "chart",
           chartType: "waterfall",
-          categories: ["基準", "賃料", "空室", "金利", "結果"],
+          categories: ["基準", "単価", "数量", "原価", "結果"],
           // [開始合計, 増減…, 終了合計] — 中間はデルタ
           series: [{ name: "NPV", data: [40, 18, -7, -5, 46] }]
         }
@@ -186,22 +186,22 @@ export const patternMix: DashboardPattern = {
   label: "構成 · donut / coxcomb / metrics",
   part: {
     kind: "dashboard",
-    title: "ポートフォリオ構成",
+    title: "店舗構成",
     metrics: [
-      { id: "assets", label: "物件数", value: "18" },
-      { id: "gmv", label: "資産額", value: "¥6.4B" },
+      { id: "stores", label: "店舗数", value: "18" },
+      { id: "gmv", label: "売上高", value: "¥6.4B" },
       { id: "occ", label: "稼働率", value: "94%", tone: "positive" },
-      { id: "wale", label: "WALE", value: "4.2年" }
+      { id: "tenure", label: "平均継続年数", value: "4.2年" }
     ],
     widgets: [
       {
         id: "donut",
         span: 1,
-        title: "用途",
+        title: "業態",
         body: {
           kind: "chart",
           chartType: "donut",
-          categories: ["住居", "店舗", "事務所", "その他"],
+          categories: ["飲食", "物販", "サービス", "その他"],
           series: [{ name: "share", data: [52, 22, 18, 8] }]
         }
       },
@@ -223,10 +223,10 @@ export const patternMix: DashboardPattern = {
         body: {
           kind: "metrics",
           items: [
-            { id: "ltv", label: "LTV", value: "58%" },
-            { id: "dscr", label: "DSCR", value: "1.32", tone: "positive" },
-            { id: "cap", label: "平均キャップ", value: "5.1%" },
-            { id: "debt", label: "残債", value: "¥2.1B" }
+            { id: "margin", label: "粗利率", value: "58%" },
+            { id: "turnover", label: "在庫回転", value: "1.32", tone: "positive" },
+            { id: "growth", label: "前年比", value: "5.1%" },
+            { id: "debt", label: "借入残高", value: "¥2.1B" }
           ]
         }
       }
@@ -251,13 +251,13 @@ export const patternStats: DashboardPattern = {
       {
         id: "hist",
         span: 1,
-        title: "賃料ヒストグラム",
+        title: "購入額ヒストグラム",
         body: {
           kind: "chart",
           chartType: "histogram",
           series: [
             {
-              name: "rent",
+              name: "amount",
               data: [
                 120, 140, 150, 160, 160, 170, 180, 190, 200, 210, 210, 220, 230, 240, 250, 280, 300,
                 320, 350, 400

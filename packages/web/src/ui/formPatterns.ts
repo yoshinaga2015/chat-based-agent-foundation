@@ -21,12 +21,12 @@ export const FORM_PATTERNS: FormPattern[] = [
           span: 2,
           fields: [
             { id: "price", label: "価格", type: "currency", min: 0, span: 1 },
-            { id: "rent", label: "賃料", type: "currency", min: 0, span: 1 },
+            { id: "quantity", label: "数量", type: "number", min: 0, span: 1 },
             {
-              id: "property_class",
-              label: "種別",
+              id: "category",
+              label: "分類",
               type: "select",
-              options: ["condo", "apartment", "kodate"],
+              options: ["stationery", "appliance", "food"],
               span: 2
             }
           ]
@@ -35,50 +35,50 @@ export const FORM_PATTERNS: FormPattern[] = [
     }
   },
   {
-    id: "loan",
-    label: "loan — 借入条件",
+    id: "budget",
+    label: "budget — 予算",
     part: {
       kind: "forms",
-      title: "借入条件",
+      title: "予算",
       commit: "speak_summary",
       sections: [
         {
-          id: "loan",
+          id: "budget",
           span: 2,
           fields: [
-            { id: "loan_amount", label: "借入額", type: "currency", value: 50_000_000, min: 0, span: 2 },
-            { id: "rate", label: "金利 %", type: "slider", min: 0, max: 5, step: 0.05, value: 1.2 },
-            { id: "years", label: "返済年数", type: "stepper", min: 5, max: 50, value: 35, span: 1 },
-            { id: "units", label: "戸数", type: "number", min: 1, value: 1, span: 1 },
-            { id: "bonus", label: "ボーナス返済あり", type: "switch", value: false, span: 1 },
-            { id: "variable", label: "変動金利", type: "checkbox", value: true, span: 1 }
+            { id: "amount", label: "予算額", type: "currency", value: 500_000, min: 0, span: 2 },
+            { id: "discount", label: "割引率 %", type: "slider", min: 0, max: 5, step: 0.05, value: 1.2 },
+            { id: "months", label: "期間（月）", type: "stepper", min: 1, max: 24, value: 12, span: 1 },
+            { id: "people", label: "人数", type: "number", min: 1, value: 1, span: 1 },
+            { id: "installments", label: "分割払いあり", type: "switch", value: false, span: 1 },
+            { id: "variable", label: "変動あり", type: "checkbox", value: true, span: 1 }
           ]
         }
       ]
     }
   },
   {
-    id: "property",
-    label: "property — 物件メモ",
+    id: "item",
+    label: "item — 商品メモ",
     part: {
       kind: "forms",
-      title: "物件メモ",
+      title: "商品メモ",
       commit: "speak_summary",
       sections: [
         {
-          id: "property",
+          id: "item",
           span: 2,
           fields: [
             {
               id: "class",
               label: "種別",
               type: "radio",
-              options: ["マンション", "アパート", "戸建"],
-              value: "マンション"
+              options: ["本", "文具", "雑貨"],
+              value: "本"
             },
-            { id: "ask", label: "売出価格", type: "currency", value: 38_000_000, span: 2 },
+            { id: "ask", label: "販売価格", type: "currency", value: 3_800, span: 2 },
             { id: "memo", label: "メモ", type: "textarea", value: "" },
-            { id: "tags", label: "タグ", type: "tags", value: ["駅近"] }
+            { id: "tags", label: "タグ", type: "tags", value: ["人気"] }
           ]
         }
       ]
@@ -126,8 +126,8 @@ export const FORM_PATTERNS: FormPattern[] = [
               value: "23区",
               span: 1
             },
-            { id: "pet", label: "ペット可のみ", type: "switch", value: false, span: 1 },
-            { id: "walk", label: "徒歩分まで", type: "slider", min: 1, max: 20, value: 10 },
+            { id: "stock", label: "在庫ありのみ", type: "switch", value: false, span: 1 },
+            { id: "distance", label: "距離 km まで", type: "slider", min: 1, max: 20, value: 10 },
             { id: "keywords", label: "キーワード", type: "tags", value: [] }
           ]
         }

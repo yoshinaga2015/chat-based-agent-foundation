@@ -33,15 +33,15 @@ describe("このターンで読んだページをパックの書き込みへ渡�
     await runLiveTurn({
       ledger: emptyLedger(),
       now,
-      userText: "周辺の家賃を調べて",
+      userText: "近所の傘の値段を調べて",
       browserHostAllow: [],
-      browser: async (url) => ({ url, finalUrl: "https://suumo.jp/chintai/jnc_1/", markdown: "賃料 8.5万円 管理費 3000円", truncated: false }),
+      browser: async (url) => ({ url, finalUrl: "https://shop.example.jp/items/u1/", markdown: "価格 8.5千円 送料 300円", truncated: false }),
       complete: async () => {
         round += 1;
         if (round === 1) {
           return {
             content: null,
-            toolCalls: [{ id: "1", type: "function", function: { name: "browser_fetch", arguments: JSON.stringify({ url: "https://suumo.jp/chintai/jnc_1/?bc=9" }) } }],
+            toolCalls: [{ id: "1", type: "function", function: { name: "browser_fetch", arguments: JSON.stringify({ url: "https://shop.example.jp/items/u1/?bc=9" }) } }],
             tokens: 1
           };
         }
@@ -59,14 +59,14 @@ describe("このターンで読んだページをパックの書き込みへ渡�
     expect(seen.every((context) => context.pages.length === 2)).toBe(true);
     for (const context of seen) {
       expect(context.now).toBe(now);
-      expect(context.pages.map((page) => page.url)).toEqual(["https://suumo.jp/chintai/jnc_1/?bc=9", "https://suumo.jp/chintai/jnc_1/"]);
-      expect(context.pages[0]?.text).toBe("賃料 8.5万円 管理費 3000円");
+      expect(context.pages.map((page) => page.url)).toEqual(["https://shop.example.jp/items/u1/?bc=9", "https://shop.example.jp/items/u1/"]);
+      expect(context.pages[0]?.text).toBe("価格 8.5千円 送料 300円");
     }
   });
 
   it("パックが上限を宣言したホストだけ、同じホストを続けて精読できる", async () => {
-    installDomainPack({ ...packSeeing([]), fetchHostCaps: { "suumo.jp": 8 } });
-    const urls = [1, 2, 3, 4].map((n) => `https://suumo.jp/chintai/jnc_${n}/`).concat([1, 2, 3].map((n) => `https://other.example/${n}`));
+    installDomainPack({ ...packSeeing([]), fetchHostCaps: { "shop.example.jp": 8 } });
+    const urls = [1, 2, 3, 4].map((n) => `https://shop.example.jp/items/u${n}/`).concat([1, 2, 3].map((n) => `https://other.example/${n}`));
     let round = 0;
     const turn = await runLiveTurn({
       ledger: emptyLedger(),
@@ -86,8 +86,8 @@ describe("このターンで読んだページをパックの書き込みへ渡�
   });
 
   it("find は冒頭に入らない箇所の前後を返し、見つからない語は空にする", async () => {
-    const row = (n: number) => `| ${n}.5万円 | 3LDK | 80m2 | [詳細を見る](https://suumo.jp/chintai/jnc_${n}/) |${" ".repeat(400)}`;
-    const markdown = `${"ナビ ".repeat(3000)}| 専有面積 | 66m 2 | 建物種別 | 一戸建て |${" ".repeat(400)}${[1, 2, 3, 4, 5, 6, 7, 8].map(row).join("")}`;
+    const row = (n: number) => `| ${n}.5千円 | 青 | 80cm | [詳細を見る](https://shop.example.jp/items/u${n}/) |${" ".repeat(400)}`;
+    const markdown = `${"ナビ ".repeat(3000)}| 長さ | 66cm | 素材 | 木製 |${" ".repeat(400)}${[1, 2, 3, 4, 5, 6, 7, 8].map(row).join("")}`;
     let round = 0;
     const turn = await runLiveTurn({
       ledger: emptyLedger(),
@@ -100,7 +100,7 @@ describe("このターンで読んだページをパックの書き込みへ渡�
         if (round === 1) {
           return {
             content: null,
-            toolCalls: [{ id: "1", type: "function", function: { name: "browser_fetch", arguments: JSON.stringify({ url: "https://suumo.jp/chintai/jnc_2/", find: ["建物種別", "敷金", "jnc_"] }) } }],
+            toolCalls: [{ id: "1", type: "function", function: { name: "browser_fetch", arguments: JSON.stringify({ url: "https://shop.example.jp/items/u2/", find: ["素材", "保証", "items/u"] }) } }],
             tokens: 1
           };
         }
@@ -108,9 +108,9 @@ describe("このターンで読んだページをパックの書き込みへ渡�
       }
     });
     const log = JSON.stringify(turn.toolLog);
-    expect(log).toContain("建物種別 | 一戸建て");
-    expect(log).toContain("\"term\":\"敷金\",\"hits\":[]");
-    expect(log).toContain("jnc_6/");
-    expect(log).not.toContain("jnc_7/");
+    expect(log).toContain("素材 | 木製");
+    expect(log).toContain("\"term\":\"保証\",\"hits\":[]");
+    expect(log).toContain("items/u6/");
+    expect(log).not.toContain("items/u7/");
   });
 });

@@ -187,10 +187,10 @@ describe("mapToolToUiParts read_records", () => {
   it("単一ノートを ledger_figures にする", () => {
     const parts = mapToolToUiParts("read_records", { kind: "note", id: "n1" }, {
       ok: true,
-      record: { id: "n1", title: "賃料", body: "", value: 120000 }
+      record: { id: "n1", title: "売上", body: "", value: 120000 }
     });
     expect(parts).toMatchObject([
-      { kind: "ledger_figures", sourceTool: "read_records", items: [{ id: "n1", title: "賃料", value: 120000 }] }
+      { kind: "ledger_figures", sourceTool: "read_records", items: [{ id: "n1", title: "売上", value: 120000 }] }
     ]);
   });
 
@@ -384,7 +384,7 @@ describe("mergeUiParts / collectUiParts", () => {
     const merged = mergeUiParts([
       {
         kind: "form_fields",
-        commit: { path: "/api/assumptions" },
+        commit: { path: "/api/example" },
         fields: [{ id: "price", label: "価格", type: "number" }]
       },
       {
@@ -466,7 +466,7 @@ describe("resolveExclusivePresentSurfaces", () => {
 
   it("チェックリスト発話では draft を落として checklist だけ残す", () => {
     const resolved = resolveExclusivePresentSurfaces([checklist, draft], {
-      userText: "登記取得の手順を進めるためのチェックリストを出して。"
+      userText: "引っ越しの手順を進めるためのチェックリストを出して。"
     });
     expect(resolved.map((p) => p.kind)).toEqual(["checklist"]);
   });

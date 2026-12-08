@@ -20,9 +20,9 @@ describe("activity ラベル", () => {
     const finished = finishToolProgress(started, {
       ok: false,
       reason: "invalid_value",
-      detail: { field: "dcr_min", constraint: "返済余力の下限に届いた値は数ではない" }
+      detail: { field: "limit_min", constraint: "下限に届いた値は数ではない" }
     }, {});
-    expect(finished.label).toBe("記憶への書き込みに失敗。返済余力の下限に届いた値は数ではない");
+    expect(finished.label).toBe("記憶への書き込みに失敗。下限に届いた値は数ではない");
     expect(finished.status).toBe("fail");
   });
 
@@ -96,16 +96,16 @@ describe("activity ラベル", () => {
   });
 
   it("hold_for_confirm は失敗にしない", () => {
-    const started = beginToolProgress("run_calc", { name: "proforma.yearly" }, [], "a2");
-    const held = finishToolProgress(started, { ok: false, reason: "hold_for_confirm" }, { name: "proforma.yearly" });
+    const started = beginToolProgress("run_calc", { name: "report.yearly" }, [], "a2");
+    const held = finishToolProgress(started, { ok: false, reason: "hold_for_confirm" }, { name: "report.yearly" });
     expect(held.status).toBe("ok");
     expect(held.ok).toBe(true);
     expect(held.label).toBe("確認が必要");
   });
 
   it("inputs_missing は失敗にしない", () => {
-    const started = beginToolProgress("run_calc", { name: "proforma.yearly" }, [], "a3");
-    const missing = finishToolProgress(started, { ok: false, reason: "inputs_missing" }, { name: "proforma.yearly" });
+    const started = beginToolProgress("run_calc", { name: "report.yearly" }, [], "a3");
+    const missing = finishToolProgress(started, { ok: false, reason: "inputs_missing" }, { name: "report.yearly" });
     expect(missing.status).toBe("ok");
     expect(missing.label).toBe("項目が不足");
   });
@@ -133,7 +133,7 @@ describe("activity ラベル", () => {
   it("到達不能は専用ラベル", () => {
     const started = beginToolProgress(
       "browser_navigate",
-      { url: "https://www.chikamap.jp/" },
+      { url: "https://maps.example.jp/" },
       [],
       "a5"
     );
@@ -144,7 +144,7 @@ describe("activity ラベル", () => {
         reason: "act_error",
         detail: { constraint: "Navigation timeout", unreachable: true }
       },
-      { url: "https://www.chikamap.jp/" }
+      { url: "https://maps.example.jp/" }
     );
     expect(fail.label).toBe("この環境からは開けなかった");
   });

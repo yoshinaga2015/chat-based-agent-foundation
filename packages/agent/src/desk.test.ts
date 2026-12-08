@@ -18,14 +18,14 @@ describe("評価卓", () => {
   });
 
   it("不正な状態はカードを動かさない", () => {
-    const added = deskAddCard(createDesk(), "指値", now);
+    const added = deskAddCard(createDesk(), "見積もり", now);
     const moved = deskMoveCard(added, "card-1", "着手中", now);
     expect(moved.notice).toBe("状態は未着手、実行中、確認待ち、完了");
     expect(moved.board.cards.get("card-1")?.state).toBe("未着手");
   });
 
   it("旧ラベル準備済みは実行中へ正規化する", () => {
-    const added = deskAddCard(createDesk(), "指値", now);
+    const added = deskAddCard(createDesk(), "見積もり", now);
     const moved = deskMoveCard(added, "card-1", "準備済み", now);
     expect(moved.board.cards.get("card-1")?.state).toBe("実行中");
     expect(moved.notice).toBeNull();
@@ -45,7 +45,7 @@ describe("評価卓", () => {
     expect(on.posts).toEqual(["起きた"]);
   });
 
-  it("送信段はテンプレートが無いので保存できない", () => {
+  it("送信段はテンプレートがないので保存できない", () => {
     const desk = deskSaveWorkflow(createDesk(), {
       name: "送信",
       steps: [{ type: "send", id: "send", templateId: "offer", preview: "全文", button: true }]
@@ -124,7 +124,7 @@ describe("評価卓", () => {
   });
 
   it("チャットのカード削除も HITL 承認後にだけ確定する", async () => {
-    const added = deskAddCard(createDesk(), "指値", now);
+    const added = deskAddCard(createDesk(), "見積もり", now);
     const turn = runTurn({
       ledger: added.ledger,
       board: added.board,

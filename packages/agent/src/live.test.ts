@@ -211,7 +211,7 @@ describe("ライブターン", () => {
     const turn = await runLiveTurn({
       ledger: emptyLedger(),
       now,
-      userText: "賃料表を直させて",
+      userText: "売上表を直させて",
       agentAllow: ["claude-code"],
       agentHost: {
         workspaces: async () => ({ documents: [{ docId: "d1", name: "rent.csv", version: 1 }], repos: [] }),
@@ -237,7 +237,7 @@ describe("ライブターン", () => {
                 name: "run_agent",
                 arguments: JSON.stringify({
                   agent: "claude-code",
-                  prompt: "賃料を 2 に直して",
+                  prompt: "売上を 2 に直して",
                   workspace: { kind: "files", docIds: ["d1"] }
                 })
               }

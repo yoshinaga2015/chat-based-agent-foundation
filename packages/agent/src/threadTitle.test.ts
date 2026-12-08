@@ -13,7 +13,7 @@ function ai(run: AiBinding["run"]): ChatConfig {
 
 describe("sanitizeThreadTitle", () => {
   it("引用と句点を落として短くする", () => {
-    expect(sanitizeThreadTitle("「足立区の路線価」")).toBe("足立区の路線価");
+    expect(sanitizeThreadTitle("「足立区の天気」")).toBe("足立区の天気");
     expect(sanitizeThreadTitle("収支の確認。")).toBe("収支の確認");
   });
 
@@ -31,7 +31,7 @@ describe("sanitizeThreadTitle", () => {
 
 describe("fallbackThreadTitle", () => {
   it("先頭を会話名にする", () => {
-    expect(fallbackThreadTitle("全国地価マップで足立区を調べて")).toBe("全国地価マップで足立区を調べて");
+    expect(fallbackThreadTitle("路線図で足立区を調べて")).toBe("路線図で足立区を調べて");
   });
 
   it("添付のみは null", () => {
@@ -43,12 +43,12 @@ describe("suggestThreadTitle", () => {
   it("モデル応答を掃除する", async () => {
     const out = await suggestThreadTitle(
       ai(async () => ({
-        choices: [{ message: { content: "「足立区の路線価」" } }],
+        choices: [{ message: { content: "「足立区の天気」" } }],
         usage: { prompt_tokens: 20, completion_tokens: 5 }
       })),
-      { userText: "足立区の路線価を調べて" }
+      { userText: "足立区の天気を調べて" }
     );
-    expect(out.title).toBe("足立区の路線価");
+    expect(out.title).toBe("足立区の天気");
     expect(out.tokens).toBe(25);
   });
 
