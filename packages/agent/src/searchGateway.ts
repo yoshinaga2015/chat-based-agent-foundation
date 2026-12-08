@@ -23,9 +23,9 @@ export function hitsMatchQuery(query: string, hits: readonly SearchHit[]): boole
   return matched >= Math.ceil(hits.length / 2);
 }
 
-export function cloudflareWebSearch(ai: AiBinding, provider: WebSearchProvider = "ceramic"): AsyncSearchAdapter {
+export function cloudflareWebSearch(ai: AiBinding, provider: WebSearchProvider = "ceramic", limit = WEB_SEARCH_RESULTS): AsyncSearchAdapter {
   return async (query) => {
-    const response = await ai.websearch({ query, provider, limit: WEB_SEARCH_RESULTS });
+    const response = await ai.websearch({ query, provider, limit });
     if (!response.ok) {
       const text = await response.text();
       throw new Error(`websearch ${provider} ${response.status}: ${text.slice(0, 400)}`);

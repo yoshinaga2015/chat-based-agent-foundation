@@ -37,3 +37,22 @@ export function pickFinalReply(raw: string, toolLog: readonly unknown[]): string
   if (toolLog.length === 0) return "";
   return synthesizeAfterTools(toolLog);
 }
+
+/**
+ * 本文だけの返答はターンの終わりで、あとから続きは走らない。
+ * 「これから調べます」「少々お待ちください」で終えた返答は、その場でツールを呼ぶよう一度だけ促す。
+ */
+export const PROMISE_CONTINUE_NUDGE =
+  "本文だけを返すとこのターンは終わり、次の発話まで何も実行されない。さきほど予告した作業を、今ツールを呼んで行え。予告を繰り返さない。ツールの上限や時間で行えない分は、済んだことと残りを書き、『続けて』と送れば続きを行うと書いて終えよ。";
+
+const PROMISE_MARKERS = /お待ち(ください|下さい)|少々|しばらく|これから|今から|引き続き|てまいります|て参ります|てきます|(作業|調査|確認|検索|特定)を(行って|進めて)(おり|い)ます|(して|調べて|探して)おります/;
+const PROMISE_VERB_END = /(調べ|探し|確認し|取得し|整理し|まとめ|進め|作成し|検索し|洗い出し|リストアップし|特定し|お調べし|お探しし)(ます|いたします|致します)$/;
+
+/** 返答の終わりが、まだ行っていない作業の予告かどうか。問いかけで終わる返答は予告にしない。 */
+export function endsWithPromise(text: string): boolean {
+  const body = text.replace(/[\s）)」』*_]+$/u, "");
+  if (!body || /[？?]$/.test(body)) return false;
+  const sentences = body.split(/(?<=[。！!\n])/u).map((part) => part.replace(/[。！!\s（(※]+$/u, "").trim()).filter(Boolean);
+  const tail = sentences.slice(-2);
+  return tail.some((sentence) => PROMISE_MARKERS.test(sentence)) || PROMISE_VERB_END.test(tail.at(-1) ?? "");
+}

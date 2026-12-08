@@ -3,8 +3,9 @@ import { domainPack, type DomainCommitContext, type DomainReadPage, type DomainR
 import { openBrokerMail } from "./mail";
 import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from "./vault";
 import { numberTokens } from "./grounding";
+import { groundLinks, groundedUrls } from "./linkGrounding";
 import { reviewAnswer } from "./answer";
-import { FINAL_REPORT_NUDGE, pickFinalReply } from "./finalizeReply";
+import { FINAL_REPORT_NUDGE, PROMISE_CONTINUE_NUDGE, endsWithPromise, pickFinalReply } from "./finalizeReply";
 import { userContentWithAttachments, type SpeakAttachment } from "./attach";
 import type { ChatComplete, ChatMessage, ChatToolCall } from "./chat";
 import { applyCardChange, emptyBoard, sourceValues, boardContext, type Board } from "./kanban";
@@ -54,7 +55,7 @@ import { installedSkillPackages, materializeSkills, visibleSkills } from "./bund
 import { normalizeSkillFiles, saveUserSkill, type UserSkill } from "./skills";
 import { runCode } from "./sandbox";
 import { enrichSearchHitsWithOg } from "./ogEnrich";
-import { answerLinks, webSearch, webSearchAsync, type SearchAdapter, type SearchHit } from "./search";
+import { webSearch, webSearchAsync, type SearchAdapter, type SearchHit } from "./search";
 import {
   applyPendingDelete,
   findPendingDeleteTarget,
@@ -317,6 +318,8 @@ interface Draft {
   domainOps: DomainRecordOp[];
   /** 承認待ちとして先に保存したドメイン。ターン末の再コミットより優先する。 */
   domainState: unknown;
+  /** このターンのパックのツールの結果。書き込みの確定とターン後の記憶に渡す。 */
+  packToolResults: { name: string; result: unknown }[];
   /** browser_fetch と browser_snapshot で読んだ本文。上限は READ_PAGES_MAX。 */
   pages: DomainReadPage[];
   usage: TokenUsage;
@@ -402,6 +405,7 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
     ];
     let calls = 0;
     let tokensUsed = 0;
+    let promiseNudged = false;
 
     if (timedOut()) return timeStop(tokensUsed);
 
@@ -413,10 +417,14 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
         return closeTurn(input, draft, "timeout", BUDGET_STOP_TEXT, tokensUsed);
       }
       if (completion.toolCalls.length > 0) {
+        // 引数が壊れた JSON の呼び出しは実行しない。履歴に壊れたまま戻すと次の呼び出しが 400 で拒否されるので、履歴は {} にする。
+        const broken = new Set(completion.toolCalls.filter((call) => !validJsonArgs(call.function.arguments)).map((call) => call.id));
         const assistant: ChatMessage = {
           role: "assistant",
           content: completion.content,
-          tool_calls: completion.toolCalls
+          tool_calls: completion.toolCalls.map((call) =>
+            broken.has(call.id) || !call.function.arguments?.trim() ? { ...call, function: { ...call.function, arguments: "{}" } } : call
+          )
         };
         messages.push(assistant);
         for (const toolCall of completion.toolCalls) {
@@ -431,6 +439,16 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
             );
           }
           calls += 1;
+          if (broken.has(toolCall.id)) {
+            const result = {
+              ok: false,
+              reason: "invalid_arguments",
+              detail: { name: toolCall.function.name, constraint: "引数が JSON として壊れていたので実行しなかった。正しい JSON の引数で呼び直す" }
+            };
+            draft.toolLog.push(result);
+            messages.push({ role: "tool", tool_call_id: toolCall.id, name: toolCall.function.name, content: JSON.stringify(result) });
+            continue;
+          }
           const parsed = parseToolCall(toolCall);
           const progress = beginToolProgress(parsed.name, parsed.args, draft.mcpServers);
           input.onTool?.(progress);
@@ -460,6 +478,13 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
             return closeTurn(input, draft, "commit", reply, tokensUsed);
           }
         }
+        continue;
+      }
+      // 予告で終えた本文は、後で続きが走らないまま終わる。予算と時間が残っていれば一度だけ続行させる。
+      if (!promiseNudged && calls < maxCalls && tools.length > 0 && endsWithPromise(completion.content ?? "")) {
+        promiseNudged = true;
+        messages.push({ role: "assistant", content: completion.content ?? "" });
+        messages.push({ role: "user", content: PROMISE_CONTINUE_NUDGE });
         continue;
       }
       // ツール後に空本文で終わるのはハーネス上の失敗。テキスト専用で一回だけ報告を取り直す。
@@ -610,6 +635,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     openedSkills,
     domainOps: [],
     domainState: null,
+    packToolResults: [],
     pages: [],
     usage: ZERO_USAGE,
     budgetStopped: false,
@@ -640,6 +666,16 @@ function cappedTurn(input: TurnInput | LiveTurnInput, board: Board, skills: Read
     domain: input.domain,
     tokensUsed: 0
   };
+}
+
+function validJsonArgs(raw: string | undefined): boolean {
+  if (!raw || !raw.trim()) return true;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
 }
 
 function parseToolCall(toolCall: ChatToolCall): ToolCall {
@@ -753,11 +789,19 @@ function closeTurn(
         })
       ])
     : merged;
-  const text = rawText;
+  const linked = groundLinks(rawText, groundedUrls([
+    input.userText,
+    ...("history" in input && input.history ? input.history.map((message) => message.content) : []),
+    ...draft.toolLog
+  ]));
+  if (linked.removed.length > 0) {
+    console.warn("ungrounded links removed", { count: linked.removed.length, hosts: [...new Set(linked.removed.map(hostOf))] });
+  }
+  const text = linked.text;
   const base = {
     workflows: draft.workflows,
     mcpServers: draft.mcpServers,
-    domain: draft.domainState ?? input.domain,
+    domain: rememberPackTools(draft.domainState ?? input.domain, draft),
     tokensUsed,
     uiParts,
     usage: draft.usage,
@@ -789,7 +833,7 @@ function closeTurn(
       ledger: input.ledger,
       text,
       unconfirmed: [],
-      links: answerLinks(text, draft.urls),
+      links: linked.links,
       operation: { ok: false, reason: draft.rejected.reason, detail: draft.rejected.detail },
       toolLog: draft.toolLog,
       blocked: false,
@@ -813,7 +857,7 @@ function closeTurn(
       ledger: input.ledger,
       text,
       unconfirmed: [],
-      links: answerLinks(text, draft.urls),
+      links: linked.links,
       operation: { ok: false, reason: domainCommit.reason, detail: domainCommit.detail },
       toolLog: draft.toolLog,
       blocked: false,
@@ -851,7 +895,7 @@ function closeTurn(
     ledger: planPending ? ledger : committed.ok ? { ...ledger, planPending: false } : ledger,
     text: reviewed.text,
     unconfirmed: reviewed.unconfirmed.map((token) => ({ value: token.value })),
-    links: answerLinks(reviewed.text, draft.urls),
+    links: linked.links,
     operation,
     toolLog: draft.toolLog,
     blocked: false,
@@ -866,7 +910,7 @@ function closeTurn(
     pendingBrowserHandoff: handoff,
     workflows: draft.workflows,
     mcpServers: draft.mcpServers,
-    domain: draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain),
+    domain: rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft),
     tokensUsed,
     uiParts,
     usage: draft.usage,
@@ -881,6 +925,16 @@ function withPlan(ledger: Ledger, planText: string | null): Ledger {
 }
 
 async function runToolMaybeAsync(input: TurnInput, draft: Draft, call: ToolCall): Promise<unknown> {
+  const packTool = domainPack().tools?.find((tool) => tool.name === call.name);
+  if (packTool) {
+    try {
+      const result = await packTool.run(draft.domainState ?? input.domain, call.args, { now: input.now });
+      draft.packToolResults.push({ name: call.name, result });
+      return result;
+    } catch {
+      return { ok: false, reason: "unavailable", detail: { constraint: "いまは使えない。時間を置いて試す" } };
+    }
+  }
   if (call.name === "delegate_tasks") return delegateTasksAsync(input, draft, call.args);
   if (call.name === "web_search") return searchAsync(input, draft, call.args);
   if (call.name === "resolve_route") return resolveRouteAsync(call.args);
@@ -1050,7 +1104,30 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   }
   if (call.name === "schedule_task") return scheduleTaskTool(scheduleState(input, draft), draft, call.args);
   if (call.name === "set_task_enabled") return setTaskEnabledTool(scheduleState(input, draft), draft, call.args);
-  return { ok: false, reason: "unknown_tool", detail: { name: call.name } };
+  if (domainPack().tools?.some((tool) => tool.name === call.name)) {
+    return { ok: false, reason: "unavailable", detail: { constraint: "このツールはライブの対話でだけ動く" } };
+  }
+  return unknownTool(draft, call.name);
+}
+
+/** 知らないツール名。読み替えはせず、直し方を添えて返し、モデルに呼び直させる。 */
+function unknownTool(draft: Draft, name: string): unknown {
+  if (Object.hasOwn(draft.skillPackages, name)) {
+    return {
+      ok: false,
+      reason: "unknown_tool",
+      detail: { name, constraint: `${name} はスキルの名前でツールではない。activate_skill に name: "${name}" を渡して開き、その手順に従う` }
+    };
+  }
+  return { ok: false, reason: "unknown_tool", detail: { name, constraint: "この名前のツールはない。渡されたツール一覧の名前で呼び直す" } };
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
 }
 
 function scheduleState(input: TurnInput, draft: Draft) {
@@ -1079,14 +1156,14 @@ function stageWrites(input: TurnInput, draft: Draft, args: unknown): unknown {
     if (!domainChecked.ok) return rejectWrites(draft, domainChecked);
     if (domainChecked.held) {
       if (notes.length > 0) {
-        return { ok: false, reason: "invalid_value", detail: { constraint: "投資基準の変更は他の書き込みと混ぜない" } };
+        return { ok: false, reason: "invalid_value", detail: { constraint: "承認が要る変更は他の書き込みと混ぜない" } };
       }
       draft.rejected = null;
       draft.ops = [];
       draft.domainOps = [];
       draft.domainState = domainChecked.state;
       draft.planText = domainChecked.held;
-      return { ok: true, accepted: false, reason: "plan_pending", note: "投資基準の変更は承認待ちです。フォームで承認してください。" };
+      return { ok: true, accepted: false, reason: "plan_pending", note: "承認待ちです。フォームで承認してください。" };
     }
   }
   draft.rejected = null;
@@ -1165,11 +1242,18 @@ function deleteItem(input: TurnInput, draft: Draft, args: unknown): unknown {
   const record = args && typeof args === "object" ? args : {};
   const kind = "kind" in record ? record.kind : undefined;
   const id = "id" in record && typeof record.id === "string" ? record.id.trim() : "";
+  const packKinds = domainPack().records?.deletable ?? [];
+  if (typeof kind === "string" && packKinds.includes(kind) && id) {
+    if (input.ledger.planPending || draft.planText || draft.pendingDelete || draft.pendingMcp) {
+      return { ok: false, reason: "plan_pending", detail: {} };
+    }
+    return stageWrites(input, draft, { ops: [{ kind, id, delete: true }] });
+  }
   if (!isPendingDeleteKind(kind) || !id) {
     return {
       ok: false,
       reason: "invalid_value",
-      detail: { constraint: "kind は note / thread_memo / card / skill / workflow、id が要る" }
+      detail: { constraint: `kind は ${["note", "thread_memo", "card", "skill", "workflow", ...packKinds].join(" / ")}、id が要る` }
     };
   }
   if (kind === "workflow" && (id === "時計" || id === "clock")) {
@@ -1207,8 +1291,15 @@ function deleteItem(input: TurnInput, draft: Draft, args: unknown): unknown {
   return holdPendingDelete(input, draft, pending);
 }
 
+/** パックのツールの結果を、ターン後の状態に覚えさせる（物件探しの候補など）。 */
+function rememberPackTools(domain: unknown, draft: Draft): unknown {
+  const remember = domainPack().rememberToolResult;
+  if (!remember) return domain;
+  return draft.packToolResults.reduce((state, row) => remember(state, row.name, row.result), domain);
+}
+
 function commitContext(input: { now: number }, draft: Draft): DomainCommitContext {
-  return { now: input.now, pages: draft.pages };
+  return { now: input.now, pages: draft.pages, toolResults: draft.packToolResults };
 }
 
 function rememberPage(draft: Draft, urls: readonly string[], text: string): void {
@@ -1218,6 +1309,15 @@ function rememberPage(draft: Draft, urls: readonly string[], text: string): void
     if (url) draft.pages.push({ url, text: body });
   }
   if (draft.pages.length > READ_PAGES_MAX) draft.pages.splice(0, draft.pages.length - READ_PAGES_MAX);
+}
+
+/** パックが browser_fetch で読まないと決めたホストなら、その理由。 */
+function packFetchBlocked(url: string): string | undefined {
+  const blocked = domainPack().fetchBlockedHosts;
+  const host = hostnameOf(url);
+  if (!blocked || !host) return undefined;
+  const key = Object.keys(blocked).find((name) => host === name || host.endsWith(`.${name}`));
+  return key === undefined ? undefined : blocked[key];
 }
 
 function packFetchCap(url: string): number | undefined {
@@ -1266,9 +1366,10 @@ function writeOps(args: unknown): { notes: WriteOp[]; domainOps: DomainRecordOp[
     if (typeof id !== "string") return null;
     const fields = "fields" in raw && raw.fields && typeof raw.fields === "object" ? raw.fields as Record<string, unknown> : undefined;
     if (typeof kind === "string" && domainKinds.includes(kind)) {
-      if (!fields) return null;
+      const remove = "delete" in raw && raw.delete === true;
+      if (!fields && !remove) return null;
       const create = "create" in raw && raw.create === true;
-      domainOps.push({ kind, id, fields: { ...fields }, ...(create ? { create: true } : {}) });
+      domainOps.push({ kind, id, fields: { ...fields }, ...(create ? { create: true } : {}), ...(remove ? { delete: true } : {}) });
       continue;
     }
     if (kind !== "note" && kind !== "thread_memo") return null;
@@ -1711,6 +1812,8 @@ function coverageGuidance(draft: Draft): string {
 async function browserFetchAsync(input: TurnInput, draft: Draft, args: unknown): Promise<unknown> {
   const url = args && typeof args === "object" && "url" in args && typeof args.url === "string" ? args.url : "";
   if (!url.trim()) return { ok: false, reason: "invalid_value", detail: { constraint: "url が要る" } };
+  const blocked = packFetchBlocked(url);
+  if (blocked) return { ok: false, reason: "host_blocked", detail: { constraint: blocked } };
   const hostGate = assertFetchHost({
     url,
     failedHosts: draft.failedHosts,

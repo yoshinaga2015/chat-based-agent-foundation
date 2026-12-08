@@ -1,3 +1,4 @@
+import { domainPack } from "./domain";
 /** チャット活動ストリップ用。内部ツール名をドメイン語に落とす。 */
 
 export type ActivityKind =
@@ -382,11 +383,17 @@ export function describeToolActivity(
         kind,
         label: status === "running" ? "経路を取っています" : status === "ok" ? "経路を取った" : "経路を取れなかった"
       };
-    default:
+    default: {
+      const packTool = domainPack().tools?.find((tool) => tool.name === name);
+      if (packTool) {
+        const words = packTool.activity;
+        return { kind: words.kind, label: status === "running" ? words.running : status === "ok" ? words.ok : words.fail };
+      }
       return {
         kind,
         label: status === "running" ? "作業しています" : status === "ok" ? "作業した" : "作業に失敗"
       };
+    }
   }
 }
 

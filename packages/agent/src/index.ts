@@ -114,7 +114,8 @@ export {
   type DomainRoute,
   type DomainRouteRequest,
   type DomainRouteResult,
-  type DomainStored
+  type DomainStored,
+  type DomainTool
 } from "./domain";
 export { numberTokens, ungroundedTokens } from "./grounding";
 export { haversineMeters, resolvePlaces } from "./places";
