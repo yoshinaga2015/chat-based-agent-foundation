@@ -85,6 +85,7 @@ import {
   postBrowserHandoffType,
   postJson,
   deleteVault,
+  apiFetch,
   postMail,
   postMailEnabled,
   postVault,
@@ -697,7 +698,10 @@ export function App() {
           </div>
         ) : null}
         {!view && !dashboardGallery && !formsGallery ? (
-          <Loader />
+          <div role="status" className="flex min-h-0 flex-1 items-center justify-center">
+            <Loader />
+            <span className="sr-only">読み込み中</span>
+          </div>
         ) : dashboardGallery ? (
           <DashboardGallery />
         ) : formsGallery ? (
@@ -944,7 +948,7 @@ function SidebarSettings(props: { active: boolean; onOpen: () => void }) {
 
 function WorkspaceFrame() {
   const Panel = registeredWorkspace()?.Panel;
-  return Panel ? <Panel /> : null;
+  return Panel ? <Panel fetch={apiFetch} /> : null;
 }
 
 function SidebarPaneButtons(props: {
@@ -3860,7 +3864,7 @@ type CardActionResult =
 async function runCardAction(request: { path: string; body: Record<string, unknown> }): Promise<CardActionResult> {
   const failed: CardActionResult = { kind: "error", message: "操作できませんでした。時間を置いて試してください" };
   try {
-    const response = await fetch(request.path, {
+    const response = await apiFetch(request.path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(request.body)

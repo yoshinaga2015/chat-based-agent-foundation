@@ -16,6 +16,14 @@ async function guardStale(response: Response): Promise<Response> {
   throw new Error("stale_build");
 }
 
+/**
+ * 画面の版を添えて API を呼ぶ。版が古ければ再読み込みを促して失敗させる。
+ * 本番は変更系の要求に版がないと 412 で断るので、ワークスペースの画面もこれを使う。
+ */
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  return guardStale(await fetch(path, { ...init, headers: withBuildHeaders(init.headers) }));
+}
+
 export async function getSession(): Promise<ProductView> {
   const response = await fetch("/api/session", { headers: withBuildHeaders() });
   return response.json() as Promise<ProductView>;
