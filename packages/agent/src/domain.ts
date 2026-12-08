@@ -65,6 +65,8 @@ export interface DomainAttachment {
   name: string;
   /** 殻が振る。attach と readDocument で同じ資料を指す。 */
   docId: string;
+  /** 利用者がこの資料から新しい記録を作るよう頼んだ。 */
+  newRecord?: boolean;
 }
 
 /** 殻が添付から取り出した本文。画像も PDF のページ画像も観察文にして渡す。 */
@@ -73,6 +75,8 @@ export interface DomainDocument {
   name: string;
   media: string;
   text: string;
+  /** 利用者がこの資料から新しい記録を作るよう頼んだ。 */
+  newRecord?: boolean;
 }
 
 /** パックがモデルに1回だけ問い合わせる口。応答の本文と消費トークンを返す。 */

@@ -126,6 +126,8 @@ export interface SpeakAttachPayload {
   dataBase64: string;
   pages?: SpeakPageImage[];
   pageCount?: number;
+  /** この資料から新しい記録を作る。 */
+  newRecord?: boolean;
 }
 
 export async function openSpeak(

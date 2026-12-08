@@ -454,8 +454,9 @@ export function App() {
   sendRef.current = send;
   useEffect(() => {
     // ワークスペースのボタンからチャットへ頼む。file があれば資料として添えて送る。
+    // newRecord は「この資料から新しい記録を作る」。既存の記録の資料にはしない。
     const onSpeak = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: unknown; file?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ text?: unknown; file?: unknown; newRecord?: unknown }>).detail;
       const text = detail && typeof detail.text === "string" ? detail.text : "";
       const file = detail && detail.file instanceof File ? detail.file : null;
       if (!file) {
@@ -471,7 +472,7 @@ export function App() {
           setError(attachReadError(read.reason));
           return;
         }
-        void sendRef.current(text, read.payload);
+        void sendRef.current(text, detail.newRecord === true ? { ...read.payload, newRecord: true } : read.payload);
       });
     };
     window.addEventListener("fudo-speak", onSpeak);
