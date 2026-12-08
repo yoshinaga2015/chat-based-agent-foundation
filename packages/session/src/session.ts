@@ -1296,6 +1296,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     last: snap.last,
     planPending: hitl !== null,
     pendingPlan: hitl?.pendingPlan ?? null,
+    pendingHeld: hitl !== null && domainPack().held?.(session.desk.domain) === true,
     pendingDelete: hitl?.pendingDelete ?? null,
     pendingMcp: hitl?.pendingMcp ?? null,
     pendingWorkflow: hitl?.pendingWorkflow ? { op: hitl.pendingWorkflow.op, id: hitl.pendingWorkflow.workflow.id } : null,

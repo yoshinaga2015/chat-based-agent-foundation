@@ -1,4 +1,5 @@
 import { DEFAULT_ALLOWED_ORIGINS } from "./constants";
+import { domainPack } from "agent";
 
 export function allowedOriginsFromEnv(
   env: Readonly<{ FUDO_ALLOWED_ORIGINS?: string }> = {}
@@ -29,7 +30,7 @@ export function corsHeadersFor(
   if (!allowedOriginsFromEnv(env).includes(origin)) return {};
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-headers": "content-type, x-consent, x-holding",
+    "access-control-allow-headers": ["content-type", ...(domainPack().requestHeaders ?? [])].join(", "),
     "access-control-allow-methods": "GET, POST, OPTIONS"
   };
 }

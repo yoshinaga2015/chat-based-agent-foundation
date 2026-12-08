@@ -3,7 +3,7 @@ import type { ChatContentPart } from "./chat";
 
 export const SPEAK_ATTACH_MAX_BYTES = 3 * 1024 * 1024;
 export const SPEAK_ATTACH_MAX_COUNT = 1;
-/** PDF のうち画像にして観察へ回すページ数の上限。販売図面は 1〜2 ページ、物件概要書でも要点は冒頭にある。 */
+/** PDF のうち画像にして観察へ回すページ数の上限。1 枚ものの資料は 1〜2 ページで、長い資料でも要点は冒頭にある。 */
 export const SPEAK_PDF_MAX_PAGES = 4;
 export const SPEAK_PAGE_MAX_BYTES = 1024 * 1024;
 

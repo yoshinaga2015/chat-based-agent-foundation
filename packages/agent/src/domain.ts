@@ -14,7 +14,7 @@ export interface DomainRecordOp {
   kind: string;
   id: string;
   fields: Record<string, unknown>;
-  /** kind:property で、台帳に無い id を作る。利用者が登録を名指ししたときだけ。 */
+  /** 台帳に無い id の記録を作る。利用者が登録を名指ししたときだけ。どの kind で使えるかはパックが決める。 */
   create?: boolean;
   /** 記録を消す。パックは承認待ち（held）で返し、承認の confirmHeld で消す。 */
   delete?: boolean;
@@ -143,6 +143,8 @@ export interface DomainPack {
   mapRecordResult?(kind: string, result: unknown): UiPart[];
   /** 承認で確定する保留。投資基準など、承認前に合否へ使わない変更。 */
   confirmHeld?(state: unknown): unknown;
+  /** 承認待ちの保留を持っているか。承認すると卓が適用を済ませるので、画面は「続けて」を送らない。 */
+  held?(state: unknown): boolean;
   rejectHeld?(state: unknown): unknown;
   /** 資料本文から宛先を拾う。無いパックでは仲介メールのツールを出さない。 */
   mailSources?(state: unknown): readonly MailDocument[];
@@ -150,6 +152,10 @@ export interface DomainPack {
   brief?(state: unknown): readonly string[];
   /** システムプロンプトの末尾に足す行。 */
   prompt?: readonly string[];
+  /** 調べものの分類で、相場の問いとみなす分野の語（例: その分野の価格の呼び名）。 */
+  researchMarketWords?: readonly string[];
+  /** パックの経路が読む追加のリクエストヘッダー（小文字）。CORS で許す。 */
+  requestHeaders?: readonly string[];
   /** browser_fetch で読まないホストと、その理由（モデルへ返す）。ブラウザ操作（ログインしての操作）は止めない。キーはホスト名で、サブドメインにも効く。 */
   fetchBlockedHosts?: Readonly<Record<string, string>>;
   /** browser_fetch の1ターンのホスト別成功上限。キーはホスト名で、サブドメインにも効く。無いホストは MAX_FETCH_SUCCESS_PER_HOST。 */

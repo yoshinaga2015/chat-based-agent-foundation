@@ -1,7 +1,7 @@
 // PDF の先頭ページを JPEG にする。スキャンした図面も表組みの概要書も、同じ画像観察で読むため。
 import { SPEAK_PAGE_MAX_BYTES, SPEAK_PDF_MAX_PAGES, type SpeakPageImage } from "agent";
 
-/** 長辺の画素数。販売図面の小さな注記（建蔽率、私道負担など）が読める大きさ。 */
+/** 長辺の画素数。図面の小さな注記が読める大きさ。 */
 const LONG_SIDE_PX = 1600;
 const JPEG_QUALITIES = [0.85, 0.7, 0.55] as const;
 const PDFJS_ASSETS = `${import.meta.env.BASE_URL}pdfjs/`;

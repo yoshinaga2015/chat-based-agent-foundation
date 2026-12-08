@@ -1,8 +1,8 @@
-/** chartType の層。投資本線は core。テクニカル・強い近似は experimental。 */
+/** chartType の層。本線は core。テクニカル・強い近似は experimental。 */
 
 import type { ChartType } from "./uiParts";
 
-/** 不動産投資 GenUI の第一カタログ（削らない・マッパ優先）。 */
+/** GenUI の第一カタログ（削らない・マッパ優先）。 */
 export const CHART_TIER_CORE = [
   "line",
   "area",

@@ -11,6 +11,10 @@ describe("classifyResearchQuery", () => {
   it("推移は series", () => {
     expect(classifyResearchQuery("NVDAのここ数週の終値の推移")).toBe("series");
   });
+  it("分野の相場の語はパックが足す", () => {
+    expect(classifyResearchQuery("周辺の家賃を調べて")).toBe("series");
+    expect(classifyResearchQuery("周辺の家賃を調べて", ["家賃"])).toBe("market");
+  });
   it("賃料相場は market", () => {
     expect(classifyResearchQuery("都心ワンルームの賃料相場の目安")).toBe("market");
   });

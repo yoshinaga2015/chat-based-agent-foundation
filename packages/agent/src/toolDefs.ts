@@ -93,7 +93,7 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
     }
   },
   show: {
-    description: "画面の表示を切り替える。物件タブはまだ無い。",
+    description: "画面の表示を切り替える。",
     parameters: {
       type: "object",
       properties: {
@@ -439,7 +439,7 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
     description: [
       "利用者が頼んだ仕事を、決まった周期で利用者なしに回す定期実行を登録する。承認待ちになり、承認されるまで実行しない。",
       "各回はスキルを開いて頼みごとを行い、結果をこの定期実行のスレッドに書く。費用の上限は配備で決まり、引数では変えられない。",
-      "各回は利用者に聞けない。登録の前に、そのスキルが各回に要るもの（記録先の物件の id、地域、条件）がそろっているか確かめ、足りなければ利用者に聞いてから登録する。",
+      "各回は利用者に聞けない。登録の前に、そのスキルが各回に要るもの（記録先の id、地域、条件）がそろっているか確かめ、足りなければ利用者に聞いてから登録する。",
       "使う: 「毎週」「毎朝」「定期的に」調べて・まとめて、と頼まれたとき。使わない: いま一度だけ行う仕事。"
     ].join(" "),
     parameters: {
@@ -460,7 +460,7 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
           required: ["kind"]
         },
         skill: { type: "string", description: "各回に開くスキル。画面状態のスキル一覧にある名前" },
-        prompt: { type: "string", description: "各回の頼みごと。各回は利用者に聞けないので、スキルが要る物件の id・地域・条件をすべて書く。1000文字以内" },
+        prompt: { type: "string", description: "各回の頼みごと。各回は利用者に聞けないので、スキルが要る記録の id・地域・条件をすべて書く。1000文字以内" },
         max_runs: { type: "integer", description: "この回数で止める。利用者が言ったときだけ" },
         until: { type: "string", description: "この日（YYYY-MM-DD）の終わりで止める。利用者が言ったときだけ" }
       },
@@ -712,7 +712,7 @@ function withDomain(
                 fields: { type: "object" },
                 delete: { type: "boolean" },
                 undo: { type: "boolean" },
-                create: { type: "boolean", description: "kind:property で、台帳に無い id を作る。利用者がその物件の登録を名指ししたときだけ true" }
+                create: { type: "boolean", description: "台帳に無い id の記録を作る。利用者がその登録を名指ししたときだけ true" }
               },
               required: ["kind", "id"]
             }
@@ -762,7 +762,7 @@ export const SYSTEM_PROMPT = [
   "言い回しに『MCP』『登録』があっても、求めが公開 Web の内容を読む・調べることなら mcp_configure は呼ばない。web_search / browser_fetch で読み、必要なら接続対象ではない旨を短く言う。mcp_configure の upsert/remove は Remote MCP の接続・切断を求めているときだけ（承認待ち）。list と mcp_list_tools / mcp_call / run_cli は即時。許可外ホストや許可外コマンドは拒否理由を伝える。",
   "run_agent が道具にあるときだけ、コード実装・リポジトリ作業・書類（表・文書）の編集を run_agent（agent=claude-code）に任せる。対象の書類やリポジトリは workspace で指定する。変更は承認カードで差分を見せてから書き戻すので、実行前に許可を求めない。サンドボックスは外部サイトへ出られないので、Web 調査には使わない。道具に無いときは外部エージェントに任せられると言わない。run_cli の代わりにエージェント委譲しない（run_cli は短い許可コマンド専用）。",
   "ユーザーが時計やジョブ名の削除を頼んだら、ツールを呼ばず、削除できない操作であることと、消せるワークフロー一覧（無ければ無し）を短く伝える。",
-  "実行計画が承認された直後の「続けて」等は、提示した計画の実行再開として扱う。書き込みとツールを進めて結果を報告する。削除、MCP 設定、投資基準の承認は卓側で適用済みなので、同じ操作を繰り返さず、承認を求め直さない。",
+  "実行計画が承認された直後の「続けて」等は、提示した計画の実行再開として扱う。書き込みとツールを進めて結果を報告する。削除、MCP 設定、記録の変更の承認は卓側で適用済みなので、同じ操作を繰り返さず、承認を求め直さない。",
   `カンバンの状態は「未着手」「実行中」「確認待ち」「完了」のみ。作業中・進行中は「実行中」へ置く。「準備済み」は使わない。`,
   "公の Web の数値・最新・推移・価格・統計・レポートを答えるときは web_search で URL を特定し、続けて browser_fetch で本文を取る（cite-then-fetch）。snippet や title だけで現値・終値を断定しない。fetch が失敗・content_wall・unusable_content なら未精読の別ホスト候補を優先する。同一ホスト連打や同趣旨クエリの連打で検索予算を使い切らない。results が空のときだけ見つからないと言い、候補と精読残があるのに『確認できない』で終わらない。",
   "調査は予算内で粘る。tool 結果の検索残・精読残・カバレッジ／ギャップ誘導を見て配分する。予算尽きか候補尽きたら欠測と試行レジャーだけ書く。推測で埋めない。すり抜け・CAPTCHA 回避はしない。",

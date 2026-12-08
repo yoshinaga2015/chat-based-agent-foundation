@@ -114,7 +114,13 @@ export {
 /** 構造化列経路ができるまで emit しない（描画・dashboard ネストは残す）。 */
 export const COMPARE_TABLE_EMIT = false;
 
-/** フォーム値。assumptions は数値のみ採る。他は speak_summary 向け。 */
+/**
+ * フォームの確定先。speak_summary は「項目=値」をチャットへ送る。
+ * path は、登録したワークスペースが許したパックの経路へ値を直接送る。
+ */
+export type FormCommit = "speak_summary" | { path: string };
+
+/** フォーム値。 */
 export type FormValue = string | number | boolean | string[];
 
 export const FORM_FIELD_TYPES = [
@@ -247,7 +253,7 @@ type UiPartBody =
       }[];
     }
   | {
-      /** Web 精読の日付付き数値（見るジョブ）。不動産専用にしない。 */
+      /** Web 精読の日付付き数値（見るジョブ）。分野を限らない。 */
       kind: "fact_rows";
       title?: string;
       sourceUrl?: string;
@@ -274,14 +280,14 @@ type UiPartBody =
       kind: "form_fields";
       title?: string;
       fields: FormField[];
-      commit: "assumptions" | "speak_summary";
+      commit: FormCommit;
       submitLabel?: string;
     }
   | {
       kind: "forms";
       title: string;
       sections: FormsSection[];
-      commit: "assumptions" | "speak_summary";
+      commit: FormCommit;
       submitLabel?: string;
     }
   | {
@@ -456,7 +462,7 @@ function mapWebSearch(result: unknown): UiPart[] {
     if (items.length >= UI_ITEMS_MAX) break;
   }
   if (!items.length) return [];
-  // compare_table は picks の二度出しにしない。比べるは価格・利回り等の列が取れる経路だけ。
+  // compare_table は picks の二度出しにしない。比べるは数値の列が取れる経路だけ。
   return [{ kind: "picks", items }];
 }
 
