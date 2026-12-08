@@ -16,6 +16,8 @@ export interface DomainRecordOp {
   fields: Record<string, unknown>;
   /** kind:property で、台帳に無い id を作る。利用者が登録を名指ししたときだけ。 */
   create?: boolean;
+  /** 記録を消す。パックは承認待ち（held）で返し、承認の confirmHeld で消す。 */
+  delete?: boolean;
 }
 
 /** このターンでブラウザから読んだページ。パックが出典の抜粋を本文と突き合わせる。 */
@@ -128,6 +130,8 @@ export interface DomainPack {
   /** write_records の追加 kind。read があれば read_records でも読める。 */
   records?: {
     kinds: readonly string[];
+    /** delete_item と write_records の delete で消せる kind。承認待ちになる。 */
+    deletable?: readonly string[];
     commit(state: unknown, ops: readonly DomainRecordOp[], planPending: boolean, context: DomainCommitContext): DomainCommit;
     /** id を省くと一覧。 */
     read?(state: unknown, kind: string, id: string | undefined): unknown;

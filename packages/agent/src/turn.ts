@@ -1156,14 +1156,14 @@ function stageWrites(input: TurnInput, draft: Draft, args: unknown): unknown {
     if (!domainChecked.ok) return rejectWrites(draft, domainChecked);
     if (domainChecked.held) {
       if (notes.length > 0) {
-        return { ok: false, reason: "invalid_value", detail: { constraint: "投資基準の変更は他の書き込みと混ぜない" } };
+        return { ok: false, reason: "invalid_value", detail: { constraint: "承認が要る変更は他の書き込みと混ぜない" } };
       }
       draft.rejected = null;
       draft.ops = [];
       draft.domainOps = [];
       draft.domainState = domainChecked.state;
       draft.planText = domainChecked.held;
-      return { ok: true, accepted: false, reason: "plan_pending", note: "投資基準の変更は承認待ちです。フォームで承認してください。" };
+      return { ok: true, accepted: false, reason: "plan_pending", note: "承認待ちです。フォームで承認してください。" };
     }
   }
   draft.rejected = null;
@@ -1242,11 +1242,18 @@ function deleteItem(input: TurnInput, draft: Draft, args: unknown): unknown {
   const record = args && typeof args === "object" ? args : {};
   const kind = "kind" in record ? record.kind : undefined;
   const id = "id" in record && typeof record.id === "string" ? record.id.trim() : "";
+  const packKinds = domainPack().records?.deletable ?? [];
+  if (typeof kind === "string" && packKinds.includes(kind) && id) {
+    if (input.ledger.planPending || draft.planText || draft.pendingDelete || draft.pendingMcp) {
+      return { ok: false, reason: "plan_pending", detail: {} };
+    }
+    return stageWrites(input, draft, { ops: [{ kind, id, delete: true }] });
+  }
   if (!isPendingDeleteKind(kind) || !id) {
     return {
       ok: false,
       reason: "invalid_value",
-      detail: { constraint: "kind は note / thread_memo / card / skill / workflow、id が要る" }
+      detail: { constraint: `kind は ${["note", "thread_memo", "card", "skill", "workflow", ...packKinds].join(" / ")}、id が要る` }
     };
   }
   if (kind === "workflow" && (id === "時計" || id === "clock")) {
@@ -1359,9 +1366,10 @@ function writeOps(args: unknown): { notes: WriteOp[]; domainOps: DomainRecordOp[
     if (typeof id !== "string") return null;
     const fields = "fields" in raw && raw.fields && typeof raw.fields === "object" ? raw.fields as Record<string, unknown> : undefined;
     if (typeof kind === "string" && domainKinds.includes(kind)) {
-      if (!fields) return null;
+      const remove = "delete" in raw && raw.delete === true;
+      if (!fields && !remove) return null;
       const create = "create" in raw && raw.create === true;
-      domainOps.push({ kind, id, fields: { ...fields }, ...(create ? { create: true } : {}) });
+      domainOps.push({ kind, id, fields: { ...fields }, ...(create ? { create: true } : {}), ...(remove ? { delete: true } : {}) });
       continue;
     }
     if (kind !== "note" && kind !== "thread_memo") return null;
