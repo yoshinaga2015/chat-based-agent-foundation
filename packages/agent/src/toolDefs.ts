@@ -514,29 +514,6 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
       required: ["items"]
     }
   },
-  draft_broker_mail: {
-    description: "保存済み資料の本文に含まれる宛先へ出す手紙の確認カードを作る。subject と body は、相手が読む手紙として書く。項目の羅列にしない。送信はしない。宛先を引数で足さない。アドレスが資料にないときは no_address を返し、口で聞いたアドレスは使わない。",
-    parameters: {
-      type: "object",
-      properties: {
-        kind: { type: "string", enum: ["purchase-offer", "document-request", "price-inquiry"] },
-        propertyId: { type: "string" },
-        propertyName: { type: "string" },
-        location: { type: "string" },
-        offerYen: { type: "number", description: "purchase-offer の提示価格。0以上の整数" },
-        purpose: { type: "string", description: "document-request の請求趣旨。80字まで" },
-        askedYen: { type: "number", description: "price-inquiry の希望額。0以上の整数" },
-        grounds: { type: "string", description: "price-inquiry の根拠。利用者が言った言葉。200字まで" },
-        senderName: { type: "string" },
-        senderContact: { type: "string" },
-        note: { type: "string", description: "補足。400字まで。本文に織り込む" },
-        subject: { type: "string", description: "件名。80字まで。改行しない" },
-        body: { type: "string", description: "本文。相手への手紙。2000字まで。利用者が言った金額と根拠だけを使い、言っていない手付、契約日、決済日、融資特約は書かない" },
-        address: { type: "string", description: "省略可。資料の候補が複数のとき、利用者が選んだもの" }
-      },
-      required: ["kind", "propertyId", "propertyName", "location", "senderName", "senderContact", "subject", "body"]
-    }
-  },
   delegate_tasks: {
     description: [
       "互いに依存しない調査・試算・下書きを並列で進める。最大3件。子は会話せず成果だけ戻る。",
@@ -648,7 +625,6 @@ export function toolDefs(registries: Registries): ChatToolDef[] {
   const pack = domainPack();
   const base = listTools(registries).flatMap((name) => {
     if (name === "compare_rows" && !pack.compareRows) return [];
-    if (name === "draft_broker_mail" && !pack.mailSources) return [];
     const def = withDomain(name, DEFS[name], pack, registries);
     if (!def) return [];
     return [{ type: "function" as const, function: { name, ...def } }];

@@ -18,7 +18,7 @@ import {
 import type { PendingMcpOAuth } from "./mcp-oauth";
 import { sealMcpSecret } from "./mcp-secret-crypto";
 import { cliAllowFromEnv, mcpHostAllowFromEnv } from "./mcp-cli-tools";
-import { commitMail, extractAddresses, mailTemplates, previewMail, type AddressCandidate, type MailDocument, type MailFields, type MailPreview, type MailRecord } from "./mail";
+import type { MailRecord } from "./mail";
 import { emptyRegistries, registerCalc, registerJob, type Registries } from "./registry";
 import { installedSkillPackages, materializeSkills, visibleSkills } from "./bundledSkills";
 import type { UserSkill } from "./skills";
@@ -62,12 +62,7 @@ export interface Desk {
   mcpUserHosts: string[];
   /** 差し込まれたドメインのパックが持つ状態。殻は中身を見ない。 */
   domain: unknown;
-  mailDocuments: MailDocument[];
-  mailFields: MailFields | null;
-  mailPreview: MailPreview | null;
-  mailCandidates: AddressCandidate[];
   sends: MailRecord[];
-  mailCardOpen: boolean;
   /** サイトごとのログイン。ユーザー名とパスワードは封じたまま。 */
   vault: SealedVaultLogin[];
 }
@@ -96,12 +91,7 @@ export function createDesk(): Desk {
     mcpServers: [],
     mcpUserHosts: [],
     domain: pack.empty(),
-    mailDocuments: [],
-    mailFields: null,
-    mailPreview: null,
-    mailCandidates: [],
     sends: [],
-    mailCardOpen: false,
     vault: [],
     registries: registerJob(registerJob(withCalcs, DEMO_JOB), LEDGER_SNAPSHOT_JOB)
   };
@@ -131,7 +121,7 @@ export function deskMoveCard(desk: Desk, id: string, state: string, now: number)
 }
 
 export function deskSaveWorkflow(desk: Desk, raw: unknown, now = Date.now()): Desk {
-  const saved = saveWorkflow(raw, desk.registries, mailTemplates(), { sendEnabled: desk.sendEnabled }, now);
+  const saved = saveWorkflow(raw, desk.registries, new Set(domainPack().mail?.templates ?? []), { sendEnabled: desk.sendEnabled }, now);
   if (!saved.ok) return { ...desk, notice: saved.reason };
   return { ...desk, workflows: [...desk.workflows, saved.workflow], notice: null };
 }
@@ -514,50 +504,7 @@ export function deskAllowSend(desk: Desk, sendEnabled: boolean): Desk {
   return { ...desk, sendEnabled, notice: null };
 }
 
-export function deskMailSource(desk: Desk, document: MailDocument): Desk {
-  const mailDocuments = [...desk.mailDocuments.filter((item) => item.id !== document.id), document];
-  const mailCandidates = extractAddresses(mailDocuments, document.propertyId);
-  return {
-    ...desk,
-    mailDocuments,
-    mailCandidates,
-    notice: mailCandidates.length === 0 ? "宛先メールアドレスが見つかりません" : null
-  };
-}
-
-export function deskMailPreview(desk: Desk, fields: MailFields): Desk {
-  const preview = previewMail(fields, desk.mailDocuments);
-  if (!preview.ok) return { ...desk, mailPreview: null, mailCardOpen: false, notice: preview.reason };
-  return { ...desk, mailFields: fields, mailPreview: preview.preview, mailCandidates: preview.candidates, mailCardOpen: true, notice: null };
-}
-
-export function deskMailSend(desk: Desk, now: number): Desk {
-  if (!desk.mailFields) return { ...desk, notice: "メール送信に必要な項目が不足しています" };
-  const sent = commitMail(desk.mailFields, desk.mailDocuments, {
-    button: true,
-    sendEnabled: desk.sendEnabled,
-    sentAt: now,
-    prior: desk.sends
-  }, desk.board);
-  if (!sent.ok) return { ...desk, notice: sent.reason };
-  return {
-    ...desk,
-    board: sent.board,
-    sends: [...desk.sends, sent.record],
-    posts: [...desk.posts, sent.audit],
-    mailCardOpen: false,
-    notice: null
-  };
-}
-
 export function deskSpeak(desk: Desk, text: string, now: number): Desk {
-  if (/送って/.test(text.trim())) {
-    return {
-      ...desk,
-      mailCardOpen: desk.mailPreview !== null,
-      notice: desk.mailPreview ? "確認カードを開きました。送信は画面のボタンから実行してください。" : "確認カードを開くには文面の入力が必要です"
-    };
-  }
   const read = /^読んで[:：]\s*(.+)$/.exec(text.trim());
   if (!read) {
     const turn = runTurn({
@@ -632,13 +579,6 @@ export function snapshot(desk: Desk): unknown {
           blocked: desk.last.blocked
         }
       : null,
-    mailPreview: desk.mailPreview,
-    mailCandidates: desk.mailCandidates.map((candidate) => ({
-      address: candidate.address,
-      documentId: candidate.documentId,
-      line: candidate.line
-    })),
-    mailCardOpen: desk.mailCardOpen,
     vaultSites: desk.vault.map((entry) => ({ origin: entry.origin, account: entry.account ?? "" })),
     sends: desk.sends.map((record) => ({
       kind: record.kind,

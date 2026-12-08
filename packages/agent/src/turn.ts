@@ -1,6 +1,5 @@
 // 1ターン。書き込みは末尾まで保留し、割り込みは捨て、時間切れは検証済みだけ確定する。
 import { domainPack, type DomainCommitContext, type DomainReadPage, type DomainRecordOp } from "./domain";
-import { openBrokerMail } from "./mail";
 import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from "./vault";
 import { numberTokens } from "./grounding";
 import { groundLinks, groundedUrls } from "./linkGrounding";
@@ -1037,11 +1036,6 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   }
   if (call.name === "present_checklist") return presentChecklistTool(call.args);
   if (call.name === "present_draft") return presentDraftTool(call.args);
-  if (call.name === "draft_broker_mail") {
-    const sources = domainPack().mailSources;
-    if (!sources) return { ok: false, reason: "unknown_tool", detail: { name: call.name } };
-    return openBrokerMail(sources(input.domain), call.args);
-  }
   if (call.name === "delegate_tasks") {
     return {
       ok: false,

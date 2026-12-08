@@ -1,6 +1,6 @@
 // 定期実行の登録と再開は承認を通す。一時停止は即時。
 import { saveSchedule, type Schedule } from "./clock";
-import { mailTemplates } from "./mail";
+import { domainPack } from "./domain";
 import { unattendedCaps, type UnattendedCaps } from "./pricing";
 import type { Registries } from "./registry";
 import { AGENT_TURN_PROMPT_MAX, saveWorkflow, workflowEnded, type Workflow } from "./workflow";
@@ -55,7 +55,7 @@ export function scheduleTaskTool(state: ScheduleState, draft: ScheduleDraft, arg
       ...(end.value ? { end: end.value } : {})
     },
     state.registries,
-    mailTemplates(),
+    new Set(domainPack().mail?.templates ?? []),
     { sendEnabled: false },
     state.now
   );

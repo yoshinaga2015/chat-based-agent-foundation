@@ -64,7 +64,6 @@ const BASE_TOOLS = [
   "compare_rows",
   "present_checklist",
   "present_draft",
-  "draft_broker_mail",
   "delegate_tasks"
 ] as const;
 

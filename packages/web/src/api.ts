@@ -47,25 +47,27 @@ export async function postMailEnabled(enabled: boolean): Promise<{ ok: true; vie
   return postChecked("/api/mail-enabled", { enabled });
 }
 
-export async function postBrokerMail(
-  fields: Record<string, unknown>
+/** 確認カードのメールを送る。殻は送る直前にパックへ文面を確かめさせる。 */
+export async function postMail(
+  payload: Record<string, unknown>,
+  address: string
 ): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string; detail?: string }> {
   const response = await guardStale(
-    await fetch("/api/broker-mail", {
+    await fetch("/api/mail/send", {
       method: "POST",
       headers: withBuildHeaders({ "content-type": "application/json" }),
-      body: JSON.stringify(fields)
+      body: JSON.stringify({ payload, address })
     })
   );
-  const payload = (await response.json()) as ProductView & { reason?: string; detail?: string };
+  const result = (await response.json()) as ProductView & { reason?: string; detail?: string };
   if (!response.ok) {
     return {
       ok: false,
-      reason: typeof payload.reason === "string" ? payload.reason : "invalid_value",
-      ...(typeof payload.detail === "string" ? { detail: payload.detail } : {})
+      reason: typeof result.reason === "string" ? result.reason : "invalid_value",
+      ...(typeof result.detail === "string" ? { detail: result.detail } : {})
     };
   }
-  return { ok: true, view: payload };
+  return { ok: true, view: result };
 }
 
 async function postChecked(

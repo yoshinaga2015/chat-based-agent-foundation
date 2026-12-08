@@ -62,7 +62,7 @@ import {
   startSpeakRun
 } from "./store";
 import { addTokens, loadTokensToday } from "./usage";
-import { deliverBrokerMail } from "./broker-mail";
+import { sendConfirmedMail } from "./mail-send";
 import { tickClock } from "./clock";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { sandboxCliRunner } from "./user-sandbox";
@@ -261,13 +261,11 @@ export async function handleApi(
       const enabled = body["enabled"];
       return mutate(env, (session) => ({ ...session, desk: deskAllowSend(session.desk, enabled) }));
     }
-    if (url.pathname === "/api/broker-mail") {
+    if (url.pathname === "/api/mail/send") {
       const body = await readJson(request);
       const session = await loadFullSession(env);
-      const documents = domainPack().mailSources?.(session.desk.domain) ?? [];
-      const delivered = await deliverBrokerMail({
+      const delivered = await sendConfirmedMail({
         desk: session.desk,
-        documents,
         raw: body,
         now: Date.now(),
         from: env.FUDO_OWNER_EMAIL?.trim() ?? "",

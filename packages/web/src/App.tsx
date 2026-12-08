@@ -85,7 +85,7 @@ import {
   postBrowserHandoffType,
   postJson,
   deleteVault,
-  postBrokerMail,
+  postMail,
   postMailEnabled,
   postVault,
   readEvents,
@@ -781,8 +781,8 @@ export function App() {
             }}
             actionDone={view!.actionDone ?? []}
             sendEnabled={view!.sendEnabled === true}
-            onBrokerMail={async (fields) => {
-              const result = await postBrokerMail(fields);
+            onMailSend={async (payload, address) => {
+              const result = await postMail(payload, address);
               if (result.ok) setView(result.view);
               return result.ok ? { ok: true } : { ok: false, reason: result.reason, ...(result.detail ? { detail: result.detail } : {}) };
             }}
@@ -1271,8 +1271,9 @@ function ChatPane(props: {
   actionDone: readonly string[];
   onFormCommit: (values: Record<string, FormValue>, speakSummary?: string, path?: string) => void;
   sendEnabled: boolean;
-  onBrokerMail: (
-    fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
+  onMailSend: (
+    payload: Record<string, unknown>,
+    address: string
   ) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
   onBrowserHandoffComplete: (outcome?: "done" | "failed") => void;
   onBrowserHandoffType: (text: string) => Promise<void>;
@@ -1380,7 +1381,7 @@ function ChatPane(props: {
             threadLineKey={`line-${index}`}
             cardTitles={cardTitles}
             sendEnabled={props.sendEnabled}
-            onBrokerMail={props.onBrokerMail}
+            onMailSend={props.onMailSend}
             speaking={props.speaking}
             modelLabel={
               line.role === "assistant" && line.model && line.model !== props.model
@@ -3621,7 +3622,7 @@ function Message({
   threadLineKey,
   cardTitles,
   sendEnabled = false,
-  onBrokerMail,
+  onMailSend,
   speaking = false,
   modelLabel,
   enter = false
@@ -3645,8 +3646,9 @@ function Message({
   threadLineKey?: string;
   cardTitles?: Record<string, string>;
   sendEnabled?: boolean;
-  onBrokerMail?: (
-    fields: Extract<UiPart, { kind: "mail_card" }>["fields"]
+  onMailSend?: (
+    payload: Record<string, unknown>,
+    address: string
   ) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
   speaking?: boolean;
   modelLabel?: string;
@@ -3750,7 +3752,7 @@ function Message({
                 threadLineKey,
                 cardTitles,
                 sendEnabled,
-                onBrokerMail,
+                onMailSend,
                 onComparePick: onPick
                   ? (rowId) => {
                       const compare = line.ui?.find((p) => p.kind === "compare_table");

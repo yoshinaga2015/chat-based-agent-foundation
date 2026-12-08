@@ -5,16 +5,19 @@ import type { UiPart } from "../types";
 export function mailReason(reason: string, detail?: string): string {
   if (detail && detail.trim()) return detail;
   if (reason === "send_blocked") return "対外送信がオフです";
+  if (reason === "daily_cap") return "今日の送信は上限（5通）に達しました";
+  if (reason === "gmail_unconfigured") return "Gmail が設定されていません";
+  if (reason === "gmail_failed") return "Gmail で送れませんでした";
   return "送れませんでした";
 }
 
 export function MailCard(props: {
   part: Extract<UiPart, { kind: "mail_card" }>;
   sendEnabled: boolean;
-  onSend?: (fields: Extract<UiPart, { kind: "mail_card" }>["fields"]) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
+  onSend?: (payload: Record<string, unknown>, address: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
 }) {
   const { part } = props;
-  const [address, setAddress] = useState(part.fields.address);
+  const [address, setAddress] = useState(part.candidates[0]?.address ?? "");
   const [sent, setSent] = useState(false);
   const [pending, setPending] = useState(false);
   const [reason, setReason] = useState("");
@@ -25,7 +28,7 @@ export function MailCard(props: {
     if (!props.onSend || disabled) return;
     setPending(true);
     setReason("");
-    const result = await props.onSend({ ...part.fields, address });
+    const result = await props.onSend(part.payload, address);
     setPending(false);
     if (result.ok) {
       setSent(true);
@@ -54,7 +57,7 @@ export function MailCard(props: {
               <label key={candidate.address} className="flex items-center gap-2 text-sm text-kumo-default">
                 <input
                   type="radio"
-                  name={`mail-${part.fields.propertyId}-${part.subject}`}
+                  name={`mail-${part.subject}`}
                   value={candidate.address}
                   checked={address === candidate.address}
                   disabled={sent || pending}
