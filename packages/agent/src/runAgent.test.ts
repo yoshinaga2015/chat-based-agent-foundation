@@ -109,7 +109,7 @@ describe("parseClaudePrintStdout", () => {
 });
 
 describe("runAgentTool", () => {
-  it("実行先が無ければ agent_unavailable", async () => {
+  it("実行先がなければ agent_unavailable", async () => {
     const draft = freshDraft();
     const result = await runAgentTool(freshState(), draft, { agent: "claude-code", prompt: "調査して" });
     expect(result).toMatchObject({ ok: false, reason: "agent_unavailable" });
@@ -122,14 +122,14 @@ describe("runAgentTool", () => {
       freshState(
         host({
           ok: true,
-          result: "賃料を直した",
+          result: "売上を直した",
           exitCode: 0,
           runId: "r1",
           changes: [{ path: "rent.csv", status: "modified", binary: false, diff: "-1\n+2" }]
         })
       ),
       draft,
-      { agent: "claude-code", prompt: "賃料を直して", workspace: { kind: "files", docIds: ["d1"] } }
+      { agent: "claude-code", prompt: "売上を直して", workspace: { kind: "files", docIds: ["d1"] } }
     );
     expect(result).toMatchObject({ ok: true, plan_pending: true, changes: [{ path: "rent.csv", status: "modified" }] });
     expect(draft.pendingAgentWrite).toMatchObject({ runId: "r1", workspace: { kind: "files", docIds: ["d1"] } });
@@ -138,7 +138,7 @@ describe("runAgentTool", () => {
     expect(draft.ledger.planPending).toBe(true);
   });
 
-  it("変更が無ければ最終文だけ返し、承認は要らない", async () => {
+  it("変更がなければ最終文だけ返し、承認は要らない", async () => {
     const draft = freshDraft();
     const result = await runAgentTool(
       freshState(host({ ok: true, result: "要約結果", exitCode: 0, changes: [] })),

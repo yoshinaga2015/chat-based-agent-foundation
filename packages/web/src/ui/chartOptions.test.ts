@@ -163,7 +163,7 @@ describe("buildChartOption", () => {
     const option = buildChartOption({
       kind: "chart",
       chartType: "waterfall",
-      categories: ["基準", "賃料", "空室", "結果"],
+      categories: ["基準", "単価", "数量", "結果"],
       series: [{ name: "NPV", data: [40, 18, -7, 51] }]
     });
     const series = Array.isArray(option.series) ? option.series : [];

@@ -37,10 +37,9 @@ function trimTrailingUrlPunct(url: string): { href: string; trail: string } {
   return { href, trail };
 }
 
-/** `/property/…` と http(s) URL を Markdown リンクにし、CJK 境界で切る。 */
+/** http(s) URL を Markdown リンクにし、CJK 境界で切る。 */
 export function enrichChatMarkdown(text: string): string {
-  const withProperty = text.replace(/(^|[\s(（])(\/property\/[A-Za-z0-9_-]+)/g, "$1[$2]($2)");
-  return withProperty.replace(
+  return text.replace(
     /\[([^\]]*)\]\(([^)]+)\)|https?:\/\/[\w\-._~:/?#[\]@!$&'()*+,;=%]+/gi,
     (match, _label, dest) => {
       if (typeof dest === "string") return match;

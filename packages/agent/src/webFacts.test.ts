@@ -25,7 +25,7 @@ Volume 12,345
   });
 
   it("円表記も取る", () => {
-    const facts = extractWebFacts("2025年10月1日 賃料相場 ¥185,000");
+    const facts = extractWebFacts("2025年10月1日 平均価格 ¥185,000");
     expect(facts.some((f) => f.value === "¥185,000" && f.asOf === "2025-10-01")).toBe(true);
   });
 

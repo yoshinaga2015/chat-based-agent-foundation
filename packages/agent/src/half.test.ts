@@ -242,7 +242,7 @@ describe("カードに写した数値は出典にせず、参照の再読だけ�
     const created = applyCardChange({ cards: new Map() }, {
       create: true,
       id: "c1",
-      title: "指値",
+      title: "見積もり",
       body: "見込みは88,888円",
       refs: ["n1"]
     }, now);
@@ -269,7 +269,7 @@ describe("カードに写した数値は出典にせず、参照の再読だけ�
 
 describe("画面とエージェントの移動は、同じ不正値で両方失敗する", () => {
   it("着手中はどちらも同じ理由で拒む", () => {
-    const created = applyCardChange({ cards: new Map() }, { create: true, id: "c1", title: "指値" }, now);
+    const created = applyCardChange({ cards: new Map() }, { create: true, id: "c1", title: "見積もり" }, now);
     expect(created.ok).toBe(true);
     if (!created.ok) return;
     const user = applyCardChange(created.board, { id: "c1", state: "着手中" }, now);
@@ -365,7 +365,7 @@ describe("未登録の計算名と、テンプレートの無い送信段は保�
   it("登録前の計算名は拒み、四条件が揃わない送信も拒む", () => {
     const calc = saveWorkflow({
       name: "計算",
-      steps: [{ type: "run_calc", id: "calc", name: "proforma.resolve", input: {} }]
+      steps: [{ type: "run_calc", id: "calc", name: "report.resolve", input: {} }]
     }, emptyRegistries(), new Set(), { sendEnabled: false });
     expect(calc.ok).toBe(false);
     if (!calc.ok) expect(calc.reason).toBe("unregistered_calc");

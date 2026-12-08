@@ -7,7 +7,7 @@ import { mergeWorkflowBookkeeping, recordWorkflowRun, type Workflow } from "./wo
 
 const now = Date.parse("2026-11-28T00:00:00Z");
 const HOUR = 60 * 60 * 1000;
-const skills = { "rent-survey": { description: "賃料の相場を調べる", body: "# 賃料" } };
+const skills = { "price-watch": { description: "価格の相場を調べる", body: "# 価格" } };
 
 function register(args: Record<string, unknown>) {
   return runTurn({
@@ -20,10 +20,10 @@ function register(args: Record<string, unknown>) {
 }
 
 const valid = {
-  name: "賃料の定点観測",
+  name: "価格の定点観測",
   schedule: { kind: "interval", everyHours: 1 },
-  skill: "rent-survey",
-  prompt: "渋谷区神南1丁目の1LDKの賃料相場を調べる"
+  skill: "price-watch",
+  prompt: "渋谷の店で売る傘の価格相場を調べる"
 };
 
 describe("費用", () => {
@@ -124,13 +124,13 @@ describe("schedule_task", () => {
     const turn = register({ ...valid, max_runs: 3 });
     expect(turn.pendingWorkflow?.op).toBe("create");
     expect(turn.workflows).toHaveLength(0);
-    expect(turn.pendingPlan).toContain("賃料の定点観測");
+    expect(turn.pendingPlan).toContain("価格の定点観測");
     const pending = deskApplyTurn(createDesk(), turn);
     expect(pending.ledger.planPending).toBe(true);
     const approved = await deskResolvePlan(pending, "approve", now + 1);
-    const flow = approved.workflows.find((item) => item.id === "賃料の定点観測");
+    const flow = approved.workflows.find((item) => item.id === "価格の定点観測");
     expect(flow?.enabled).toBe(true);
-    expect(flow?.steps[0]).toMatchObject({ type: "agent_turn", skill: "rent-survey" });
+    expect(flow?.steps[0]).toMatchObject({ type: "agent_turn", skill: "price-watch" });
     expect(flow?.end).toEqual({ maxRuns: 3 });
     expect(approved.pendingWorkflow).toBeNull();
     expect(approved.notice).toContain("登録しました");
@@ -155,7 +155,7 @@ describe("schedule_task", () => {
     expect(early.queued).toHaveLength(0);
     const due = deskFireDue(approved, now + HOUR + 1);
     expect(due.queued).toHaveLength(1);
-    expect(due.queued[0]).toMatchObject({ skill: "rent-survey", prompt: valid.prompt });
+    expect(due.queued[0]).toMatchObject({ skill: "price-watch", prompt: valid.prompt });
     const next = due.desk.workflows[0]?.schedule?.nextFireAt ?? 0;
     expect(next).toBeGreaterThan(now + HOUR + 1);
     expect(deskFireDue(due.desk, now + HOUR + 2).queued).toHaveLength(0);
@@ -169,7 +169,7 @@ describe("deskFireDue", () => {
       name: id,
       enabled: true,
       schedule: { kind: "interval", everyHours: 1, nextFireAt },
-      steps: [{ id: "turn", type: "agent_turn", skill: "rent-survey", prompt: id }]
+      steps: [{ id: "turn", type: "agent_turn", skill: "price-watch", prompt: id }]
     });
     const out = deskFireDue({ ...createDesk(), workflows: [turnFlow("新しい", now - 10), turnFlow("古い", now - 20)] }, now);
     expect(out.queued.map((item) => item.workflowId)).toEqual(["古い"]);
@@ -189,7 +189,7 @@ describe("set_task_enabled", () => {
       userText: enabled ? "再開して" : "止めて",
       skills,
       workflows: desk.workflows,
-      steps: [{ calls: [{ name: "set_task_enabled", args: { id: "賃料の定点観測", enabled } }] }]
+      steps: [{ calls: [{ name: "set_task_enabled", args: { id: "価格の定点観測", enabled } }] }]
     });
   }
 
@@ -214,7 +214,7 @@ describe("実行の記録", () => {
     name: "w",
     enabled: true,
     schedule: { kind: "interval", everyHours: 1, nextFireAt: now + HOUR },
-    steps: [{ id: "turn", type: "agent_turn", skill: "rent-survey", prompt: "p" }],
+    steps: [{ id: "turn", type: "agent_turn", skill: "price-watch", prompt: "p" }],
     end: { maxRuns: 2 }
   };
 

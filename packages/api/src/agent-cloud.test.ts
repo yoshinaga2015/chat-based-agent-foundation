@@ -22,7 +22,7 @@ describe("injectAnthropicKey", () => {
     expect(request.url).toBe("https://api.anthropic.com/v1/messages");
   });
 
-  it("置き換え用の値が無い・別ホスト・/v1 以外は通さない", async () => {
+  it("置き換え用の値がない・別ホスト・/v1 以外は通さない", async () => {
     const wrongKey = injectAnthropicKey(anthropicRequest({ "x-api-key": "sk-ant-other" }), REAL_KEY) as Response;
     expect(wrongKey.status).toBe(403);
     const otherHost = injectAnthropicKey(
@@ -46,7 +46,7 @@ describe("injectAnthropicKey", () => {
 
 describe("documents", () => {
   it("名前はパス区切り・先頭ドット・制御文字を拒否", () => {
-    expect(safeDocName("賃料表.xlsx")).toBe("賃料表.xlsx");
+    expect(safeDocName("売上表.xlsx")).toBe("売上表.xlsx");
     expect(safeDocName("../a")).toBeNull();
     expect(safeDocName(".env")).toBeNull();
     expect(safeDocName("a\u0000b")).toBeNull();
@@ -124,7 +124,7 @@ describe("agentHostFor", () => {
       USER_SANDBOX: { idFromName: () => ({}), get: () => ({ fetch: vi.fn() }) }
     }) as unknown as Env;
 
-  it("キー・Container・書類の置き場のどれかが無ければ作らない", () => {
+  it("キー・Container・書類の置き場のどれかがなければ作らない", () => {
     const bucket = memoryBucket();
     expect(agentHostFor({ ...baseEnv(bucket), ANTHROPIC_API_KEY: "" } as Env, "u1")).toBeUndefined();
     expect(agentHostFor({ ...baseEnv(bucket), FUDO_CONTAINERS: "" } as Env, "u1")).toBeUndefined();

@@ -9,13 +9,13 @@ describe("ファイルの部品", () => {
   it("同じ配信元のリンクを、ファイル名付きのダウンロードにする", () => {
     const html = renderToStaticMarkup(
       createElement(FilePart, {
-        part: { kind: "file", name: "proforma-p1.xlsx", media: XLSX, byteLength: 48_300, href: "/api/proforma.xlsx?property=p1" }
+        part: { kind: "file", name: "report-1.xlsx", media: XLSX, byteLength: 48_300, href: "/api/report.xlsx?id=1" }
       })
     );
-    expect(html).toContain('href="/api/proforma.xlsx?property=p1"');
-    expect(html).toContain('download="proforma-p1.xlsx"');
-    expect(html).toContain("proforma-p1.xlsxをダウンロード");
-    expect(html).toContain("proforma-p1.xlsxを開く");
+    expect(html).toContain('href="/api/report.xlsx?id=1"');
+    expect(html).toContain('download="report-1.xlsx"');
+    expect(html).toContain("report-1.xlsxをダウンロード");
+    expect(html).toContain("report-1.xlsxを開く");
     expect(html).toContain("47.2 KB");
   });
 

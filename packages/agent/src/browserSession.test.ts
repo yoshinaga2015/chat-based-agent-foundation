@@ -99,7 +99,7 @@ describe("browserSession ゲート", () => {
         throw new Error("Navigation timeout of 25000 ms exceeded");
       })
     });
-    await expect(browserNavigate(0, session, "https://www.chikamap.jp/")).resolves.toMatchObject({
+    await expect(browserNavigate(0, session, "https://maps.example.jp/")).resolves.toMatchObject({
       ok: false,
       reason: "act_error",
       detail: { unreachable: true }
@@ -256,7 +256,7 @@ describe("steelInteractiveDebugUrl", () => {
     ).toBe("https://api.steel.dev/v1/sessions/x/player/token?hideInteractionDialog=true");
   });
 
-  it("debugUrl が無ければ null（sessionViewerUrl には落とさない）", () => {
+  it("debugUrl がなければ null（sessionViewerUrl には落とさない）", () => {
     expect(steelInteractiveDebugUrl({})).toBeNull();
   });
 });
@@ -322,7 +322,7 @@ describe("patchSteelPlayerHtml", () => {
 describe("isHandoffTaskEcho", () => {
   it("空・同一・task 内包をエコーとみなす", async () => {
     const { isHandoffTaskEcho } = await import("./browserSession");
-    const task = "お手元のブラウザで全国地価マップを開き、完了を押してください。";
+    const task = "お手元のブラウザで地図サイトを開き、完了を押してください。";
     expect(isHandoffTaskEcho("", task)).toBe(true);
     expect(isHandoffTaskEcho(task, task)).toBe(true);
     expect(isHandoffTaskEcho(`了解です。${task}`, task)).toBe(true);
@@ -356,7 +356,7 @@ describe("browserRequestHandoff", () => {
 
   it("未 open（共有画面なし）は handoff しない", async () => {
     await expect(
-      browserRequestHandoff(mockSession(), false, "other", "手元で地価マップを開き千代田区を調べたら完了。", 10, {
+      browserRequestHandoff(mockSession(), false, "other", "手元で地図サイトを開き千代田区を調べたら完了。", 10, {
         allowUnopened: true
       })
     ).resolves.toMatchObject({ ok: false, reason: "not_open" });
@@ -373,7 +373,7 @@ describe("browserRequestHandoff", () => {
     ).resolves.toMatchObject({ ok: false, reason: "no_live_view" });
   });
 
-  it("task が無いと invalid_value", async () => {
+  it("task がないと invalid_value", async () => {
     const session = mockSession({
       liveViewUrl: vi.fn(() => "https://steel.dev/view/abc")
     });

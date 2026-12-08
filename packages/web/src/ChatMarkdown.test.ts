@@ -4,21 +4,20 @@ import { describe, expect, it } from "vitest";
 import { ChatMarkdown, enrichChatMarkdown, extractMarkdownImages } from "./ChatMarkdown";
 
 describe("enrichChatMarkdown", () => {
-  it("/property パスを Markdown リンクにする", () => {
-    expect(enrichChatMarkdown("開く /property/abc です")).toBe("開く [/property/abc](/property/abc) です");
-    expect(enrichChatMarkdown("(/property/x)")).toBe("([/property/x](/property/x))");
+  it("サイト内のパスはリンクにしない", () => {
+    expect(enrichChatMarkdown("開く /items/abc です")).toBe("開く /items/abc です");
   });
 
   it("既存の Markdown は壊さない", () => {
-    const src = "見る [REINS](https://www.reins.or.jp/)";
+    const src = "見る [Example](https://www.example.com/)";
     expect(enrichChatMarkdown(src)).toBe(src);
   });
 
   it("全角括弧・日本語の直前で URL を切る", () => {
     const src =
-      "全国地価マップ（https://www.chikamap.jp/chikamap/Portal）を開いてください。「相続税」";
+      "地図サイト（https://maps.example.jp/portal）を開いてください。「凡例」";
     expect(enrichChatMarkdown(src)).toBe(
-      "全国地価マップ（[https://www.chikamap.jp/chikamap/Portal](https://www.chikamap.jp/chikamap/Portal)）を開いてください。「相続税」"
+      "地図サイト（[https://maps.example.jp/portal](https://maps.example.jp/portal)）を開いてください。「凡例」"
     );
   });
 });
@@ -27,13 +26,13 @@ describe("ChatMarkdown URL CJK", () => {
   it("全角）以降をリンクに含めない", () => {
     const html = renderToStaticMarkup(
       createElement(ChatMarkdown, {
-        text: "全国地価マップ（https://www.chikamap.jp/chikamap/Portal）を開いてください。「相続税路線価等」"
+        text: "地図サイト（https://maps.example.jp/portal）を開いてください。「凡例の一覧」"
       })
     );
-    expect(html).toContain('href="https://www.chikamap.jp/chikamap/Portal"');
+    expect(html).toContain('href="https://maps.example.jp/portal"');
     expect(html).not.toContain("%EF%BC%89");
     expect(html).toContain("）を開いてください。");
-    expect(html).toContain("「相続税路線価等」");
+    expect(html).toContain("「凡例の一覧」");
   });
 });
 
