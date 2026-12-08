@@ -61,4 +61,12 @@ describe("チャット添付", () => {
     expect(content.some((part) => part.type === "text" && part.text.includes("deed.pdf"))).toBe(true);
     expect(content.some((part) => part.type === "image_url")).toBe(false);
   });
+
+  it("新しい記録を作る印だけを持ち越し、真偽値でなければ付けない", () => {
+    const dataBase64 = btoa("img");
+    const marked = parseSpeakAttachments([{ name: "a.jpg", media: "image/jpeg", dataBase64, newRecord: true }]);
+    expect(marked.ok && marked.attachments[0]?.newRecord).toBe(true);
+    const loose = parseSpeakAttachments([{ name: "b.jpg", media: "image/jpeg", dataBase64, newRecord: "yes" }]);
+    expect(loose.ok && "newRecord" in (loose.attachments[0] ?? {})).toBe(false);
+  });
 });

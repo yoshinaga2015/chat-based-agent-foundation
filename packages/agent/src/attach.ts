@@ -24,6 +24,8 @@ export interface SpeakAttachment {
   pages?: SpeakPageImage[];
   /** PDF の総ページ数。pages より多ければ、残りは読んでいない。 */
   pageCount?: number;
+  /** この資料から新しい記録を作る。既存の記録の資料として扱わない。どう作るかはパックが決める。 */
+  newRecord?: boolean;
 }
 
 export type AttachParse =
@@ -43,18 +45,19 @@ export function parseSpeakAttachments(raw: unknown): AttachParse {
     const name = typeof row.name === "string" ? row.name.trim() : "";
     const media = typeof row.media === "string" ? row.media : "";
     const dataBase64 = typeof row.dataBase64 === "string" ? row.dataBase64.replace(/\s/g, "") : "";
+    const newRecord = row.newRecord === true ? { newRecord: true as const } : {};
     if (!name || !dataBase64 || !MEDIA.has(media)) return { ok: false, reason: "bad_media" };
     const bytes = byteLengthOfBase64(dataBase64);
     if (bytes <= 0) return { ok: false, reason: "bad_payload" };
     if (bytes > SPEAK_ATTACH_MAX_BYTES) return { ok: false, reason: "too_large" };
     if (media !== "application/pdf") {
       if (row.pages !== undefined || row.pageCount !== undefined) return { ok: false, reason: "bad_pages" };
-      attachments.push({ name, media: media as AttachMedia, dataBase64 });
+      attachments.push({ name, media: media as AttachMedia, dataBase64, ...newRecord });
       continue;
     }
     const pages = parsePages(row.pages, row.pageCount);
     if (!pages) return { ok: false, reason: "bad_pages" };
-    attachments.push({ name, media: "application/pdf", dataBase64, ...pages });
+    attachments.push({ name, media: "application/pdf", dataBase64, ...pages, ...newRecord });
   }
   return { ok: true, attachments };
 }

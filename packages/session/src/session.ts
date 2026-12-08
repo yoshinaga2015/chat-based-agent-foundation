@@ -540,7 +540,7 @@ async function draftSpeakMounted(
   const documents = attachments.map((attachment) => ({ attachment, docId: crypto.randomUUID() }));
   if (pack.attach) {
     for (const { attachment, docId } of documents) {
-      const desk = pack.attach(withFiles.desk, { bytes: decodeAttachment(attachment), media: attachment.media, name: attachment.name, docId }, now);
+      const desk = pack.attach(withFiles.desk, { bytes: decodeAttachment(attachment), media: attachment.media, name: attachment.name, docId, ...(attachment.newRecord ? { newRecord: true } : {}) }, now);
       // 台帳メタは残すが、受付時の UNREAD バナーはチャット添付では出さない（本文はこのあと読む）
       withFiles = { ...withFiles, desk: withoutNotice(desk) };
     }

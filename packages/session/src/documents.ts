@@ -45,7 +45,7 @@ export async function readAttachedDocuments(
     }
     const read = await pack.readDocument(
       current.domain,
-      { docId, name: attachment.name, media: attachment.media, text: observation },
+      { docId, name: attachment.name, media: attachment.media, text: observation, ...(attachment.newRecord ? { newRecord: true } : {}) },
       domainComplete(config),
       now
     );
