@@ -929,7 +929,7 @@ async function runToolMaybeAsync(input: TurnInput, draft: Draft, call: ToolCall)
     try {
       const result = await packTool.run(draft.domainState ?? input.domain, call.args, { now: input.now });
       draft.packToolResults.push({ name: call.name, result });
-      return result;
+      return packTool.forModel ? packTool.forModel(result) : result;
     } catch {
       return { ok: false, reason: "unavailable", detail: { constraint: "いまは使えない。時間を置いて試す" } };
     }
