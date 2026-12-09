@@ -174,6 +174,11 @@ export interface DomainPack {
   fetchHostCaps?: Readonly<Record<string, number>>;
   /** 道具の説明の末尾に足す文。 */
   toolNotes?: Readonly<Record<string, string>>;
+  /**
+   * 預けた資料の原本の置き場。殻の GET /api/domain-documents/{docId} がこれで原本を読み、画面で開けるようにする。
+   * 原本を預けていない資料は null。
+   */
+  documentOriginal?(state: unknown, docId: string): { key: string; media: string; name: string } | null;
   /** パックが最初から持っているスキル。殻の同梱一覧とは別。 */
   skills?: Readonly<Record<string, SkillPackage>>;
   intercept?(input: { desk: Desk; utterance: string; now: number }): DomainReply | null;
