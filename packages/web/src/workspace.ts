@@ -8,7 +8,8 @@ export type WorkspaceFetch = (path: string, init?: RequestInit) => Promise<Respo
 export type WorkspaceSlot = {
   label: string;
   icon: Icon;
-  Panel: ComponentType<{ fetch: WorkspaceFetch }>;
+  /** target は返答の入口（workspace_link）が渡す、画面の中の場所。中身は殻が知らない。nonce は同じ場所を続けて開くときの区別。 */
+  Panel: ComponentType<{ fetch: WorkspaceFetch; target?: { value: string; nonce: number } | null }>;
   /** 画面の部品（候補カードのボタン、フォーム）が直接呼んでよいパックの経路か。無ければ直接は呼ばない。 */
   allowAction?: (request: { path: string; body: Record<string, unknown> }) => boolean;
 };

@@ -111,6 +111,7 @@ import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, PlanHitlBanner } fro
 import { DismissibleNoticeBanner } from "./ui/noticeBanner";
 import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
 import { ActionConfirmDialog, readActionConfirm, type ActionConfirm } from "./ui/ActionConfirmDialog";
+import { OPEN_WORKSPACE_EVENT } from "./ui/WorkspaceLinkPart";
 import { pickSelectionText, placeSelectionText } from "./ui/parts";
 import { DashboardGallery, readDashboardGalleryQuery } from "./ui/DashboardGallery";
 import { FormsGallery, clearGallerySearchParam, readFormsGalleryQuery } from "./ui/FormsGallery";
@@ -211,6 +212,7 @@ export function App() {
   const [tools, setTools] = useState<ToolProgress[]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [speakQueue, setSpeakQueue] = useState<QueuedSpeak | null>(null);
+  const [workspaceTarget, setWorkspaceTarget] = useState<{ value: string; nonce: number } | null>(null);
   const [actionAsk, setActionAsk] = useState<{ request: { path: string; body: Record<string, unknown> }; confirm: ActionConfirm } | null>(null);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [buildPhase, setBuildPhase] = useState<ReloadPhase>(() => reloadPhase());
@@ -477,6 +479,17 @@ export function App() {
     };
     window.addEventListener("fudo-speak", onSpeak);
     return () => window.removeEventListener("fudo-speak", onSpeak);
+  }, []);
+  useEffect(() => {
+    // 返答の入口（workspace_link）から、ワークスペースの画面のその場所を開く。
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ target?: unknown }>).detail;
+      if (!detail || typeof detail.target !== "string" || !registeredWorkspace()) return;
+      setWorkspaceTarget({ value: detail.target, nonce: Date.now() });
+      setPane("workspace");
+    };
+    window.addEventListener(OPEN_WORKSPACE_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_WORKSPACE_EVENT, onOpen);
   }, []);
 
   async function completeHandoff(outcome: "done" | "failed" = "done") {
@@ -830,7 +843,7 @@ export function App() {
             onClearAttach={() => setAttach(null)}
           />
         ) : pane === "workspace" && registeredWorkspace() ? (
-          <WorkspaceFrame />
+          <WorkspaceFrame target={workspaceTarget} />
         ) : pane === "kanban" ? (
           <KanbanPane cards={view.cards} notice={view.notice} onChange={setView} />
         ) : pane === "documents" ? (
@@ -947,9 +960,9 @@ function SidebarSettings(props: { active: boolean; onOpen: () => void }) {
   );
 }
 
-function WorkspaceFrame() {
+function WorkspaceFrame(props: { target: { value: string; nonce: number } | null }) {
   const Panel = registeredWorkspace()?.Panel;
-  return Panel ? <Panel fetch={apiFetch} /> : null;
+  return Panel ? <Panel fetch={apiFetch} target={props.target} /> : null;
 }
 
 function SidebarPaneButtons(props: {

@@ -347,6 +347,15 @@ type UiPartBody =
       media: string;
       byteLength: number;
       href: string;
+    }
+  | {
+      /** ワークスペースの画面の、ある場所を開く。target は中身を知らない値で、ワークスペースの画面がそのまま受け取る。 */
+      kind: "workspace_link";
+      title: string;
+      detail?: string;
+      /** ボタンの文言。 */
+      label: string;
+      target: string;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -862,7 +871,8 @@ const UI_KINDS = new Set([
   "checklist",
   "draft_preview",
   "mail_card",
-  "file"
+  "file",
+  "workspace_link"
 ]);
 
 /** hydrate 時: 不正 kind / 必須欠落を落とす。 */
@@ -896,6 +906,9 @@ export function sanitizeUiParts(raw: unknown): UiPart[] {
     }
     if (row.kind === "draft_preview") {
       if (typeof row.body !== "string") continue;
+    }
+    if (row.kind === "workspace_link") {
+      if (typeof row.title !== "string" || typeof row.label !== "string" || typeof row.target !== "string" || !row.target.trim()) continue;
     }
     if (row.kind === "mail_card") {
       if (typeof row.subject !== "string" || typeof row.body !== "string" || !Array.isArray(row.candidates)) continue;
@@ -1128,6 +1141,9 @@ export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   const files = new Map<string, Extract<UiPart, { kind: "file" }>>();
   for (const part of parts) if (part.kind === "file") files.set(part.href, part);
   out.push(...files.values());
+  const links = new Map<string, Extract<UiPart, { kind: "workspace_link" }>>();
+  for (const part of parts) if (part.kind === "workspace_link") links.set(part.target, part);
+  out.push(...links.values());
   return out.slice(0, UI_PART_MAX);
 }
 

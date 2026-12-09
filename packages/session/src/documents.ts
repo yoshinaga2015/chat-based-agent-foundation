@@ -5,7 +5,8 @@ import {
   domainPack,
   type ChatConfig,
   type Desk,
-  type SpeakAttachment
+  type SpeakAttachment,
+  type UiPart
 } from "agent";
 
 /** 原本の置き場。api が R2 を包んで渡す。 */
@@ -22,6 +23,8 @@ export interface DocumentReading {
   desk: Desk;
   notes: string[];
   tokens: number;
+  /** パックが返答のあとに置く部品。 */
+  ui: UiPart[];
 }
 
 /** observation は画像と PDF のページ画像をまとめて観察した文。添付は 1 件に限っている。 */
@@ -34,9 +37,10 @@ export async function readAttachedDocuments(
   store: DocumentStore | undefined
 ): Promise<DocumentReading> {
   const pack = domainPack();
-  if (!pack.readDocument) return { desk, notes: [], tokens: 0 };
+  if (!pack.readDocument) return { desk, notes: [], tokens: 0, ui: [] };
   let current = desk;
   const notes: string[] = [];
+  const ui: UiPart[] = [];
   let tokens = 0;
   for (const { attachment, docId } of documents) {
     if (!observation) {
@@ -52,7 +56,8 @@ export async function readAttachedDocuments(
     tokens += read.tokens;
     current = { ...current, domain: read.state };
     notes.push(read.note);
+    if (read.ui) ui.push(...read.ui);
     if (read.retainKey && store) await store.put(read.retainKey, decodeAttachment(attachment), attachment.media);
   }
-  return { desk: current, notes, tokens };
+  return { desk: current, notes, tokens, ui };
 }

@@ -25,6 +25,7 @@ import {
 } from "./surfaces";
 import { checklistStateKey } from "./checklistState";
 import { MailCard } from "./MailCard";
+import { WorkspaceLinkPart } from "./WorkspaceLinkPart";
 
 /**
  * Generative UI カタログ。
@@ -52,7 +53,8 @@ export const UI_PART_KINDS = [
   "checklist",
   "draft_preview",
   "mail_card",
-  "file"
+  "file",
+  "workspace_link"
 ] as const;
 
 export type UiRenderOptions = {
@@ -149,6 +151,8 @@ export function renderUiPart(
       return <DraftPreviewPart part={part} disabled={options.pickDisabled} />;
     case "file":
       return <FilePart part={part} />;
+    case "workspace_link":
+      return <WorkspaceLinkPart part={part} />;
     case "mail_card":
       return (
         <MailCard
