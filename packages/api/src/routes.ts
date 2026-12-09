@@ -105,6 +105,9 @@ export async function handleApi(
     if (url.pathname === "/api/documents" || url.pathname.startsWith("/api/documents/")) {
       return documentsRoute(request, url, env, STUB_USER_ID);
     }
+    if (request.method === "GET" && url.pathname.startsWith("/api/domain-documents/")) {
+      return domainDocumentResponse(env, decodeURIComponent(url.pathname.slice("/api/domain-documents/".length)));
+    }
     const route = domainRoute(request.method, url.pathname);
     if (route) return apiDomainRoute(route, request, url, env);
     if (request.method === "GET" && url.pathname === "/api/mcp/oauth/callback") {
@@ -650,4 +653,24 @@ function morningUtc(date: string, hour = 9, minute = 0): number {
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** パックが預けた資料の原本を、画面で開けるように返す。どの原本かはパックが決め、殻は中身を見ない。 */
+async function domainDocumentResponse(env: Env, docId: string): Promise<Response> {
+  const bucket = env.DOCS;
+  if (!bucket || !/^[0-9A-Za-z-]{1,80}$/.test(docId)) return json(404, { reason: "not_found" });
+  const session = await loadFullSession(env);
+  const original = domainPack().documentOriginal?.(session.desk.domain, docId) ?? null;
+  if (!original) return json(404, { reason: "not_found" });
+  const object = await bucket.get(original.key);
+  if (!object) return json(404, { reason: "not_found" });
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      "content-type": original.media,
+      "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(original.name)}`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store"
+    }
+  });
 }
