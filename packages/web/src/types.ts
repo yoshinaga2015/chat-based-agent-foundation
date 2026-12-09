@@ -287,6 +287,15 @@ type UiPartBody =
       media: string;
       byteLength: number;
       href: string;
+    }
+  | {
+      /** ワークスペースの画面の、ある場所を開く。target は中身を知らない値で、ワークスペースの画面がそのまま受け取る。 */
+      kind: "workspace_link";
+      title: string;
+      detail?: string;
+      /** ボタンの文言。 */
+      label: string;
+      target: string;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;

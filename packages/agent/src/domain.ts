@@ -89,6 +89,8 @@ export interface DomainDocumentRead {
   /** 原本を預けてよいときだけ、置き場のキー。 */
   retainKey: string | null;
   tokens: number;
+  /** 返答のあとに置く部品（作った記録を開く入口など）。 */
+  ui?: UiPart[];
 }
 
 export interface DomainRouteRequest {

@@ -630,7 +630,7 @@ async function draftSpeakMounted(
     tokensUsed += vision.tokens;
     const reading = config
       ? await readAttachedDocuments(withFiles.desk, documents, vision.text, config, now, adapters.documentStore)
-      : { desk: withFiles.desk, notes: [], tokens: 0 };
+      : { desk: withFiles.desk, notes: [], tokens: 0, ui: [] };
     tokensUsed += reading.tokens;
     withFiles = { ...withFiles, desk: reading.desk };
     const userText = [utterance, vision.text, ...reading.notes].filter((part) => part && part.trim()).join("\n\n")
@@ -685,7 +685,7 @@ async function draftSpeakMounted(
         now,
         lineMeta,
         activities,
-        turn.uiParts,
+        [...turn.uiParts, ...reading.ui],
         config?.model
       ),
       utterance || "（添付のみ）",
