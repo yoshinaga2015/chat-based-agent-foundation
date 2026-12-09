@@ -123,6 +123,11 @@ export interface DomainTool {
   run(state: unknown, args: unknown, context: { now: number }): Promise<unknown>;
   /** 結果を画面の部品へ。 */
   ui?(args: unknown, result: unknown): UiPart[];
+  /**
+   * モデルに見せる形。結果に、状態へ当てるための大きな値（rememberToolResult が使う）を含めるときに、要約だけを返す。
+   * 無ければ結果をそのまま見せる。
+   */
+  forModel?(result: unknown): unknown;
 }
 
 export interface DomainPack {
