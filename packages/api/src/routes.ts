@@ -354,7 +354,12 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
       headers: (name) => request.headers.get(name),
       query: (name) => url.searchParams.get(name),
       json: () => readJson(request),
-      bytes: async () => new Uint8Array(await request.arrayBuffer())
+      bytes: async () => new Uint8Array(await request.arrayBuffer()),
+      putOriginal: async (key, bytes, media) => {
+        if (!env.DOCS || !key.startsWith("u/") || key.includes("..")) return false;
+        await env.DOCS.put(key, bytes, { httpMetadata: { contentType: media } });
+        return true;
+      }
     },
     session,
     Date.now()

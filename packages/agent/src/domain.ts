@@ -109,6 +109,11 @@ export interface DomainRouteRequest {
   query: (name: string) => string | null;
   json: () => Promise<Record<string, unknown>>;
   bytes: (limit: number) => Promise<Uint8Array>;
+  /**
+   * 原本の置き場（資料と同じ）にバイト列を書く。key は "u/" で始める。置き場がない配備では false。
+   * 書いたものは documentOriginal が key を返したときだけ、/api/domain-documents/{id} から読める。
+   */
+  putOriginal?: (key: string, bytes: Uint8Array, media: string) => Promise<boolean>;
 }
 
 export type DomainRouteResult =
