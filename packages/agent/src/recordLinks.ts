@@ -1,0 +1,45 @@
+// 返答の本文で、台帳の記録を指すリンク。モデルは [名前](record:種類/id) と書き、殻がターンの終わりに
+// パックの records.link で確かめる。在る記録だけを画面の中を開くリンクに変え、無ければ文字だけ残す。
+import type { DomainRecordLink } from "./domain";
+
+/** 画面の中を開くリンクの href。画面（ChatMarkdown）はこの前置きのリンクを、ワークスペースを開く操作として扱う。 */
+export const WORKSPACE_HREF_PREFIX = "#workspace=";
+
+/** モデルが書く記録のリンク。種類と id は英数字と _ - だけ。 */
+const RECORD_LINK = /(?<!!)\[([^\]\n]+)\]\(\s*record:([A-Za-z0-9_-]+)\/([A-Za-z0-9_.-]+)\s*\)/g;
+/** モデルが画面のリンクを直接書いたもの。確かめていないので文字に戻す。 */
+const RAW_WORKSPACE_LINK = /(?<!!)\[([^\]\n]+)\]\(\s*#workspace=[^)\s]*\s*\)/g;
+
+export function workspaceHref(target: string): string {
+  return `${WORKSPACE_HREF_PREFIX}${encodeURIComponent(target)}`;
+}
+
+/**
+ * 本文の記録のリンクを確かめる。resolve が開く先を返した記録はリンクにし、null の記録は名前だけにする。
+ * resolve が無い配備では、記録のリンクを全部名前だけにする。
+ */
+export function groundRecordLinks(
+  text: string,
+  resolve: ((kind: string, id: string) => DomainRecordLink | null) | undefined
+): { text: string; linked: number; removed: number } {
+  let linked = 0;
+  let removed = 0;
+  const cleaned = text.replace(RAW_WORKSPACE_LINK, (_match, label: string) => {
+    removed += 1;
+    return label;
+  });
+  const next = cleaned.replace(RECORD_LINK, (_match, label: string, kind: string, id: string) => {
+    const found = resolve?.(kind, id) ?? null;
+    if (!found) {
+      removed += 1;
+      return label;
+    }
+    linked += 1;
+    return `[${label}](${workspaceHref(found.target)})`;
+  });
+  return { text: next, linked, removed };
+}
+
+/** システムプロンプトに足す、記録のリンクの書き方。パックが開く先を持つときだけ。 */
+export const RECORD_LINK_PROMPT =
+  "台帳の記録（read_records や write_records で扱う種類と id）に本文で触れるときは、[名前](record:種類/id) と書くと、利用者が押して画面で開けるリンクになる。種類と id はツールの結果や台帳で確かめたものだけを使い、作らない。同じ記録へのリンクは1回でよい。ほかの書き方で画面へのリンクを作らない。";
