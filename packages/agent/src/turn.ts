@@ -96,7 +96,8 @@ import {
   mergeUiParts,
   resolveExclusivePresentSurfaces,
   stampUiParts,
-  type UiPart
+  type UiPart,
+  UI_PART_MAX
 } from "./uiParts";
 import {
   browserFetch,
@@ -890,6 +891,7 @@ function closeTurn(
     : { ok: false, reason: committed.reason, detail: committed.detail };
   const handoff = draft.pendingBrowserHandoff;
   const planPending = committed.ok && Boolean(draft.planText) && !handoff;
+  const finalDomain = rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft);
   return {
     ledger: planPending ? ledger : committed.ok ? { ...ledger, planPending: false } : ledger,
     text: reviewed.text,
@@ -909,13 +911,46 @@ function closeTurn(
     pendingBrowserHandoff: handoff,
     workflows: draft.workflows,
     mcpServers: draft.mcpServers,
-    domain: rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft),
+    domain: finalDomain,
     tokensUsed,
-    uiParts,
+    uiParts: committed.ok ? withRecordLinks(uiParts, finalDomain, draft.domainOps) : uiParts,
     usage: draft.usage,
     budgetStopped: draft.budgetStopped,
     timeStopped: draft.timeStopped
   };
+}
+
+/**
+ * 確定した書き込みの記録ごとに、パックが返す「開く」カードを足す。どのツールで書いたかに関係なく出す。
+ * 部品の数には上限があるので、1枠は開くカードに空ける。消す書き込みと、同じ開く先の重なりは出さない。
+ */
+export function withRecordLinks(parts: readonly UiPart[], state: unknown, ops: readonly DomainRecordOp[]): UiPart[] {
+  const link = domainPack().records?.link;
+  if (!link || ops.length === 0) return [...parts];
+  const targets = new Set(parts.flatMap((part) => (part.kind === "workspace_link" ? [part.target] : [])));
+  const seen = new Set<string>();
+  const links: UiPart[] = [];
+  for (const op of ops) {
+    if (op.delete) continue;
+    const key = `${op.kind}\u0000${op.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const found = link(state, op.kind, op.id);
+    if (!found || targets.has(found.target)) continue;
+    targets.add(found.target);
+    links.push({
+      kind: "workspace_link",
+      title: found.title,
+      ...(found.detail ? { detail: found.detail } : {}),
+      label: found.label,
+      target: found.target,
+      sourceTool: "write_records",
+      producedAt: Date.now(),
+      audience: "user"
+    });
+  }
+  if (links.length === 0) return [...parts];
+  return [...parts.slice(0, UI_PART_MAX - 1), ...links].slice(0, UI_PART_MAX);
 }
 
 function withPlan(ledger: Ledger, planText: string | null): Ledger {
