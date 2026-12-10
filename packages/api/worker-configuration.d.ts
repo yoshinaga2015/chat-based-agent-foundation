@@ -141,6 +141,7 @@ declare namespace Cloudflare {
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
     FUDO_OWNER_EMAIL?: string;
+    FUDO_SERVICE_CLIENT_IDS?: string;
     FUDO_GMAIL_CLIENT_ID?: string;
     FUDO_GMAIL_CLIENT_SECRET?: string;
     FUDO_GMAIL_REFRESH_TOKEN?: string;

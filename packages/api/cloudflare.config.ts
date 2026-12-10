@@ -103,6 +103,7 @@ export default defineConfig({
       CF_ACCESS_TEAM_DOMAIN: bindings.text(process.env.CF_ACCESS_TEAM_DOMAIN ?? ""),
       CF_ACCESS_AUD: bindings.text(process.env.CF_ACCESS_AUD ?? ""),
       FUDO_OWNER_EMAIL: bindings.text(process.env.FUDO_OWNER_EMAIL ?? ""),
+      FUDO_SERVICE_CLIENT_IDS: bindings.text(process.env.FUDO_SERVICE_CLIENT_IDS ?? ""),
       FUDO_GMAIL_CLIENT_ID: bindings.text(process.env.FUDO_GMAIL_CLIENT_ID ?? ""),
       ...(gmailOn
         ? {

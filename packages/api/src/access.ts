@@ -11,7 +11,7 @@ export type AccessConfig = {
 };
 
 export type AccessDecision =
-  | { ok: true; email: string }
+  | { ok: true; email: string; service?: string }
   | { ok: false; status: 401 | 403 | 503; reason: string };
 
 export type AccessJwk = { kty?: string; n?: string; e?: string; kid?: string };
@@ -30,6 +30,11 @@ export function accessConfigFromEnv(
   const ownerEmail = env.FUDO_OWNER_EMAIL?.trim().toLowerCase() ?? "";
   if (!teamDomain || !aud || !ownerEmail) return null;
   return { teamDomain, aud, ownerEmail };
+}
+
+/** サービス用の入口を呼んでよいサービストークンのクライアント ID。カンマか空白で区切る。 */
+export function serviceClientIdsFromEnv(env: Readonly<{ FUDO_SERVICE_CLIENT_IDS?: string }>): string[] {
+  return (env.FUDO_SERVICE_CLIENT_IDS ?? "").split(/[,\s]+/).map((part) => part.trim()).filter(Boolean);
 }
 
 export function isLocalRequest(request: Request): boolean {
@@ -92,7 +97,7 @@ function decodeJson(part: string): Record<string, unknown> | null {
 export async function verifyAccessJwt(
   token: string,
   config: AccessConfig,
-  options: { fetcher?: JwksFetcher; now?: number } = {}
+  options: { fetcher?: JwksFetcher; now?: number; serviceClientIds?: readonly string[] } = {}
 ): Promise<AccessDecision> {
   const denied = (reason: string): AccessDecision => ({ ok: false, status: 403, reason });
   const parts = token.split(".");
@@ -127,8 +132,11 @@ export async function verifyAccessJwt(
   if (typeof payload.exp !== "number" || payload.exp + CLOCK_SKEW_S < nowS) return denied("access_expired");
   if (typeof payload.nbf === "number" && payload.nbf - CLOCK_SKEW_S > nowS) return denied("access_not_yet_valid");
   const email = typeof payload.email === "string" ? payload.email.toLowerCase() : "";
-  if (email !== config.ownerEmail) return denied("access_not_owner");
-  return { ok: true, email };
+  if (email === config.ownerEmail) return { ok: true, email };
+  // サービストークンはメールを持たず、common_name にクライアント ID が入る。許した入口でだけ通す。
+  const client = typeof payload.common_name === "string" ? payload.common_name : "";
+  if (!email && client && (options.serviceClientIds ?? []).includes(client)) return { ok: true, email: "", service: client };
+  return denied("access_not_owner");
 }
 
 /**
@@ -137,15 +145,16 @@ export async function verifyAccessJwt(
  */
 export async function requireOwner(
   request: Request,
-  env: Readonly<{ CF_ACCESS_TEAM_DOMAIN?: string; CF_ACCESS_AUD?: string; FUDO_OWNER_EMAIL?: string }>,
-  options: { fetcher?: JwksFetcher; now?: number } = {}
+  env: Readonly<{ CF_ACCESS_TEAM_DOMAIN?: string; CF_ACCESS_AUD?: string; FUDO_OWNER_EMAIL?: string; FUDO_SERVICE_CLIENT_IDS?: string }>,
+  options: { fetcher?: JwksFetcher; now?: number; service?: boolean } = {}
 ): Promise<Response | null> {
   if (isLocalRequest(request)) return null;
   const config = accessConfigFromEnv(env);
   if (!config) return null;
   const token = accessToken(request);
   if (!token) return deny(401, "access_required");
-  const decision = await verifyAccessJwt(token, config, options);
+  const serviceClientIds = options.service ? serviceClientIdsFromEnv(env) : [];
+  const decision = await verifyAccessJwt(token, config, { ...options, serviceClientIds });
   return decision.ok ? null : deny(decision.status, decision.reason);
 }
 
