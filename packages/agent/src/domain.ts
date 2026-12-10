@@ -20,6 +20,15 @@ export interface DomainRecordOp {
   delete?: boolean;
 }
 
+/** 記録を開くカードの中身。target はワークスペースの画面がそのまま受け取る、中身を知らない値。 */
+export interface DomainRecordLink {
+  title: string;
+  detail?: string;
+  /** ボタンの文言。 */
+  label: string;
+  target: string;
+}
+
 /** このターンでブラウザから読んだページ。パックが出典の抜粋を本文と突き合わせる。 */
 export interface DomainReadPage {
   url: string;
@@ -146,6 +155,11 @@ export interface DomainPack {
     commit(state: unknown, ops: readonly DomainRecordOp[], planPending: boolean, context: DomainCommitContext): DomainCommit;
     /** id を省くと一覧。 */
     read?(state: unknown, kind: string, id: string | undefined): unknown;
+    /**
+     * 記録を開く入口。殻はターンの終わりに、確定した書き込みの記録ごとにこれを聞き、「開く」カードを出す。
+     * 開く場所がない kind では null を返す。
+     */
+    link?(state: unknown, kind: string, id: string): DomainRecordLink | null;
   };
   compareRows?(state: unknown): unknown;
   /** run_calc の結果を画面の部品へ。 */

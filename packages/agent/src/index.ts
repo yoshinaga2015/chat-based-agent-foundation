@@ -110,6 +110,7 @@ export {
   type DomainCommitContext,
   type DomainReadPage,
   type DomainRecordOp,
+  type DomainRecordLink,
   type DomainReply,
   type DomainRoute,
   type DomainRouteRequest,
