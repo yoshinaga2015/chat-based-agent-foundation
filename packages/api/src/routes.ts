@@ -83,10 +83,11 @@ export async function handleApi(
   const blocked = rejectBadOrigin(request, env);
   if (blocked) return blocked;
 
-  const stale = staleBuildHttpResponse(request, resolveServerBuildId(env.FUDO_BUILD_ID));
+  const url = new URL(request.url);
+  // サービス用の入口は画面を持たない呼び手なので、画面の版は確かめない。
+  const stale = domainRoute(request.method, url.pathname)?.service ? null : staleBuildHttpResponse(request, resolveServerBuildId(env.FUDO_BUILD_ID));
   if (stale) return stale;
 
-  const url = new URL(request.url);
   try {
     if (request.method === "GET" && url.pathname === "/api/session") {
       const session = await loadFullSession(env);
@@ -369,6 +370,8 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
   }
   if (outcome.kind === "error") return json(outcome.status, { reason: outcome.reason });
   await commitSession(env, outcome.session);
+  // サービス用の入口には、画面の状態を返さない。パックが返した値だけにする。
+  if (route.service) return json(200, outcome.extra ?? {});
   return json(200, { ...(await productView(env, outcome.session) as object), ...(outcome.extra ?? {}) });
 }
 

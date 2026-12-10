@@ -119,6 +119,11 @@ export type DomainRouteResult =
 export interface DomainRoute {
   method: "GET" | "POST";
   path: string;
+  /**
+   * 持ち主のほか、配備が許したサービストークン（FUDO_SERVICE_CLIENT_IDS）でも呼べる入口。
+   * 手元の定期実行など、画面を持たない呼び手のためのもの。画面の版は確かめず、応答はパックの extra だけを返す。
+   */
+  service?: boolean;
   handle: (request: DomainRouteRequest, desk: Desk, now: number) => Promise<DomainRouteResult> | DomainRouteResult;
 }
 

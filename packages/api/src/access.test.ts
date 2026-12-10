@@ -127,6 +127,19 @@ describe("requireOwner", () => {
     const response = await requireOwner(remote({ "cf-access-jwt-assertion": token }), env, { fetcher, now: NOW });
     expect(response?.status).toBe(403);
   });
+  it("lets an allowed service token through only on service routes", async () => {
+    const token = await sign(pair.privateKey, claims({ email: undefined, common_name: "svc.access" }));
+    const withIds = { ...env, FUDO_SERVICE_CLIENT_IDS: "other.access, svc.access" };
+    const headers = { "cf-access-jwt-assertion": token };
+    expect(await requireOwner(remote(headers), withIds, { fetcher, now: NOW, service: true })).toBeNull();
+    expect((await requireOwner(remote(headers), withIds, { fetcher, now: NOW }))?.status).toBe(403);
+    expect((await requireOwner(remote(headers), env, { fetcher, now: NOW, service: true }))?.status).toBe(403);
+    const other = await sign(pair.privateKey, claims({ email: undefined, common_name: "evil.access" }));
+    expect((await requireOwner(remote({ "cf-access-jwt-assertion": other }), withIds, { fetcher, now: NOW, service: true }))?.status).toBe(403);
+    // メールを持つ別アカウントは、クライアント ID が合っても通さない
+    const person = await sign(pair.privateKey, claims({ email: "someone@example.com", common_name: "svc.access" }));
+    expect((await requireOwner(remote({ "cf-access-jwt-assertion": person }), withIds, { fetcher, now: NOW, service: true }))?.status).toBe(403);
+  });
 });
 
 describe("rejectBadOrigin", () => {

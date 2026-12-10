@@ -1,5 +1,5 @@
 import "./domain";
-import { mcpClientIdMetadataDocument } from "agent";
+import { domainRoute, mcpClientIdMetadataDocument } from "agent";
 import { requireOwner } from "./access";
 import { handleApi } from "./routes";
 import { tickClock } from "./clock";
@@ -30,7 +30,8 @@ export default {
         }
       });
     }
-    const denied = await requireOwner(request, env);
+    const service = url.pathname.startsWith("/api/") && domainRoute(request.method, url.pathname)?.service === true;
+    const denied = await requireOwner(request, env, { service });
     if (denied) return denied;
     if (url.pathname.startsWith("/api/")) {
       return handleApi(request, env, 40, ctx);
