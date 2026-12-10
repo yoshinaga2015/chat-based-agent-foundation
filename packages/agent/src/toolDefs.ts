@@ -1,6 +1,7 @@
 // モデルへ渡すツール定義。登録が無い計算・ジョブは出さない。
 import type { ChatToolDef } from "./chat";
 import { domainPack } from "./domain";
+import { RECORD_LINK_PROMPT } from "./recordLinks";
 import { CARD_STATES, STATE_CONSTRAINT } from "./kanban";
 import { listTools, type Registries } from "./registry";
 import type { AgentWorkspaceCatalog } from "./runAgent";
@@ -717,7 +718,8 @@ function withDomain(
 
 /** 殻のプロンプトに、差し込まれたドメインの行を足す。 */
 export function systemPrompt(): string {
-  const extra = domainPack().prompt ?? [];
+  const pack = domainPack();
+  const extra = [...(pack.records?.link ? [RECORD_LINK_PROMPT] : []), ...(pack.prompt ?? [])];
   return extra.length ? `${SYSTEM_PROMPT}${extra.join("")}` : SYSTEM_PROMPT;
 }
 

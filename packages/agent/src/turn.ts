@@ -1,4 +1,5 @@
 // 1ターン。書き込みは末尾まで保留し、割り込みは捨て、時間切れは検証済みだけ確定する。
+import { groundRecordLinks } from "./recordLinks";
 import { domainPack, type DomainCommitContext, type DomainReadPage, type DomainRecordOp } from "./domain";
 import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from "./vault";
 import { numberTokens } from "./grounding";
@@ -811,7 +812,7 @@ function closeTurn(
   if (how === "interrupt") {
     return {
       ledger: input.ledger,
-      text,
+      text: linkRecords(text, draft.domainState ?? input.domain),
       unconfirmed: [],
       links: [],
       operation: { ok: false, reason: "interrupted", detail: "割り込みにより、保留中の変更を破棄した" },
@@ -831,7 +832,7 @@ function closeTurn(
   if (draft.rejected && draft.ops.length === 0 && draft.domainOps.length === 0) {
     return {
       ledger: input.ledger,
-      text,
+      text: linkRecords(text, draft.domainState ?? input.domain),
       unconfirmed: [],
       links: linked.links,
       operation: { ok: false, reason: draft.rejected.reason, detail: draft.rejected.detail },
@@ -855,7 +856,7 @@ function closeTurn(
   if (domainCommit && !domainCommit.ok) {
     return {
       ledger: input.ledger,
-      text,
+      text: linkRecords(text, draft.domainState ?? input.domain),
       unconfirmed: [],
       links: linked.links,
       operation: { ok: false, reason: domainCommit.reason, detail: domainCommit.detail },
@@ -894,7 +895,7 @@ function closeTurn(
   const finalDomain = rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft);
   return {
     ledger: planPending ? ledger : committed.ok ? { ...ledger, planPending: false } : ledger,
-    text: reviewed.text,
+    text: linkRecords(reviewed.text, finalDomain),
     unconfirmed: reviewed.unconfirmed.map((token) => ({ value: token.value })),
     links: linked.links,
     operation,
@@ -918,6 +919,15 @@ function closeTurn(
     budgetStopped: draft.budgetStopped,
     timeStopped: draft.timeStopped
   };
+}
+
+/** 本文の記録のリンクを、その時点の状態で確かめる。 */
+function linkRecords(text: string, state: unknown): string {
+  const records = domainPack().records;
+  const link = records?.link;
+  const grounded = groundRecordLinks(text, link ? (kind, id) => (records.kinds.includes(kind) ? link(state, kind, id) : null) : undefined);
+  if (grounded.removed > 0) console.warn("record links removed", { count: grounded.removed });
+  return grounded.text;
 }
 
 /**

@@ -15,7 +15,9 @@ import {
   type MouseEvent,
   type ReactNode
 } from "react";
+import { WORKSPACE_HREF_PREFIX } from "agent";
 import type { MediaImage } from "./types";
+import { openWorkspace } from "./ui/WorkspaceLinkPart";
 import { ImageGalleryDialog } from "./ui/ImageGallery";
 
 /**
@@ -48,6 +50,17 @@ export function enrichChatMarkdown(text: string): string {
       return `[${href}](${href})${trail}`;
     }
   );
+}
+
+/** 記録へのリンクの href から、ワークスペースの場所を取り出す。壊れたものは null。 */
+export function workspaceTarget(href: string): string | null {
+  if (!href.startsWith(WORKSPACE_HREF_PREFIX)) return null;
+  try {
+    const target = decodeURIComponent(href.slice(WORKSPACE_HREF_PREFIX.length)).trim();
+    return target || null;
+  } catch {
+    return null;
+  }
 }
 
 /** 本文中の Markdown 画像（https）を出現順で集める。ギャラリー用。 */
@@ -145,6 +158,22 @@ export function ChatMarkdown({ text }: { text: string }): ReactNode {
             >
               {children}
             </button>
+          );
+        }
+        if (to.startsWith(WORKSPACE_HREF_PREFIX)) {
+          // 殻が確かめた記録へのリンク。ページを移らず、ワークスペースのその場所を開く。
+          const target = workspaceTarget(to);
+          if (!target) return <>{children}</>;
+          return (
+            <Link
+              href={to}
+              onClick={(event: MouseEvent) => {
+                event.preventDefault();
+                openWorkspace(target);
+              }}
+            >
+              {children}
+            </Link>
           );
         }
         const external = /^https?:\/\//i.test(to);

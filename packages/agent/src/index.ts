@@ -529,3 +529,4 @@ export {
 } from "./workflow";
 export { UNATTENDED_MODEL, YEN_PER_USD, costYen, isPricedModel, unattendedCaps, type TokenUsage, type UnattendedCaps } from "./pricing";
 export { dayYen, labelPendingWorkflow, monthYen, scheduleLabel, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
+export { groundRecordLinks, RECORD_LINK_PROMPT, WORKSPACE_HREF_PREFIX, workspaceHref } from "./recordLinks";
