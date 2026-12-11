@@ -36,7 +36,7 @@ describe("compare_rows / present_checklist / present_draft", () => {
     expect(parts[0]?.kind).toBe("checklist");
     if (parts[0]?.kind !== "checklist") return;
     expect(parts[0].items[0]).toMatchObject({ label: "申請", cardId: "card-reg" });
-    expect(parts[0].items[1].cardId).toBeUndefined();
+    expect(parts[0].items[1]?.cardId).toBeUndefined();
     expect(parts[0].items[2]).toMatchObject({ label: "ファイリング", cardId: "card-reg" });
   });
 

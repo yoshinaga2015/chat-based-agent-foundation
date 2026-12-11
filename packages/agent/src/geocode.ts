@@ -1,6 +1,7 @@
 /** 住所・施設名 → 座標候補。曖昧さは潰さず候補を返す（近傍への強制寄せはしない）。 */
 
 import { haversineMeters } from "./places";
+import { processEnv } from "./processEnv";
 
 export type GeocodedPlace = {
   id: string;
@@ -25,7 +26,7 @@ const CANDIDATE_MAX = 8;
 export function gsiGeocodeUrl(env: { FUDO_GSI_GEOCODE_URL?: string } | undefined = undefined): string {
   const fromEnv =
     env?.FUDO_GSI_GEOCODE_URL?.trim() ||
-    (typeof process !== "undefined" ? process.env.FUDO_GSI_GEOCODE_URL?.trim() : undefined);
+    processEnv().FUDO_GSI_GEOCODE_URL?.trim();
   if (fromEnv) return fromEnv;
   return DEFAULT_GSI;
 }
@@ -33,7 +34,7 @@ export function gsiGeocodeUrl(env: { FUDO_GSI_GEOCODE_URL?: string } | undefined
 export function nominatimBaseUrl(env: { FUDO_GEOCODE_URL?: string } | undefined = undefined): string {
   const fromEnv =
     env?.FUDO_GEOCODE_URL?.trim() ||
-    (typeof process !== "undefined" ? process.env.FUDO_GEOCODE_URL?.trim() : undefined);
+    processEnv().FUDO_GEOCODE_URL?.trim();
   if (fromEnv) return fromEnv.replace(/\/$/, "");
   return DEFAULT_NOMINATIM;
 }

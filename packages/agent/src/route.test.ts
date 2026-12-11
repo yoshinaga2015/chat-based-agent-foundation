@@ -49,7 +49,7 @@ describe("resolveRoute", () => {
     expect(result.durationS).toBe(900);
     expect(result.coordinates).toHaveLength(3);
     expect(fetchImpl).toHaveBeenCalled();
-    const url = String(fetchImpl.mock.calls[0]?.[0]);
+    const url = String((fetchImpl.mock.calls[0] as unknown[] | undefined)?.[0]);
     expect(url).toContain("139.7671,35.6812");
     expect(url).toMatch(/osrm\.test|openstreetmap\.de|project-osrm/);
   });
@@ -188,7 +188,7 @@ describe("resolveRoute", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.reason).toBe("ambiguous");
-    if (result.reason !== "ambiguous") return;
+    if (!("candidates" in result)) return;
     expect(result.endpoint).toBe("destination");
     expect(result.candidates.length).toBeGreaterThanOrEqual(2);
     expect(result.candidates.some((c) => c.lat > 40)).toBe(true);
