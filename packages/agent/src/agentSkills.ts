@@ -36,7 +36,7 @@ export type ParseSkillMdResult =
 export function parseSkillMd(raw: string): ParseSkillMdResult {
   const text = raw.replace(/^\uFEFF/, "");
   if (!text.startsWith("---")) {
-    return { ok: false, reason: "frontmatter が無い" };
+    return { ok: false, reason: "frontmatter がない" };
   }
   const end = text.indexOf("\n---", 3);
   if (end < 0) {
@@ -173,7 +173,7 @@ function pathIncludesDotDot(path: string): boolean {
   return path.split(/[/\\]/).some((part) => part === "..");
 }
 
-type YamlValue = string | Record<string, YamlValue>;
+type YamlValue = string | { [key: string]: YamlValue };
 
 function parseSimpleYaml(yaml: string): Record<string, YamlValue> | null {
   const out: Record<string, YamlValue> = {};

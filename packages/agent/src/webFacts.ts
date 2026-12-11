@@ -31,14 +31,19 @@ function parseMoney(raw: string): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** 正規表現の数字の組を2桁にする。 */
+function pad2(value: string | undefined): string {
+  return (value ?? "").padStart(2, "0");
+}
+
 function dateFromLine(line: string): string | undefined {
   const iso = DATE_ISO.exec(line);
   if (iso) {
-    return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+    return `${iso[1]}-${pad2(iso[2])}-${pad2(iso[3])}`;
   }
   const ja = DATE_JA.exec(line);
   if (ja) {
-    return `${ja[1]}-${ja[2].padStart(2, "0")}-${ja[3].padStart(2, "0")}`;
+    return `${ja[1]}-${pad2(ja[2])}-${pad2(ja[3])}`;
   }
   const mdy = DATE_MDY.exec(line);
   if (mdy) {
@@ -58,12 +63,12 @@ function dateFromLine(line: string): string | undefined {
     };
     const mon = months[mdy[0].slice(0, 3).toLowerCase()];
     const year = mdy[2] ?? String(new Date().getFullYear());
-    if (mon) return `${year}-${mon}-${mdy[1].padStart(2, "0")}`;
+    if (mon) return `${year}-${mon}-${pad2(mdy[1])}`;
   }
   const slash = DATE_SLASH.exec(line);
   if (slash) {
     const year = slash[3] ?? String(new Date().getFullYear());
-    return `${year}-${slash[1].padStart(2, "0")}-${slash[2].padStart(2, "0")}`;
+    return `${year}-${pad2(slash[1])}-${pad2(slash[2])}`;
   }
   return undefined;
 }
@@ -72,7 +77,7 @@ function labelFromLine(line: string, fallback: string): string {
   const hint = LABEL_HINT.exec(line);
   if (hint) {
     const clipped = line.replace(/\s+/g, " ").trim().slice(0, 48);
-    return clipped || hint[1];
+    return clipped || hint[1] || fallback;
   }
   return fallback;
 }

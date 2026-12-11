@@ -2,6 +2,7 @@
 
 import { areaHintsFromLabel, geocodeCandidates, type GeocodedPlace } from "./geocode";
 import { haversineMeters } from "./places";
+import { processEnv } from "./processEnv";
 
 export type RouteProfile = "foot" | "bike" | "car";
 
@@ -77,7 +78,7 @@ function profileOf(raw: unknown): RouteProfile {
 export function osrmBaseUrl(env: { FUDO_OSRM_URL?: string } | undefined = undefined): string {
   const fromEnv =
     env?.FUDO_OSRM_URL?.trim() ||
-    (typeof process !== "undefined" ? process.env.FUDO_OSRM_URL?.trim() : undefined);
+    processEnv().FUDO_OSRM_URL?.trim();
   if (fromEnv) return fromEnv.replace(/\/$/, "");
   return FALLBACK_OSRM;
 }
@@ -189,7 +190,7 @@ async function resolveEndpoint(
     return {
       ok: false,
       reason: geo.reason === "not_found" ? "geocode_not_found" : `geocode_${geo.reason}`,
-      detail: { ...("detail" in geo ? geo.detail : {}), query, endpoint: fallbackTitle }
+      detail: { ...(geo.detail && typeof geo.detail === "object" ? geo.detail : {}), query, endpoint: fallbackTitle }
     };
   }
   if (geo.places.length > 1) {
@@ -238,7 +239,7 @@ export async function resolveRoute(
 
   const originResult = await resolveEndpoint(originRaw, "起点", options);
   if (!originResult.ok) {
-    if (originResult.reason === "ambiguous") {
+    if ("candidates" in originResult) {
       return {
         ok: false,
         reason: "ambiguous",
@@ -261,7 +262,7 @@ export async function resolveRoute(
     areaHints: areaHintsFromLabel(o.title)
   });
   if (!destResult.ok) {
-    if (destResult.reason === "ambiguous") {
+    if ("candidates" in destResult) {
       return {
         ok: false,
         reason: "ambiguous",
