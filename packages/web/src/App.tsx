@@ -112,6 +112,7 @@ import { DismissibleNoticeBanner } from "./ui/noticeBanner";
 import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
 import { ActionConfirmDialog, readActionConfirm, type ActionConfirm } from "./ui/ActionConfirmDialog";
 import { OPEN_WORKSPACE_EVENT } from "./ui/WorkspaceLinkPart";
+import { ElementCommentLayer } from "./ui/ElementComment";
 import { pickSelectionText, placeSelectionText } from "./ui/parts";
 import { DashboardGallery, readDashboardGalleryQuery } from "./ui/DashboardGallery";
 import { FormsGallery, clearGallerySearchParam, readFormsGalleryQuery } from "./ui/FormsGallery";
@@ -639,6 +640,13 @@ export function App() {
       >
         本文へ
       </a>
+      <ElementCommentLayer
+        onSend={(text) => {
+          // 応答の途中なら、入力欄から送るときと同じく次に送る分として待たせる。
+          if (speaking) setSpeakQueue({ text, attach: null });
+          else void send(text, null);
+        }}
+      />
       <ShortcutKeys
         onNewThread={createThread}
         onPrevThread={() => stepThread(-1)}
