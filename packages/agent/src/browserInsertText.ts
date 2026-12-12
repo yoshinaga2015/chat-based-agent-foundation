@@ -19,20 +19,60 @@ export async function insertTextIntoPage(
   await page.keyboard.insertText(text);
 }
 
+/**
+ * ページの中で使う DOM の型。殻は Workers 向けに DOM の型を読まないため、使う分だけを書く。
+ */
+interface PageElement {
+  nodeType: number;
+  tagName: string;
+  id: string;
+  isContentEditable: boolean;
+  getAttribute(name: string): string | null;
+  focus(): void;
+  getBoundingClientRect(): { width: number; height: number };
+  dispatchEvent(event: unknown): boolean;
+}
+
+interface PageField extends PageElement {
+  type?: string;
+  name?: string;
+  placeholder?: string;
+  value: string;
+  disabled: boolean;
+  readOnly: boolean;
+  selectionStart: number | null;
+  selectionEnd: number | null;
+  setSelectionRange(start: number, end: number): void;
+}
+
+interface PageGlobals {
+  document: {
+    activeElement: PageElement | null;
+    querySelectorAll(selectors: string): Iterable<PageElement>;
+    execCommand(command: string, showUi: boolean, value: string): boolean;
+  };
+  HTMLInputElement: { prototype: object };
+  HTMLTextAreaElement: { prototype: object };
+  InputEvent: new (type: string, init: object) => unknown;
+  Event: new (type: string, init: object) => unknown;
+}
+
 /** page.evaluate に渡すため、クロージャ無しの純関数。 */
 function insertInDocument(chunk: string): boolean {
-  function isEditable(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
+  const page = globalThis as unknown as PageGlobals;
+  const document = page.document;
+  function isEditable(el: PageElement | null): el is PageElement {
     if (!el || el.nodeType !== 1) return false;
-    const node = el as HTMLElement;
+    const node = el;
     if (node.isContentEditable) return true;
     if (node.getAttribute("role") === "textbox") return true;
     const tag = node.tagName;
     if (tag === "TEXTAREA") {
-      const area = node as HTMLTextAreaElement;
+      const area = node as PageField;
       return !area.disabled && !area.readOnly;
     }
     if (tag === "INPUT") {
-      const input = node as HTMLInputElement;
+      const input = node as PageField;
       const type = (input.type || "text").toLowerCase();
       if (input.disabled || input.readOnly) return false;
       return ![
@@ -51,27 +91,27 @@ function insertInDocument(chunk: string): boolean {
     return false;
   }
 
-  function setNative(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  function setNative(el: PageField, value: string): void {
+    const proto = el.tagName === "TEXTAREA" ? page.HTMLTextAreaElement.prototype : page.HTMLInputElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, "value");
     if (desc?.set) desc.set.call(el, value);
     else el.value = value;
   }
 
-  function write(el: HTMLElement, data: string): boolean {
+  function write(el: PageElement, data: string): boolean {
     el.focus();
     if (el.isContentEditable || el.getAttribute("role") === "textbox") {
       return document.execCommand("insertText", false, data);
     }
-    const input = el as HTMLInputElement | HTMLTextAreaElement;
+    const input = el as PageField;
     const start = input.selectionStart ?? input.value.length;
     const end = input.selectionEnd ?? input.value.length;
     const next = input.value.slice(0, start) + data + input.value.slice(end);
     setNative(input, next);
     input.dispatchEvent(
-      new InputEvent("input", { bubbles: true, cancelable: true, inputType: "insertText", data })
+      new page.InputEvent("input", { bubbles: true, cancelable: true, inputType: "insertText", data })
     );
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.dispatchEvent(new page.Event("change", { bubbles: true }));
     try {
       input.setSelectionRange(start + data.length, start + data.length);
     } catch {
@@ -90,10 +130,10 @@ function insertInDocument(chunk: string): boolean {
     return rect.width > 0 && rect.height > 0;
   });
   const scored = visible.map((node) => {
-    const el = node as HTMLElement;
-    const hint = `${(el as HTMLInputElement).name || ""} ${el.id} ${(el as HTMLInputElement).placeholder || ""} ${el.getAttribute("aria-label") || ""}`;
+    const el = node as PageField;
+    const hint = `${el.name || ""} ${el.id} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""}`;
     const searchLike = /search|検索|keyword|住所|address|\bq\b|query|地名/i.test(hint) ? 2 : 0;
-    const empty = "value" in el && String((el as HTMLInputElement).value || "").length === 0 ? 1 : 0;
+    const empty = "value" in el && String(el.value || "").length === 0 ? 1 : 0;
     return { el, score: searchLike + empty };
   });
   scored.sort((a, b) => b.score - a.score);

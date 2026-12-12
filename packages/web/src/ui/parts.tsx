@@ -186,20 +186,20 @@ function PickCopy(props: { item: PickItem }): ReactNode {
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
       {props.item.badge ? (
-        <Text size="sm" variant="secondary" as="span" className="truncate">
+        <Text size="sm" variant="secondary" as="span" DANGEROUS_className="truncate">
           {props.item.badge}
         </Text>
       ) : null}
-      <Text size="sm" as="span" className="line-clamp-2">
+      <Text size="sm" as="span" DANGEROUS_className="line-clamp-2">
         {props.item.title}
       </Text>
       {props.item.meta ? (
-        <Text size="sm" as="span" className="truncate">
+        <Text size="sm" as="span" DANGEROUS_className="truncate">
           {props.item.meta}
         </Text>
       ) : null}
       {props.item.detail ? (
-        <Text size="sm" variant="secondary" as="span" className="line-clamp-1">
+        <Text size="sm" variant="secondary" as="span" DANGEROUS_className="line-clamp-1">
           {props.item.detail}
         </Text>
       ) : null}
@@ -240,7 +240,7 @@ function PickRow(props: {
     <LayerCard className={props.sent || props.done ? "ring-kumo-interact" : undefined}>
       {host ? (
         <LayerCard.Secondary className="flex items-center gap-2">
-          <Text size="sm" variant="secondary" as="span" className="min-w-0 truncate">
+          <Text size="sm" variant="secondary" as="span" DANGEROUS_className="min-w-0 truncate">
             {host}
           </Text>
         </LayerCard.Secondary>
@@ -253,7 +253,7 @@ function PickRow(props: {
         {props.done || props.sent ? (
           // 済んだ操作はボタンにせず、状態として示す。
           <div className="flex justify-end">
-            <Text size="sm" variant="secondary" as="span" className="inline-flex items-center gap-1">
+            <Text size="sm" variant="secondary" as="span" DANGEROUS_className="inline-flex items-center gap-1">
               {props.done ? (
                 <CheckCircleIcon size={16} weight="fill" className="text-kumo-success" aria-hidden />
               ) : null}
@@ -374,12 +374,12 @@ export function SourcesPart(props: { part: Extract<UiPart, { kind: "sources" }> 
                     {item.title}
                   </Link>
                   {host || fetched ? (
-                    <Text size="sm" variant="secondary" className="mt-0.5" as="p">
+                    <Text size="sm" variant="secondary" DANGEROUS_className="mt-0.5" as="p">
                       {[host, fetched].filter(Boolean).join(" · ")}
                     </Text>
                   ) : null}
                   {item.snippet ? (
-                    <Text size="sm" variant="secondary" className="mt-0.5 line-clamp-2" as="p">
+                    <Text size="sm" variant="secondary" DANGEROUS_className="mt-0.5 line-clamp-2" as="p">
                       {item.snippet}
                     </Text>
                   ) : null}
@@ -452,10 +452,10 @@ export function LedgerFiguresPart(
         <li key={item.id}>
           <LayerCard>
             <LayerCard.Primary className="flex items-baseline justify-between gap-3">
-              <Text size="sm" variant="secondary" as="span" className="min-w-0 truncate">
+              <Text size="sm" variant="secondary" as="span" DANGEROUS_className="min-w-0 truncate">
                 {item.title}
               </Text>
-              <Text size="base" as="span" className="shrink-0 font-medium tabular-nums">
+              <Text size="base" as="span" DANGEROUS_className="shrink-0 font-medium tabular-nums">
                 {formatYen(item.value)}
               </Text>
             </LayerCard.Primary>
@@ -491,10 +491,10 @@ export function FilePart(props: { part: Extract<UiPart, { kind: "file" }> }): Re
         >
           <Icon size={28} weight="duotone" className="shrink-0 text-kumo-success" aria-hidden />
           <span className="min-w-0 flex-1">
-            <Text size="sm" as="span" className="block truncate font-medium">
+            <Text size="sm" as="span" DANGEROUS_className="block truncate font-medium">
               {part.name}
             </Text>
-            <Text size="sm" variant="secondary" as="span" className="block tabular-nums">
+            <Text size="sm" variant="secondary" as="span" DANGEROUS_className="block tabular-nums">
               {formatBytes(part.byteLength)}
             </Text>
           </span>
@@ -535,7 +535,7 @@ export function KanbanSnipPart(props: { part: Extract<UiPart, { kind: "kanban_sn
           <li key={card.id}>
             <LayerCard>
               <LayerCard.Primary className="flex items-center justify-between gap-3">
-                <Text size="sm" as="span" className="min-w-0 truncate">
+                <Text size="sm" as="span" DANGEROUS_className="min-w-0 truncate">
                   {card.title}
                 </Text>
                 <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${tone}`}>{card.state}</span>

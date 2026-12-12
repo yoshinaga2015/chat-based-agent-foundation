@@ -80,6 +80,8 @@ interface DurableObjectContainer {
   destroy(error?: unknown): Promise<void>;
   exec(argv: string[], options?: ContainerExecOptions): Promise<ContainerExecProcess>;
   interceptOutboundHttps(addr: string, binding: Fetcher): Promise<void>;
+  /** コンテナの TCP ポートへの入口。 */
+  getTcpPort(port: number): Fetcher;
 }
 
 interface R2Object {
@@ -118,6 +120,7 @@ interface DurableObjectStorage {
   sql: SqlStorage;
   get<T = unknown>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<boolean>;
 }
 
 interface SqlStorage {
