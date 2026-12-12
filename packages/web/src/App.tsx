@@ -711,45 +711,45 @@ export function App() {
             />
           </div>
         ) : null}
-        {!view && !dashboardGallery && !formsGallery ? (
+        {dashboardGallery ? (
+          <DashboardGallery />
+        ) : formsGallery ? (
+          <FormsGallery />
+        ) : !view ? (
           <div role="status" className="flex min-h-0 flex-1 items-center justify-center">
             <Loader />
             <span className="sr-only">読み込み中</span>
           </div>
-        ) : dashboardGallery ? (
-          <DashboardGallery />
-        ) : formsGallery ? (
-          <FormsGallery />
         ) : pane === "chat" ? (
           <ChatPane
-            lines={view!.lines}
-            cards={view!.cards}
+            lines={view.lines}
+            cards={view.cards}
             live={live}
             status={status}
             tools={tools}
             speaking={speaking}
-            notice={view!.notice}
-            tokenCapReached={view!.tokenCapReached}
-            tokenCapMessage={view!.tokenCapMessage}
-            planPending={view!.planPending}
-            pendingPlan={view!.pendingPlan}
-            pendingHeld={view!.pendingHeld === true}
-            pendingDelete={view!.pendingDelete}
-            pendingMcp={view!.pendingMcp}
-            pendingWorkflow={view!.pendingWorkflow}
-            pendingAgentWrite={view!.pendingAgentWrite}
-            pendingBrowserHandoff={view!.pendingBrowserHandoff}
+            notice={view.notice}
+            tokenCapReached={view.tokenCapReached}
+            tokenCapMessage={view.tokenCapMessage}
+            planPending={view.planPending}
+            pendingPlan={view.pendingPlan}
+            pendingHeld={view.pendingHeld === true}
+            pendingDelete={view.pendingDelete}
+            pendingMcp={view.pendingMcp}
+            pendingWorkflow={view.pendingWorkflow}
+            pendingAgentWrite={view.pendingAgentWrite}
+            pendingBrowserHandoff={view.pendingBrowserHandoff}
             draft={draft}
             error={error}
             onDismissError={() => setError("")}
             attach={attach}
             speakQueue={speakQueue}
-            last={view!.last}
+            last={view.last}
             focusNonce={composerFocusNonce}
-            model={view!.model}
-            modelChoices={view!.modelChoices ?? []}
+            model={view.model}
+            modelChoices={view.modelChoices ?? []}
             onModel={(model) => {
-              const threadId = view!.activeThreadId;
+              const threadId = view.activeThreadId;
               const target = threadId
                 ? Promise.resolve(threadId)
                 : postJson("/api/thread", {}).then((next) => next.activeThreadId);
@@ -776,8 +776,8 @@ export function App() {
             }}
             onPlan={(decision) => {
               // 削除とパックの保留は承認時に卓が適用済み。「続けて。」だと、済んだ操作をもう一度承認待ちと言い直す。
-              const skipContinue = decision === "approve" && (view!.pendingDelete !== null || view!.pendingMcp !== null || view!.pendingWorkflow !== null || view!.pendingHeld === true);
-              void postJson("/api/plan", { decision, threadId: view!.activeThreadId }).then((next) => {
+              const skipContinue = decision === "approve" && (view.pendingDelete !== null || view.pendingMcp !== null || view.pendingWorkflow !== null || view.pendingHeld === true);
+              void postJson("/api/plan", { decision, threadId: view.activeThreadId }).then((next) => {
                 setView(next);
                 if (decision === "approve" && !skipContinue) void send("続けて。", null);
               });
@@ -797,8 +797,8 @@ export function App() {
                 else setError(result.message);
               });
             }}
-            actionDone={view!.actionDone ?? []}
-            sendEnabled={view!.sendEnabled === true}
+            actionDone={view.actionDone ?? []}
+            sendEnabled={view.sendEnabled === true}
             onMailSend={async (payload, address) => {
               const result = await postMail(payload, address);
               if (result.ok) setView(result.view);
@@ -1655,7 +1655,7 @@ function KanbanPane(props: {
               <div className="flex shrink-0 items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <LaneIcon size={16} className={`shrink-0 ${lane.accent}`} aria-hidden />
-                  <Text variant="secondary" size="sm" as="h2" className="whitespace-nowrap">{state}</Text>
+                  <Text variant="secondary" size="sm" as="h2" DANGEROUS_className="whitespace-nowrap">{state}</Text>
                 </div>
                 <Button
                   size="sm"
@@ -1715,7 +1715,7 @@ function KanbanPane(props: {
                       <DotsSixVerticalIcon size={16} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <Text as="p" className="break-keep">{card.title}</Text>
+                      <Text as="p" DANGEROUS_className="break-keep">{card.title}</Text>
                       <div className="mt-2 flex flex-wrap items-center gap-2" data-no-drag>
                         <Select
                           className="min-w-0 flex-1"

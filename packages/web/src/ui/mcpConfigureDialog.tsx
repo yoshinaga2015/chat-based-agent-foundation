@@ -54,7 +54,7 @@ export function McpConfigureDialog(props: {
 
   return (
     <LayerDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
-      <LayerDialog.Content size="md" closeLabel="閉じる">
+      <LayerDialog.Content size="base" closeLabel="閉じる">
         <LayerDialog.Title>
           <span className="flex items-center gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white ring ring-kumo-line">

@@ -40,7 +40,7 @@ export function MailCard(props: {
   return (
     <LayerCard>
       <div className="flex flex-col gap-3 p-3">
-        <Text size="sm" as="p" className="font-medium">
+        <Text size="sm" as="p" DANGEROUS_className="font-medium">
           {part.subject}
         </Text>
         <pre className="m-0 max-h-64 overflow-y-auto p-0.5 font-sans text-sm whitespace-pre-wrap text-kumo-default">

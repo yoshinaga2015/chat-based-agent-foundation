@@ -19,7 +19,7 @@ const PREFER_STEEL_HTTP_KEY = "preferSteelHttp";
  * - steel … Container + Steel CDP（例外・退避）
  * - cf で取得制限 → Steel に sticky 退避（STEEL_API_KEY + container があるとき）
  */
-export class BrowserAct extends DurableObject<Env> {
+export class BrowserAct extends DurableObject {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;

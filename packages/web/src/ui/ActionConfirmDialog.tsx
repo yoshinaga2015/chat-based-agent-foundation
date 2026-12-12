@@ -67,7 +67,7 @@ export function ActionConfirmDialog(props: {
               <li key={row.id}>
                 <LayerCard>
                   <LayerCard.Primary className="flex flex-col gap-0.5">
-                    <Text as="span" className="font-medium">
+                    <Text as="span" DANGEROUS_className="font-medium">
                       {row.title}
                     </Text>
                     {row.detail ? (

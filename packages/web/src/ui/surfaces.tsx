@@ -858,7 +858,7 @@ export function DraftPreviewPart(props: {
       <LayerCard>
         <LayerCard.Secondary className="flex items-center justify-between gap-2">
           {props.part.title ? (
-            <Text size="sm" variant="secondary" as="span" className="min-w-0 truncate">
+            <Text size="sm" variant="secondary" as="span" DANGEROUS_className="min-w-0 truncate">
               {props.part.title}
             </Text>
           ) : (
