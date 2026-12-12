@@ -68,6 +68,9 @@ function jinaReaderFetch(
     }
     const markdownRaw = text.trim();
     if (!markdownRaw) throw new Error("jina_reader_empty");
+    // 広告の追跡タグへ飛ばされ、その写しを返すことがある。別のサイトに着いたら、本文として使わず次の手段に回す。
+    const landed = /^Final URL:\s*(\S+)$/m.exec(markdownRaw)?.[1];
+    if (landed && !sameSite(url, landed)) throw new Error("jina_reader_offsite");
     const cut = truncateMarkdown(markdownRaw);
     const titleMatch = /^Title:\s*(.+)$/m.exec(markdownRaw);
     return {
@@ -98,7 +101,7 @@ function httpReadableFetch(fetchImpl: FetchLike): BrowserFetchAdapter {
     }
     const finalUrl = response.url || url;
     const title = extractHtmlTitle(html);
-    const markdownRaw = htmlToRoughMarkdown(html);
+    const markdownRaw = htmlToRoughMarkdown(html, finalUrl);
     if (!markdownRaw.trim()) throw new Error("http_fetch_empty");
     const cut = truncateMarkdown(markdownRaw);
     return {
@@ -118,7 +121,28 @@ function extractHtmlTitle(html: string): string | undefined {
 }
 
 /** 依存ゼロの粗い本文化。完璧さより「読める」を優先。 */
-export function htmlToRoughMarkdown(html: string): string {
+/** 同じサイトか。サブドメインの違いは同じとみなす。読めない URL は違うサイトとする。 */
+function sameSite(left: string, right: string): boolean {
+  try {
+    const a = new URL(left).hostname.replace(/^www\./, "");
+    const b = new URL(right).hostname.replace(/^www\./, "");
+    return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+  } catch {
+    return false;
+  }
+}
+
+/** 相対のリンクは base で絶対にする。モデルが続けて開けるように。 */
+function absoluteHref(href: string, base: string | undefined): string {
+  if (!base) return href;
+  try {
+    return new URL(href, base).toString();
+  } catch {
+    return href;
+  }
+}
+
+export function htmlToRoughMarkdown(html: string, base?: string): string {
   let text = html
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
@@ -133,7 +157,7 @@ export function htmlToRoughMarkdown(html: string): string {
     .replace(/<\/div>/gi, "\n")
     .replace(/<\/li>/gi, "\n")
     .replace(/<li[^>]*>/gi, "- ")
-    .replace(/<a[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)");
+    .replace(/<a[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, label: string) => `[${label}](${absoluteHref(href.replace(/&amp;/g, "&"), base)})`);
   text = text.replace(/<[^>]+>/g, " ");
   text = text
     .replace(/&nbsp;/g, " ")

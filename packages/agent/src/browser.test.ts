@@ -109,6 +109,27 @@ describe("productBrowserFetch", () => {
     const calledUrl = String((fetchImpl.mock.calls as unknown as [unknown, ...unknown[]][])[0]?.[0] ?? "");
     expect(calledUrl).toContain("r.jina.ai/https://example.com/");
   });
+
+  it("Jina Reader が別のサイトに着いたら使わず、HTTP で読み直す", async () => {
+    const fetchImpl = vi.fn(async (input: unknown) => {
+      if (String(input).startsWith("https://r.jina.ai/")) {
+        return new Response("Title: tracker\n\nURL Source: https://example.com/list\n\nFinal URL: https://ads.example.net/track\n\nMarkdown Content:\nA 1x1 image", { status: 200 });
+      }
+      return new Response('<html><title>一覧</title><body><a href="/item/1/?x=1&amp;y=2">部屋 1</a></body></html>', { status: 200 });
+    });
+    const adapter = productBrowserFetch({}, fetchImpl as unknown as typeof fetch);
+    const result = await adapter!("https://example.com/list");
+    expect(result.title).toBe("一覧");
+    expect(result.markdown).not.toContain("1x1");
+    expect(result.markdown).toContain("[部屋 1](https://example.com/item/1/?x=1&y=2)");
+  });
+
+  it("同じサイトの中の移動なら Jina Reader の本文を使う", async () => {
+    const fetchImpl = vi.fn(async () => new Response("Title: Hello\n\nFinal URL: https://www.example.com/a\n\n# Hello", { status: 200 }));
+    const adapter = productBrowserFetch({}, fetchImpl as unknown as typeof fetch);
+    expect((await adapter!("https://example.com/a")).title).toBe("Hello");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("activity browser_fetch", () => {
