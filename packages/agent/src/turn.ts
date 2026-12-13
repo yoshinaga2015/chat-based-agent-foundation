@@ -1338,8 +1338,8 @@ function rememberPackTools(domain: unknown, draft: Draft): unknown {
   return draft.packToolResults.reduce((state, row) => remember(state, row.name, row.result), domain);
 }
 
-function commitContext(input: { now: number }, draft: Draft): DomainCommitContext {
-  return { now: input.now, pages: draft.pages, toolResults: draft.packToolResults };
+function commitContext(input: { now: number; userText?: string }, draft: Draft): DomainCommitContext {
+  return { now: input.now, pages: draft.pages, toolResults: draft.packToolResults, ...(input.userText ? { userText: input.userText } : {}) };
 }
 
 function rememberPage(draft: Draft, urls: readonly string[], text: string): void {
