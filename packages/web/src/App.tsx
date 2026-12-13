@@ -1632,7 +1632,7 @@ function KanbanPane(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-5">
-      <Text variant="heading" as="h1">カンバン</Text>
+      <Text variant="heading" size="lg" as="h1">カンバン</Text>
       {props.notice ? (
         <DismissibleNoticeBanner
           title={props.notice}
@@ -1665,7 +1665,7 @@ function KanbanPane(props: {
               <div className="flex shrink-0 items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <LaneIcon size={16} className={`shrink-0 ${lane.accent}`} aria-hidden />
-                  <Text variant="secondary" size="sm" as="h2" DANGEROUS_className="whitespace-nowrap">{state}</Text>
+                  <Text variant="heading" as="h2" DANGEROUS_className="whitespace-nowrap">{state}</Text>
                 </div>
                 <Button
                   size="sm"
@@ -2230,7 +2230,7 @@ function AbilityPane(props: {
       />
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <Text variant="heading" as="h1">
+          <Text variant="heading" size="lg" as="h1">
             カスタマイズ
           </Text>
         </div>
@@ -2323,7 +2323,7 @@ function AbilityPane(props: {
               return (
                 <section key={section.id} className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-2">
-                    <Text variant="secondary" size="sm" as="h2">
+                    <Text variant="heading" as="h2">
                       {section.label}
                     </Text>
                     {section.id === "mcp" && filter !== "mcp" && !mcpUrlForm && !mcpConnect ? (
@@ -2336,7 +2336,7 @@ function AbilityPane(props: {
                     <div className="flex flex-col gap-4 border-t border-kumo-hairline pt-1">
                       {groups.map((group) => (
                         <div key={group.id} className="flex flex-col gap-1">
-                          <Text variant="secondary" size="sm" as="h3">
+                          <Text variant="heading" as="h3">
                             {group.label}
                           </Text>
                           <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
@@ -2474,7 +2474,7 @@ function SettingsPane(props: {
 
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
-      <Text variant="heading" as="h1">
+      <Text variant="heading" size="lg" as="h1">
         設定
       </Text>
       {openCapabilityGaps.length > 0 ? (
@@ -2558,7 +2558,7 @@ function VaultSettingsPage(props: {
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
       <SettingsUp onOpen={props.onBack} />
       <div className="flex items-center justify-between gap-3">
-        <Text variant="heading" as="h1">
+        <Text variant="heading" size="lg" as="h1">
           保管庫
         </Text>
         <Button size="sm" variant="secondary" type="button" onClick={() => { setEditing(null); setCreating(true); }}>
@@ -2634,7 +2634,7 @@ function CapabilitySettingsPage(props: { label: string; detail: string; onBack: 
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
       <SettingsUp onOpen={props.onBack} />
-      <Text variant="heading" as="h1">
+      <Text variant="heading" size="lg" as="h1">
         {props.label}
       </Text>
       <Text as="p">{props.detail}</Text>
@@ -2830,7 +2830,7 @@ function DocumentsPane(props: { documentsEnabled: boolean }) {
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
       <div className="flex items-center justify-between gap-3">
-        <Text variant="heading" as="h1">
+        <Text variant="heading" size="lg" as="h1">
           書類
         </Text>
         {documentsEnabled ? (
