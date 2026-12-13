@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   UI_ITEMS_MAX,
   collectUiParts,
+  dropPassedSearchPicks,
   mapRowsToCompareTable,
   mapToolToUiParts,
   mergeUiParts,
@@ -489,5 +490,21 @@ describe("resolveExclusivePresentSurfaces", () => {
   it("合図がないときは後勝ち", () => {
     const resolved = resolveExclusivePresentSurfaces([checklist, draft], { userText: "お願い" });
     expect(resolved.map((p) => p.kind)).toEqual(["draft_preview"]);
+  });
+});
+
+describe("dropPassedSearchPicks", () => {
+  const search = mapToolToUiParts("web_search", { query: "x" }, {
+    ok: true,
+    results: [{ url: "https://example.com/a", title: "A" }]
+  });
+  const packPicks: UiPart = { kind: "picks", items: [{ id: "p1", title: "候補" }], sourceTool: "pack_search" };
+
+  it("ページを読むか記録を書いて先へ進んだターンは、検索結果の候補を出さない", () => {
+    expect(dropPassedSearchPicks([...search, packPicks], { movedOn: true })).toEqual([packPicks]);
+  });
+
+  it("検索だけで終えたターンは、候補を残して選んでもらう", () => {
+    expect(dropPassedSearchPicks(search, { movedOn: false })).toEqual(search);
   });
 });
