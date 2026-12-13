@@ -1085,6 +1085,12 @@ export function resolveExclusivePresentSurfaces(
   return parts.filter((p) => !isExclusivePresentKind(p.kind) || p.kind === lastKind);
 }
 
+/** 検索の結果は「選ぶ」面。同じターンで AI がページを読むか記録を書いて先へ進んだら、選ぶ場面は過ぎているので出さない。 */
+export function dropPassedSearchPicks(parts: readonly UiPart[], opts: { movedOn: boolean }): UiPart[] {
+  if (!opts.movedOn) return [...parts];
+  return parts.filter((part) => !(part.kind === "picks" && part.sourceTool === "web_search"));
+}
+
 /** 同一ターンの UiPart を kind 単位でマージし、part 数を上限内にする。 */
 export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   const picks = parts.filter((p): p is Extract<UiPart, { kind: "picks" }> => p.kind === "picks");

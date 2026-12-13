@@ -93,6 +93,7 @@ import {
 } from "./delegate";
 import { buildResearchProgress } from "./researchProgress";
 import {
+  dropPassedSearchPicks,
   mapToolToUiParts,
   mergeUiParts,
   resolveExclusivePresentSurfaces,
@@ -764,7 +765,7 @@ function closeTurn(
     unusedCandidateHosts: unusedHosts
   });
   const merged = mergeUiParts(
-    resolveExclusivePresentSurfaces(draft.uiParts, {
+    resolveExclusivePresentSurfaces(dropPassedSearchPicks(draft.uiParts, { movedOn: draft.browserFetches > 0 || draft.domainOps.length > 0 }), {
       userText: input.userText,
       parallelJobs: draft.delegates > 0
     })

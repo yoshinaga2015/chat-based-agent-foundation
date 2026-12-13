@@ -1367,13 +1367,14 @@ function ChatPane(props: {
   return (
     <FileDropZone
       enabled={!props.speaking && !props.tokenCapReached}
-      className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3 overflow-hidden p-5"
+      className="flex w-full flex-1 flex-col gap-3 overflow-hidden py-5"
       onFiles={(files) => {
         const file = files[0] ?? null;
         void props.onAttach(file);
       }}
     >
-      <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-1 pb-1">
+      <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pt-0.5 pb-1">
         {props.lines.length === 0 && !props.live && !props.speaking ? (
           <Empty title="まだ発話はない。" />
         ) : null}
@@ -1439,8 +1440,9 @@ function ChatPane(props: {
             <Text variant="secondary" size="sm" as="p" role="status">{failLabel}</Text>
           </div>
         ) : null}
+        </div>
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-5">
         {props.planPending ? (
           <PlanHitlBanner
             pendingPlan={props.pendingPlan}
