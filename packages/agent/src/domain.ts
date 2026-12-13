@@ -40,6 +40,8 @@ export interface DomainCommitContext {
   pages: readonly DomainReadPage[];
   /** このターンのパックのツールの結果。 */
   toolResults?: readonly { name: string; result: unknown }[];
+  /** このターンの利用者の発話。書く値（URL など）が発話にあったかを、パックが確かめるのに使う。 */
+  userText?: string;
 }
 
 export type DomainCommit =
