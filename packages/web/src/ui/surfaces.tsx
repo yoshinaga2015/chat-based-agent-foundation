@@ -713,7 +713,7 @@ export function FormsPart(props: {
         {props.part.sections.map((section) => (
           <div key={section.id} className="flex flex-col gap-3">
             {section.title ? (
-              <Text size="sm" variant="secondary" as="h3">
+              <Text variant="heading" as="h3">
                 {section.title}
               </Text>
             ) : null}

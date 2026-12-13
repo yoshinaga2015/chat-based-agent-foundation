@@ -20,7 +20,7 @@ export function clearGallerySearchParam(): void {
 export function FormsGallery(): ReactNode {
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-8 overflow-auto p-5">
-      <Text variant="heading" as="h1">
+      <Text variant="heading" size="lg" as="h1">
         描画カタログ（本番ではない）
       </Text>
       {FORM_PATTERNS.map((pattern) => (
