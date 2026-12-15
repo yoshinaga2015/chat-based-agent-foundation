@@ -32,6 +32,7 @@ import {
   createSpeakRunMemory,
   createThread,
   mergeSpeakCommit,
+  applySessionOps,
   newSpeakRunId,
   renameThread,
   setThreadModel,
@@ -483,7 +484,7 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
               push("token", { text: token });
             }
             const pin = originThreadId ?? draft.next.activeThreadId;
-            committed = commit(pin ? mergeSpeakCommit(committed, draft.next, pin) : draft.next);
+            committed = commit(applySessionOps(pin ? mergeSpeakCommit(committed, draft.next, pin) : draft.next, draft.sessionOps, Date.now()));
             const after = draft.tokensUsed > 0 ? localAddTokens(draft.tokensUsed) : tokensToday;
             push("done", { interrupted: false, view: localView(committed, after, speakRuns) });
             speakRuns.finish(runId, "done");
@@ -562,7 +563,7 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
               push("token", { text: token });
             }
             const pin = originThreadId ?? draft.next.activeThreadId;
-            committed = commit(pin ? mergeSpeakCommit(committed, draft.next, pin) : draft.next);
+            committed = commit(applySessionOps(pin ? mergeSpeakCommit(committed, draft.next, pin) : draft.next, draft.sessionOps, Date.now()));
             const after = draft.tokensUsed > 0 ? localAddTokens(draft.tokensUsed) : tokensToday;
             push("done", { interrupted: false, view: localView(committed, after, speakRuns) });
             speakRuns.finish(runId, "done");

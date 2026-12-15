@@ -24,6 +24,7 @@ import {
   createThread,
   deleteItem,
   mergeSpeakCommit,
+  applySessionOps,
   newSpeakRunId,
   probeMcpServer,
   dismissNotice,
@@ -483,7 +484,7 @@ async function speak(
       }
       const latest = await loadFullSession(env);
       const pin = originThreadId ?? draft.next.activeThreadId;
-      const next = pin ? mergeSpeakCommit(latest, draft.next, pin) : draft.next;
+      const next = applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin) : draft.next, draft.sessionOps, Date.now());
       await commitSession(env, next);
       const after = draft.tokensUsed > 0
         ? await addTokens(env.DB, STUB_USER_ID, draft.tokensUsed)
@@ -587,7 +588,7 @@ async function browserHandoff(
       }
       const latest = await loadFullSession(env);
       const pin = originThreadId ?? draft.next.activeThreadId;
-      const next = pin ? mergeSpeakCommit(latest, draft.next, pin) : draft.next;
+      const next = applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin) : draft.next, draft.sessionOps, Date.now());
       await commitSession(env, next);
       const after = draft.tokensUsed > 0
         ? await addTokens(env.DB, STUB_USER_ID, draft.tokensUsed)

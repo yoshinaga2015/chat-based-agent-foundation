@@ -61,6 +61,8 @@ const BASE_TOOLS = [
   "delete_item",
   "schedule_task",
   "set_task_enabled",
+  "manage_thread",
+  "set_mail_sending",
   "compare_rows",
   "present_checklist",
   "present_draft",

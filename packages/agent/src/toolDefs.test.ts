@@ -85,7 +85,8 @@ describe("run_calc tool contract", () => {
 
   it("殻だけでは文面を組むツールを出さない", () => {
     const names = toolDefs(emptyRegistries()).map((def) => def.function.name);
-    expect(names.filter((name) => /mail/.test(name))).toEqual([]);
+    // set_mail_sending は送信の ON/OFF だけで、文面は組まない。
+    expect(names.filter((name) => /mail/.test(name) && name !== "set_mail_sending")).toEqual([]);
   });
 });
 
