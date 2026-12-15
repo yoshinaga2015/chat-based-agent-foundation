@@ -2,3 +2,4 @@ export * from "./session";
 export * from "./blob";
 export * from "./speakRun";
 export * from "./unattended";
+export * from "./jobs";

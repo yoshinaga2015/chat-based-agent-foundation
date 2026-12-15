@@ -6,6 +6,7 @@ import { applyAi, applyProcessEnv } from "./env";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { domainDocumentStore } from "./documents";
 import { activeSpeakRun, commitSession, loadFullSession } from "./store";
+import { advanceJobs } from "./jobRunners";
 import { addTokens, loadTokensToday } from "./usage";
 
 export type ClockTick =
@@ -18,9 +19,11 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   applyProcessEnv(env);
   applyAi(env);
   if (await activeSpeakRun(env)) return { kind: "busy" };
-  const committed = await loadFullSession(env);
-  const desk = domainPack().prepareClock?.(committed.desk, now) ?? committed.desk;
-  const session = desk === committed.desk ? committed : { ...committed, desk };
+  const loaded = await loadFullSession(env);
+  const desk = domainPack().prepareClock?.(loaded.desk, now) ?? loaded.desk;
+  // 端末を閉じていても、時間のかかる仕事の走らせ先の時間切れをここで次へ回す。
+  const session = await advanceJobs(env, desk === loaded.desk ? loaded : { ...loaded, desk }, now);
+  const committed = loaded;
   const due = session.desk.workflows.some((workflow) => workflow.enabled && workflow.schedule && now >= workflow.schedule.nextFireAt);
   if (!due) {
     if (session !== committed) await commitSession(env, session);

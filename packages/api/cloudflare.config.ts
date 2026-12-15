@@ -20,6 +20,9 @@ const browserActOn =
  * 移行中のみ FUDO_PLAINTEXT_SECRETS=1 で text に戻せる。
  */
 const plaintextSecrets = process.env.FUDO_PLAINTEXT_SECRETS === "1";
+// パックの時間のかかる仕事を外（GitHub Actions、Vercel）に頼む鍵。置いてから "1" にする。宣言した鍵が本番に無いと配備できないため。
+const jobsOn = process.env.FUDO_ENABLE_JOBS === "1";
+
 function credential(name: string) {
   if (plaintextSecrets || !process.env[name]?.trim()) return bindings.text(process.env[name] ?? "");
   return bindings.secret();
@@ -143,6 +146,14 @@ export default defineConfig({
       FUDO_AGENT_ALLOW: bindings.text(process.env.FUDO_AGENT_ALLOW ?? ""),
       FUDO_MCP_SECRET_KEY: credential("FUDO_MCP_SECRET_KEY"),
       FUDO_VAULT_KEY: credential("FUDO_VAULT_KEY"),
+      ...(jobsOn
+        ? {
+            FUDO_JOB_GITHUB_TOKEN: credential("FUDO_JOB_GITHUB_TOKEN"),
+            FUDO_JOB_GITHUB_REPO: bindings.text(process.env.FUDO_JOB_GITHUB_REPO ?? ""),
+            FUDO_JOB_VERCEL_URL: bindings.text(process.env.FUDO_JOB_VERCEL_URL ?? ""),
+            FUDO_JOB_SECRET: credential("FUDO_JOB_SECRET")
+          }
+        : {}),
       FUDO_MCP_OAUTH_CLIENT_GITHUB: bindings.text(process.env.FUDO_MCP_OAUTH_CLIENT_GITHUB ?? ""),
       FUDO_MCP_OAUTH_SECRET_GITHUB: credential("FUDO_MCP_OAUTH_SECRET_GITHUB"),
       FUDO_MCP_OAUTH_CLIENT_SLACK: bindings.text(process.env.FUDO_MCP_OAUTH_CLIENT_SLACK ?? ""),

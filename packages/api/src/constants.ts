@@ -10,3 +10,6 @@ export const DEFAULT_ALLOWED_ORIGINS = [
 
 /** @deprecated 互換用。実行時は allowedOriginsFromEnv を使う。 */
 export const ALLOWED_ORIGINS = DEFAULT_ALLOWED_ORIGINS;
+
+/** 時間のかかる仕事の結果を返す入口。外の走らせ先は Access のサービストークンで呼ぶ。 */
+export const PACK_JOB_RESULT_PATH = "/api/pack-job/result";

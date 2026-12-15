@@ -70,6 +70,9 @@ import { sandboxCliRunner } from "./user-sandbox";
 import { agentHostFor } from "./agent-host";
 import { documentsRoute } from "./documents-route";
 import { domainDocumentStore } from "./documents";
+import { jobResultOf, settlePackJob } from "session";
+import { advanceJobs } from "./jobRunners";
+import { PACK_JOB_RESULT_PATH } from "./constants";
 
 export { sseFrame };
 
@@ -260,6 +263,15 @@ export async function handleApi(
       }
       return mutate(env, async (s) => proposePlan(s, text(body, "text"), Date.now()));
     }
+    if (url.pathname === PACK_JOB_RESULT_PATH) {
+      // 外の走らせ先（Actions、Vercel）と画面が、時間のかかる仕事の結果を返す。
+      const parsed = jobResultOf(await readJson(request));
+      if (!parsed) return json(400, { reason: "invalid_value" });
+      const session = await loadFullSession(env);
+      const next = settlePackJob(session, parsed.id, parsed.result);
+      if (next !== session) await commitSession(env, next);
+      return json(200, { ok: true, applied: next !== session });
+    }
     if (url.pathname === "/api/mail-enabled") {
       const body = await readJson(request);
       if (typeof body["enabled"] !== "boolean") return json(400, { reason: "invalid_value" });
@@ -375,6 +387,8 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
     });
   }
   if (outcome.kind === "error") return json(outcome.status, { reason: outcome.reason });
+  // 待っている時間のかかる仕事を、走らせ先に頼むか次へ回す。
+  outcome.session = await advanceJobs(env, outcome.session);
   await commitSession(env, outcome.session);
   // サービス用の入口には、画面の状態を返さない。パックが返した値だけにする。
   if (route.service) return json(200, outcome.extra ?? {});
@@ -383,7 +397,7 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
 
 async function mutate(env: Env, fn: (session: Session) => Session | Promise<Session>): Promise<Response> {
   const session = await loadFullSession(env);
-  const next = await fn(session);
+  const next = await advanceJobs(env, await fn(session));
   await commitSession(env, next);
   return json(200, await productView(env, next));
 }

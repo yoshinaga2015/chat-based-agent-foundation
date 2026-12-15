@@ -151,6 +151,32 @@ export interface DomainTool {
   forModel?(result: unknown): unknown;
 }
 
+export interface DomainJob {
+  kind: string;
+  /** 手順の名前。この順に1つずつ走らせる。 */
+  steps(input: unknown): readonly string[];
+  /** 手順を1つ走らせる。結果は JSON にできる値。 */
+  runStep(input: unknown, step: string): unknown;
+}
+
+export interface DomainJobRequest {
+  id: string;
+  kind: string;
+  input: unknown;
+  /** 最後に頼んだ走らせ先。まだ頼んでいなければ無い。 */
+  run?: DomainJobRun;
+}
+
+/** 走らせ先（"actions"、"vercel"、最後の砦の "browser" など）と、頼んだ時刻。 */
+export interface DomainJobRun {
+  runner: string;
+  at: number;
+}
+
+export type DomainJobResult =
+  | { ok: true; output: Record<string, unknown> }
+  | { ok: false; error: string };
+
 export interface DomainPack {
   id: string;
   empty(): unknown;
@@ -222,6 +248,17 @@ export interface DomainPack {
   routes?: readonly DomainRoute[];
   /** パック独自のツール。ライブのターンだけで動く。 */
   tools?: readonly DomainTool[];
+  /**
+   * 時間のかかる仕事（1回の CPU が長い計算）。殻は外の走らせ先（GitHub Actions など）に頼み、時間切れなら次の走らせ先に回す。
+   * どこも使えなければ、画面（ブラウザ）が走らせる。結果は settleJob で状態に当てる。手順の結果は JSON にできる値にする。
+   */
+  jobs?: readonly DomainJob[];
+  /** 状態から、走らせたい仕事。id は入力の写しから作り、同じ入力なら同じ id にする。 */
+  pendingJobs?(state: unknown): readonly DomainJobRequest[];
+  /** 仕事の結果を状態に当てる。今の状態が別の id を待っていれば、何もしない（同じ state を返す）。 */
+  settleJob?(state: unknown, id: string, result: DomainJobResult): unknown;
+  /** 殻がどの走らせ先にいつ頼んだかを、仕事の状態に書く。pendingJobs はこれを run として返す。 */
+  noteJobRun?(state: unknown, id: string, run: DomainJobRun): unknown;
   /** パックのツールの結果を、ターン後の状態に覚える。変えないときは同じ state を返す。 */
   rememberToolResult?(state: unknown, name: string, result: unknown): unknown;
   /**
