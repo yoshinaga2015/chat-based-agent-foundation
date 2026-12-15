@@ -193,6 +193,12 @@ declare namespace Cloudflare {
     FUDO_MCP_OAUTH_SECRET_SLACK?: string;
     FUDO_MCP_OAUTH_CLIENT_FIGMA?: string;
     FUDO_MCP_OAUTH_SECRET_FIGMA?: string;
+    /** パックの時間のかかる仕事を GitHub Actions に頼むトークン（Actions の起動だけ）と、リポジトリ（owner/name）。 */
+    FUDO_JOB_GITHUB_TOKEN?: string;
+    FUDO_JOB_GITHUB_REPO?: string;
+    /** 同じ仕事を Vercel の関数に頼む URL と、その関数との共有の鍵。 */
+    FUDO_JOB_VERCEL_URL?: string;
+    FUDO_JOB_SECRET?: string;
   }
 }
 

@@ -3,6 +3,7 @@ import { domainRoute, mcpClientIdMetadataDocument } from "agent";
 import { requireOwner } from "./access";
 import { handleApi } from "./routes";
 import { tickClock } from "./clock";
+import { PACK_JOB_RESULT_PATH } from "./constants";
 export { BrowserAct } from "./browser-act-do";
 export { SessionDO } from "./session-do";
 export { UserSandbox } from "./user-sandbox";
@@ -30,7 +31,8 @@ export default {
         }
       });
     }
-    const service = url.pathname.startsWith("/api/") && domainRoute(request.method, url.pathname)?.service === true;
+    const service = url.pathname.startsWith("/api/")
+      && (domainRoute(request.method, url.pathname)?.service === true || (request.method === "POST" && url.pathname === PACK_JOB_RESULT_PATH));
     const denied = await requireOwner(request, env, { service });
     if (denied) return denied;
     if (url.pathname.startsWith("/api/")) {

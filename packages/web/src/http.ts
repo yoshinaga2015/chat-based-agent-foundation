@@ -32,6 +32,9 @@ import {
   createSpeakRunMemory,
   createThread,
   mergeSpeakCommit,
+  advancePackJobs,
+  jobResultOf,
+  settlePackJob,
   applySessionOps,
   newSpeakRunId,
   renameThread,
@@ -177,6 +180,19 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
         await writeSpeakLogSse(response, speakRuns, runId, Math.max(20, gapMs));
         return;
       }
+      if (request.method === "POST" && url.pathname === "/api/pack-job/result") {
+        // 時間のかかる仕事の結果。ローカルには外の走らせ先が無いので、画面（ブラウザ）が返す。
+        const parsed = jobResultOf(await readJson(request));
+        if (!parsed) {
+          json(response, 400, { reason: "invalid_value" });
+          return;
+        }
+        const next = settlePackJob(committed, parsed.id, parsed.result);
+        const applied = next !== committed;
+        if (applied) committed = commit(next);
+        json(response, 200, { ok: true, applied });
+        return;
+      }
       const route = domainRoute(request.method ?? "GET", url.pathname);
       if (route) {
         const outcome = await runDomainRoute(
@@ -208,7 +224,8 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
           json(response, outcome.status, { reason: outcome.reason });
           return;
         }
-        committed = commit(outcome.session);
+        // ローカルには外の走らせ先が無いので、待っている仕事は画面（ブラウザ）に回す。
+        committed = commit(await advancePackJobs(outcome.session, [], Date.now()));
         json(response, 200, { ...localView(committed, localTokensToday(), speakRuns) as object, ...(outcome.extra ?? {}) });
         return;
       }
