@@ -479,6 +479,27 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
       required: ["id", "enabled"]
     }
   },
+  manage_thread: {
+    description: "会話（チャットのスレッド）を扱う。op: list で一覧と選べるモデル、create で新しい会話を作って開く（title は任意）、select で id の会話を開く、rename で名前を変える、model で答えるモデルを変える。rename と model の id を省くと今の会話。作る・開くは、この返答のあとで画面が移る。",
+    parameters: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["list", "create", "select", "rename", "model"] },
+        id: { type: "string", description: "会話の id（画面状態の会話にある t1 など）" },
+        title: { type: "string", description: "create と rename の名前" },
+        model: { type: "string", description: "model のときのモデル id。op: list の models から選ぶ" }
+      },
+      required: ["op"]
+    }
+  },
+  set_mail_sending: {
+    description: "メールの送信を有効にする（enabled: true）か止める（enabled: false）。利用者が頼んだときだけ。有効にしても勝手には送らず、送るのは利用者が文面と宛先を確かめて押したとき。",
+    parameters: {
+      type: "object",
+      properties: { enabled: { type: "boolean" } },
+      required: ["enabled"]
+    }
+  },
   compare_rows: {
     description: [
       "揃った数値行を比較する画面を出す。どっちがよいか・列で並べて見たいときに使う。",

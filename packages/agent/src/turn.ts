@@ -107,6 +107,7 @@ import {
   type BrowserFetchAdapter
 } from "./browser";
 import { extractWebFacts } from "./webFacts";
+import { manageThreadTool, sessionBriefLines, setMailSendingTool, type SessionOp, type ThreadBrief } from "./sessionTools";
 import {
   browserClick,
   browserClose,
@@ -176,6 +177,8 @@ export interface TurnResult {
   mcpServers: McpServer[];
   /** ドメインのパックの状態。書き込みが確定したときだけ変わる。 */
   domain?: unknown;
+  /** 会話の一覧とメール送信の設定への操作。殻が返答を会話に書いたあとで当てる。 */
+  sessionOps?: SessionOp[];
   /** 当ターンでプロバイダが報告したトークン合計。 */
   tokensUsed: number;
   /** 入力と出力の内訳。内訳のない応答は出力として数える。 */
@@ -243,6 +246,10 @@ export interface TurnInput {
   mcp?: McpTransport;
   /** 1 以上なら子委任ターン（再委任・危険 tool 禁止）。 */
   delegateDepth?: number;
+  /** 会話の一覧。渡したときだけ manage_thread が使える。 */
+  threads?: readonly ThreadBrief[];
+  /** メール送信の設定。渡したときだけ set_mail_sending が使える。 */
+  mailSending?: boolean;
 }
 
 export type LiveTurnInput = Omit<TurnInput, "steps"> & {
@@ -267,7 +274,9 @@ export const UNATTENDED_DENIED_TOOLS: ReadonlySet<string> = new Set([
   "browser_request_handoff",
   "delegate_tasks",
   "schedule_task",
-  "set_task_enabled"
+  "set_task_enabled",
+  "manage_thread",
+  "set_mail_sending"
 ]);
 
 export const BUDGET_STOP_TEXT = "費用の上限で止めました。";
@@ -278,6 +287,7 @@ const UNATTENDED_SYSTEM = "【無人の実行】利用者はいない。質問�
 interface Draft {
   ledger: Ledger;
   ops: WriteOp[];
+  sessionOps: SessionOp[];
   rejected: Extract<CommitResult, { ok: false }> | null;
   planText: string | null;
   pendingDelete: PendingDelete | null;
@@ -601,6 +611,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
   return {
     ledger: input.ledger,
     ops: [],
+    sessionOps: [],
     rejected: null,
     planText: null,
     pendingDelete: null,
@@ -715,6 +726,7 @@ function worldBrief(input: LiveTurnInput, draft: Draft): string {
     `ワークフロー（定期実行を含む。削除できる自動化）: ${flows.length > 0 ? flows.join("、") : "なし"}`,
     `登録ジョブ（削除不可・起動のみ）: ${jobs.length > 0 ? jobs.join("、") : "なし"}`,
     "時計は日付を進める操作であり、削除対象ではない。",
+    ...sessionBriefLines(input),
     ...(domainPack().brief?.(input.domain) ?? [])
   ];
   if (draft.pendingBrowserHandoff) {
@@ -914,6 +926,7 @@ function closeTurn(
     workflows: draft.workflows,
     mcpServers: draft.mcpServers,
     domain: finalDomain,
+    ...(how === "commit" && draft.sessionOps.length > 0 ? { sessionOps: draft.sessionOps } : {}),
     tokensUsed,
     uiParts: committed.ok ? withRecordLinks(uiParts, finalDomain, draft.domainOps) : uiParts,
     usage: draft.usage,
@@ -1144,6 +1157,8 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   }
   if (call.name === "schedule_task") return scheduleTaskTool(scheduleState(input, draft), draft, call.args);
   if (call.name === "set_task_enabled") return setTaskEnabledTool(scheduleState(input, draft), draft, call.args);
+  if (call.name === "manage_thread") return manageThreadTool({ threads: input.threads, env: envBag() }, draft.sessionOps, call.args);
+  if (call.name === "set_mail_sending") return setMailSendingTool(input, draft.sessionOps, call.args);
   if (domainPack().tools?.some((tool) => tool.name === call.name)) {
     return { ok: false, reason: "unavailable", detail: { constraint: "このツールはライブの対話でだけ動く" } };
   }

@@ -73,6 +73,8 @@ import {
   keepLastBrowserPreview,
   type PendingBrowserHandoff,
   type SpeakAttachment,
+  type SessionOp,
+  deskAllowSend,
   type ToolProgress,
   type UiPart
 } from "agent";
@@ -184,6 +186,8 @@ export interface DraftSpeak {
   timeStopped?: boolean;
   /** モデルの呼び出しが失敗した。 */
   failed?: boolean;
+  /** チャットが頼んだ会話の一覧とメール送信の設定への操作。返答を書き込んだあとで applySessionOps で当てる。 */
+  sessionOps?: SessionOp[];
 }
 
 export type SpeakQuota = {
@@ -668,7 +672,10 @@ async function draftSpeakMounted(
       tokenCap,
       ...(quota.unattendedBudgetYen !== undefined
         ? { unattended: true, budget: { model: UNATTENDED_MODEL, yen: quota.unattendedBudgetYen } }
-        : {}),
+        : {
+            threads: withFiles.threads.map((thread) => ({ id: thread.id, title: thread.title, model: thread.model ?? null, active: thread.id === withFiles.activeThreadId })),
+            mailSending: withFiles.desk.sendEnabled
+          }),
       onTool: (event) => {
         if (event.status !== "running") tools.push(event);
         adapters.onTool?.(event);
@@ -690,7 +697,7 @@ async function draftSpeakMounted(
       ),
       utterance || "（添付のみ）",
       answer,
-      { task: "考えています", tools, tokensUsed, usage: turn.usage, budgetStopped: turn.budgetStopped === true, timeStopped: turn.timeStopped === true }
+      { task: "考えています", tools, tokensUsed, usage: turn.usage, budgetStopped: turn.budgetStopped === true, timeStopped: turn.timeStopped === true, sessionOps: turn.sessionOps }
     );
   } catch (error) {
     const stopText = aiStopText(error);
@@ -729,6 +736,7 @@ async function finishSpeak(
     budgetStopped?: boolean;
     timeStopped?: boolean;
     failed?: boolean;
+    sessionOps?: SessionOp[];
   }
 ): Promise<DraftSpeak> {
   const titled = await autoTitleIfNeeded(session, userText, assistantText);
@@ -742,8 +750,32 @@ async function finishSpeak(
     ...(parts.usage ? { usage: parts.usage } : {}),
     ...(parts.budgetStopped ? { budgetStopped: true } : {}),
     ...(parts.timeStopped ? { timeStopped: true } : {}),
-    ...(parts.failed ? { failed: true } : {})
+    ...(parts.failed ? { failed: true } : {}),
+    ...(parts.sessionOps && parts.sessionOps.length > 0 ? { sessionOps: parts.sessionOps } : {})
   };
+}
+
+/**
+ * チャットが頼んだ会話の一覧とメール送信の設定への操作を当てる。画面の /api/thread・/api/mail-enabled と同じ関数を通す。
+ * 返答を会話に書き込んだあと（mergeSpeakCommit のあと）に呼ぶ。
+ */
+export function applySessionOps(session: Session, ops: readonly SessionOp[] | undefined, now: number): Session {
+  let next = session;
+  for (const op of ops ?? []) {
+    if (op.kind === "thread_create") {
+      const created = createThread(next, now);
+      next = op.title && created.activeThreadId ? renameThread(created, created.activeThreadId, op.title) : created;
+    } else if (op.kind === "thread_select") {
+      next = selectThread(next, op.id);
+    } else if (op.kind === "thread_rename") {
+      next = renameThread(next, op.id, op.title);
+    } else if (op.kind === "thread_model") {
+      next = setThreadModel(next, op.id, op.model) ?? next;
+    } else if (op.kind === "mail_sending") {
+      next = { ...next, desk: deskAllowSend(next.desk, op.enabled) };
+    }
+  }
+  return next;
 }
 
 /** 手動改名済み・既に名前があるスレッドは触らない。デフォルト名のときだけ安価モデルで一度付ける。 */
