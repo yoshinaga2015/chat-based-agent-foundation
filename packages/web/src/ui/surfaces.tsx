@@ -53,6 +53,7 @@ import {
 } from "../color-mode";
 import type { DashboardMetric, DashboardWidget, FormValue, UiPart } from "../types";
 import { buildChartOption, chartDataTable, chartHeight } from "./chartOptions";
+import { TableFrame } from "./TableFrame";
 import {
   FormFieldControl,
   FormFieldsShell,
@@ -622,7 +623,7 @@ export function CompareTablePart(props: {
   disabled?: boolean;
 }): ReactNode {
   return (
-    <div className="max-h-64 overflow-auto p-0.5">
+    <TableFrame bodyClassName="max-h-64">
       <table className="w-full border-collapse text-left text-sm">
         <thead>
           <tr>
@@ -663,7 +664,7 @@ export function CompareTablePart(props: {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableFrame>
   );
 }
 

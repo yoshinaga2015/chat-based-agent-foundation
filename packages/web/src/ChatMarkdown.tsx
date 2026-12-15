@@ -1,4 +1,5 @@
 import { Link } from "@cloudflare/kumo";
+import { TableFrame } from "./ui/TableFrame";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import remarkCjkFriendly from "remark-cjk-friendly";
@@ -198,8 +199,10 @@ export function ChatMarkdown({ text }: { text: string }): ReactNode {
         </pre>
       ),
       table: ({ children }) => (
-        <div className="my-2 overflow-x-auto first:mt-0 last:mb-0">
-          <table className="w-full border-collapse text-sm">{children}</table>
+        <div className="my-2 first:mt-0 last:mb-0">
+          <TableFrame>
+            <table className="w-full border-collapse text-sm">{children}</table>
+          </TableFrame>
         </div>
       ),
       thead: ({ children }) => <thead className="border-b border-kumo-line">{children}</thead>,

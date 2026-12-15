@@ -88,8 +88,9 @@ export async function handleApi(
   if (blocked) return blocked;
 
   const url = new URL(request.url);
-  // サービス用の入口は画面を持たない呼び手なので、画面の版は確かめない。
-  const stale = domainRoute(request.method, url.pathname)?.service ? null : staleBuildHttpResponse(request, resolveServerBuildId(env.FUDO_BUILD_ID));
+  // サービス用の入口と、時間のかかる仕事の結果の入口は、画面を持たない呼び手も使うので、画面の版は確かめない。
+  const serviceCall = domainRoute(request.method, url.pathname)?.service === true || url.pathname === PACK_JOB_RESULT_PATH;
+  const stale = serviceCall ? null : staleBuildHttpResponse(request, resolveServerBuildId(env.FUDO_BUILD_ID));
   if (stale) return stale;
 
   try {
