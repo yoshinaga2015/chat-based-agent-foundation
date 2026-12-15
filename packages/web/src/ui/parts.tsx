@@ -1,4 +1,5 @@
 import { Button, LayerCard, Link, Text } from "@cloudflare/kumo";
+import { TableFrame } from "./TableFrame";
 import { CheckCircleIcon, DownloadSimpleIcon, FileArrowDownIcon, FileXlsIcon } from "@phosphor-icons/react";
 import { isArtifactHref } from "agent";
 import { useState, type ReactNode } from "react";
@@ -419,7 +420,7 @@ export function FactRowsPart(props: { part: Extract<UiPart, { kind: "fact_rows" 
           {meta}
         </Text>
       ) : null}
-      <div className="max-h-64 overflow-auto p-0.5">
+      <TableFrame bodyClassName="max-h-64">
         <table className="w-full border-collapse text-left text-sm">
           <thead>
             <tr>
@@ -438,7 +439,7 @@ export function FactRowsPart(props: { part: Extract<UiPart, { kind: "fact_rows" 
             ))}
           </tbody>
         </table>
-      </div>
+      </TableFrame>
     </div>
   );
 }
