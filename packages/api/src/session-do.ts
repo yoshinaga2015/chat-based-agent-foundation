@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { IF_REVISION_HEADER, REVISION_HEADER, STUB_USER_ID } from "./constants";
+import { loadLedger, writeLedgerSlice, type LedgerSlice } from "./d1";
 import {
   createSession,
   dialogueFromSession,
@@ -41,9 +43,28 @@ export class SessionDO extends DurableObject {
           id INTEGER PRIMARY KEY CHECK (id = 1),
           run_id TEXT
         );
+        CREATE TABLE IF NOT EXISTS revision (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          value INTEGER NOT NULL
+        );
         INSERT OR IGNORE INTO turn (id, generation) VALUES (1, 0);
+        INSERT OR IGNORE INTO revision (id, value) VALUES (1, 0);
       `);
     });
+  }
+
+  /** 読み書きを1つずつ通す。D1 を待つ間に別の要求が割り込み、会話と D1 の版がずれないようにする。 */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** 会話の保存の版。保存するたびに1つ進む。 */
+  private revision(): number {
+    return this.ctx.storage.sql.exec<{ value: number }>("SELECT value FROM revision WHERE id = 1").one()?.value ?? 0;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -59,16 +80,31 @@ export class SessionDO extends DurableObject {
       const row = this.ctx.storage.sql.exec<{ generation: number }>("SELECT generation FROM turn WHERE id = 1").one();
       return Response.json({ generation: row?.generation ?? 0 });
     }
-    if (request.method === "GET" && url.pathname === "/dialogue") {
-      return Response.json(this.readDialogue());
+    if (request.method === "GET" && url.pathname === "/state") {
+      // 会話（ここ）と D1 の記録を、同じ版で読む。
+      return this.serial(async () => {
+        const ledger = await loadLedger((this.env as Env).DB, STUB_USER_ID);
+        return Response.json({ dialogue: this.readDialogue(), ledger, revision: this.revision() });
+      });
     }
-    if (request.method === "PUT" && url.pathname === "/dialogue") {
-      const body = (await request.json()) as DialogueBlob;
-      this.ctx.storage.sql.exec(
-        "INSERT INTO dialogue (id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
-        JSON.stringify(body)
-      );
-      return Response.json({ ok: true });
+    if (request.method === "PUT" && url.pathname === "/state") {
+      // 読んだときの版（if-revision）が今の版と違えば書かない。呼び手は読み直して併合し、やり直す。
+      return this.serial(async () => {
+        const expected = request.headers.get(IF_REVISION_HEADER);
+        const current = this.revision();
+        if (expected !== null && Number(expected) !== current) {
+          return Response.json({ ok: false, revision: current }, { status: 409 });
+        }
+        const body = (await request.json()) as { dialogue: DialogueBlob; ledger: LedgerSlice };
+        // D1 を先に書く。失敗したら会話も版も進めない。
+        await writeLedgerSlice((this.env as Env).DB, STUB_USER_ID, body.ledger);
+        this.ctx.storage.sql.exec(
+          "INSERT INTO dialogue (id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
+          JSON.stringify(body.dialogue)
+        );
+        this.ctx.storage.sql.exec("UPDATE revision SET value = ? WHERE id = 1", current + 1);
+        return Response.json({ ok: true, revision: current + 1 }, { headers: { [REVISION_HEADER]: String(current + 1) } });
+      });
     }
     if (request.method === "POST" && url.pathname === "/import") {
       const blob = (await request.json()) as SessionBlob;
@@ -80,6 +116,7 @@ export class SessionDO extends DurableObject {
         "INSERT INTO dialogue (id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
         JSON.stringify(dialogue)
       );
+      this.ctx.storage.sql.exec("UPDATE revision SET value = ? WHERE id = 1", this.revision() + 1);
       return Response.json({ imported: true });
     }
     if (request.method === "POST" && url.pathname === "/speak-run/start") {

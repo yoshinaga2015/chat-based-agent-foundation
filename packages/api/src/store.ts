@@ -1,5 +1,6 @@
 import {
   dialogueFromSession,
+  mergeCommit,
   mergeStores,
   type ActiveSpeak,
   type Session,
@@ -7,28 +8,69 @@ import {
   type SpeakRunStatus,
   type SpeakStreamEvent
 } from "session";
-import { STUB_USER_ID } from "./constants";
-import { importLedgerIfEmpty, loadLedger, saveLedger } from "./d1";
+import { IF_REVISION_HEADER, REVISION_HEADER, STUB_USER_ID } from "./constants";
+import { importLedgerIfEmpty, ledgerSliceOf, type LedgerSlice } from "./d1";
 
 export function sessionStub(env: Env): DurableObjectStub {
   const id = env.SESSION.idFromName(STUB_USER_ID);
   return env.SESSION.get(id);
 }
 
+/** 読んだセッションと、そのときの保存の版。保存のときに、間にほかが保存したかを見分ける。 */
+const revisions = new WeakMap<Session, number>();
+
 export async function loadFullSession(env: Env): Promise<Session> {
   const stub = sessionStub(env);
-  const dialogue = (await stub.fetch("https://do/dialogue").then((r) => r.json())) as ReturnType<typeof dialogueFromSession>;
-  const ledger = await loadLedger(env.DB, STUB_USER_ID);
-  return mergeStores(dialogue, ledger);
+  // 会話（DO）と記録（D1）は、DO が同じ版で読んで返す。
+  const body = (await stub.fetch("https://do/state").then((r) => r.json())) as {
+    dialogue: ReturnType<typeof dialogueFromSession>;
+    ledger: LedgerSlice;
+    revision: number;
+  };
+  const session = mergeStores(body.dialogue, body.ledger);
+  revisions.set(session, body.revision);
+  return session;
 }
 
-export async function commitSession(env: Env, session: Session): Promise<void> {
+function revisionOf(response: Response): number {
+  const raw = response.headers.get(REVISION_HEADER);
+  return raw === null ? Number.NaN : Number(raw);
+}
+
+/** 版が合わなかったときに読み直して併合する回数の上限。 */
+const COMMIT_RETRIES = 8;
+
+/**
+ * 保存する。base（このセッションを作る元にした、読んだときのセッション）を渡すと、読んでから今までの間に
+ * ほかが保存していたら、読み直して三方向に併合してから保存する（外の走らせ先の書き込みを上書きしない）。
+ * 実際に保存したセッションを返す。
+ */
+export async function commitSession(env: Env, session: Session, base?: Session): Promise<Session> {
   const stub = sessionStub(env);
-  const dialogue = dialogueFromSession(session);
-  await Promise.all([
-    stub.fetch("https://do/dialogue", { method: "PUT", body: JSON.stringify(dialogue) }),
-    saveLedger(env.DB, STUB_USER_ID, session)
-  ]);
+  let next = session;
+  let from = base;
+  for (let attempt = 0; ; attempt += 1) {
+    const revision = from ? revisions.get(from) : undefined;
+    const headers: Record<string, string> = revision === undefined ? {} : { [IF_REVISION_HEADER]: String(revision) };
+    const response = await stub.fetch("https://do/state", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ dialogue: dialogueFromSession(next), ledger: ledgerSliceOf(next) })
+    });
+    if (response.status === 409 && from && attempt < COMMIT_RETRIES) {
+      // 同時に保存した相手と、読み直しの頃合いをずらす。
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 20 * (attempt + 1)));
+      const latest = await loadFullSession(env);
+      next = mergeCommit(from, next, latest);
+      from = latest;
+      continue;
+    }
+    if (!response.ok) throw new Error(`session_commit_${response.status}`);
+    const saved = revisionOf(response);
+    if (Number.isFinite(saved)) revisions.set(next, saved);
+    break;
+  }
+  return next;
 }
 
 export async function beginTurn(env: Env): Promise<number> {

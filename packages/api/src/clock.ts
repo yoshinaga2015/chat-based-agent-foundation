@@ -1,6 +1,6 @@
 // 壁時計。cron（5 分ごと）と /api/clock（試験の時刻送り）が同じ処理を通る。
 import { UNATTENDED_MODEL, aiChat, domainPack, gmailCredentials, gmailSend, installedAi, mergeWorkflowBookkeeping, resolveDailyTokenCap } from "agent";
-import { clockReportMail, markRunMail, mergeSpeakCommit, runClock, type ClockRun, type Session } from "session";
+import { clockReportMail, markRunMail, merge3, mergeSpeakCommit, runClock, type ClockRun, type Session } from "session";
 import { STUB_USER_ID } from "./constants";
 import { applyAi, applyProcessEnv } from "./env";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
@@ -26,7 +26,7 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   const committed = loaded;
   const due = session.desk.workflows.some((workflow) => workflow.enabled && workflow.schedule && now >= workflow.schedule.nextFireAt);
   if (!due) {
-    if (session !== committed) await commitSession(env, session);
+    if (session !== committed) return { kind: "idle", session: await commitSession(env, session, loaded) };
     return { kind: "idle", session };
   }
   const ai = installedAi();
@@ -45,12 +45,13 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   // 同期の段の投稿は表示中のスレッドに、無人のターンはワークフローのスレッドに書かれる。
   const threadIds = [...new Set([committed.activeThreadId, ...out.runs.map((run) => run.threadId)])]
     .filter((id): id is string => id !== null && out.session.threads.some((thread) => thread.id === id));
+  // 回している間にほかが保存した記録を、回し始めたときの状態で上書きしない。
+  const mergedDesk = merge3(committed.desk, reported.desk, latest.desk);
   const base: Session = {
     ...latest,
-    desk: { ...reported.desk, workflows: mergeWorkflowBookkeeping(reported.desk.workflows, latest.desk.workflows) }
+    desk: { ...mergedDesk, workflows: mergeWorkflowBookkeeping(mergedDesk.workflows, latest.desk.workflows) }
   };
-  const merged = threadIds.reduce((acc, threadId) => mergeSpeakCommit(acc, reported, threadId), base);
-  await commitSession(env, merged);
+  const merged = await commitSession(env, threadIds.reduce((acc, threadId) => mergeSpeakCommit(acc, reported, threadId, committed), base), latest);
   if (out.tokensUsed > 0) await addTokens(env.DB, STUB_USER_ID, out.tokensUsed);
   return { kind: "ran", session: merged, runs: out.runs };
 }

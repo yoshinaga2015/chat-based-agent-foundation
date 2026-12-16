@@ -87,9 +87,18 @@ export async function loadLedger(db: D1Database, userId: string): Promise<Ledger
   return { notes, cards, skills, workflows, ran, files };
 }
 
+/** セッションのうち D1 に置く部分。 */
+export function ledgerSliceOf(session: Session): LedgerSlice {
+  const { notes, cards, skills, workflows, ran, files } = dumpSession(session);
+  return { notes, cards, skills, workflows, ran, files };
+}
+
 export async function saveLedger(db: D1Database, userId: string, session: Session): Promise<void> {
+  await writeLedgerSlice(db, userId, ledgerSliceOf(session));
+}
+
+export async function writeLedgerSlice(db: D1Database, userId: string, blob: LedgerSlice): Promise<void> {
   await ensureD1Schema(db);
-  const blob = dumpSession(session);
   const stmts: D1PreparedStatement[] = [
     db.prepare("DELETE FROM notes WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM cards WHERE user_id = ?").bind(userId),

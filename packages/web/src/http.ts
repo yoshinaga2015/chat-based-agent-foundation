@@ -31,6 +31,7 @@ import {
   proposePlan,
   createSpeakRunMemory,
   createThread,
+  mergeCommit,
   mergeSpeakCommit,
   advancePackJobs,
   jobResultOf,
@@ -501,7 +502,7 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
               push("token", { text: token });
             }
             const pin = originThreadId ?? draft.next.activeThreadId;
-            committed = commit(applySessionOps(pin ? mergeSpeakCommit(committed, draft.next, pin) : draft.next, draft.sessionOps, Date.now()));
+            committed = commit(applySessionOps(pin ? mergeSpeakCommit(committed, draft.next, pin, speakBase) : mergeCommit(speakBase, draft.next, committed), draft.sessionOps, Date.now()));
             const after = draft.tokensUsed > 0 ? localAddTokens(draft.tokensUsed) : tokensToday;
             push("done", { interrupted: false, view: localView(committed, after, speakRuns) });
             speakRuns.finish(runId, "done");
@@ -580,7 +581,7 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
               push("token", { text: token });
             }
             const pin = originThreadId ?? draft.next.activeThreadId;
-            committed = commit(applySessionOps(pin ? mergeSpeakCommit(committed, draft.next, pin) : draft.next, draft.sessionOps, Date.now()));
+            committed = commit(applySessionOps(pin ? mergeSpeakCommit(committed, draft.next, pin, handoffBase) : mergeCommit(handoffBase, draft.next, committed), draft.sessionOps, Date.now()));
             const after = draft.tokensUsed > 0 ? localAddTokens(draft.tokensUsed) : tokensToday;
             push("done", { interrupted: false, view: localView(committed, after, speakRuns) });
             speakRuns.finish(runId, "done");
