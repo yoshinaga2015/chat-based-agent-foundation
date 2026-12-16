@@ -1,19 +1,7 @@
-import { Chart, ChartPalette, type KumoChartOption } from "@cloudflare/kumo";
-import { LineChart } from "echarts/charts";
-import { AriaComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
-import * as echarts from "echarts/core";
-import { CanvasRenderer } from "echarts/renderers";
+import { ChartPalette, type KumoChartOption } from "@cloudflare/kumo";
 import { useSyncExternalStore } from "react";
 import { getResolvedColorMode, subscribeResolvedColorMode } from "./color-mode";
-
-echarts.use([
-  LineChart,
-  GridComponent,
-  LegendComponent,
-  TooltipComponent,
-  AriaComponent,
-  CanvasRenderer
-]);
+import { LazyChart } from "./lazyChart";
 
 export function YearChart({ names, rows }: { names: string[]; rows: (number | null)[][] }) {
   const isDarkMode = useSyncExternalStore(
@@ -47,5 +35,5 @@ export function YearChart({ names, rows }: { names: string[]; rows: (number | nu
       data: rows[index] ?? []
     }))
   };
-  return <Chart echarts={echarts} height={200} options={options} isDarkMode={isDarkMode} />;
+  return <LazyChart height={200} options={options} isDarkMode={isDarkMode} />;
 }

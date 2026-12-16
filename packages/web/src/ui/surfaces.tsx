@@ -1,4 +1,5 @@
-import { Button, Chart, LayerCard, Text } from "@cloudflare/kumo";
+import { Button, LayerCard, Text } from "@cloudflare/kumo";
+import { LazyChart } from "../lazyChart";
 import {
   CaretDownIcon,
   CaretUpIcon,
@@ -9,33 +10,6 @@ import {
   SquareHalfIcon,
   SquareIcon
 } from "@phosphor-icons/react";
-import {
-  BarChart,
-  BoxplotChart,
-  CandlestickChart,
-  CustomChart,
-  FunnelChart,
-  GaugeChart,
-  GraphChart,
-  HeatmapChart,
-  LineChart,
-  PieChart,
-  RadarChart,
-  SankeyChart,
-  ScatterChart,
-  SunburstChart,
-  TreemapChart
-} from "echarts/charts";
-import {
-  AriaComponent,
-  GridComponent,
-  LegendComponent,
-  RadarComponent,
-  TooltipComponent,
-  VisualMapComponent
-} from "echarts/components";
-import * as echarts from "echarts/core";
-import { CanvasRenderer } from "echarts/renderers";
 import {
   useEffect,
   useId,
@@ -83,31 +57,6 @@ export { MapSnipPart, PlaceListPart, PlaceMapBundle } from "./PlaceMap";
 
 const DASHBOARD_METRICS_MAX = 4;
 const DASHBOARD_WIDGETS_MAX = 6;
-
-echarts.use([
-  LineChart,
-  BarChart,
-  PieChart,
-  ScatterChart,
-  RadarChart,
-  FunnelChart,
-  GaugeChart,
-  HeatmapChart,
-  TreemapChart,
-  SunburstChart,
-  BoxplotChart,
-  CandlestickChart,
-  SankeyChart,
-  GraphChart,
-  CustomChart,
-  GridComponent,
-  LegendComponent,
-  TooltipComponent,
-  RadarComponent,
-  VisualMapComponent,
-  AriaComponent,
-  CanvasRenderer
-]);
 
 function subscribeReducedMotion(onStoreChange: () => void): () => void {
   const mq = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -186,8 +135,7 @@ export function ChartPart(props: {
           {visibleTitle}
         </Text>
       ) : null}
-      <Chart
-        echarts={echarts}
+      <LazyChart
         height={chartHeight(part.chartType, span)}
         options={options}
         isDarkMode={isDarkMode}

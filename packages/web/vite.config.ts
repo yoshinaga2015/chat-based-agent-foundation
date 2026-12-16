@@ -41,12 +41,12 @@ export default defineConfig({
     __FUDO_BUILD_ID__: JSON.stringify(buildId)
   },
   resolve: {
-    alias: {
-      playwright: emptyNode,
-      "playwright-core": emptyNode,
-      "chromium-bidi": emptyNode,
-      "chromium-bidi/lib/cjs/bidiMapper/BidiMapper": emptyNode
-    }
+    alias: [
+      { find: "chromium-bidi/lib/cjs/bidiMapper/BidiMapper", replacement: emptyNode },
+      { find: "playwright-core", replacement: emptyNode },
+      { find: "playwright", replacement: emptyNode },
+      { find: "chromium-bidi", replacement: emptyNode }
+    ]
   },
   server: {
     host: "127.0.0.1",
