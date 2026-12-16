@@ -698,9 +698,7 @@ export function App() {
               setPane(next);
             }}
           />
-          <Sidebar.Trigger className="ml-auto" aria-label="サイドバー">
-            <SidebarSimpleIcon size={16} aria-hidden />
-          </Sidebar.Trigger>
+          <DesktopSidebarToggle />
         </Sidebar.Footer>
       </Sidebar>
       <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base">
@@ -941,6 +939,17 @@ function MobileSidebarOpen() {
   );
 }
 
+/** 幅の広い画面で、サイドバーを畳む。スマホのドロワーは上の閉じるボタンで閉じるので出さない。 */
+function DesktopSidebarToggle() {
+  const { isMobile } = useSidebar();
+  if (isMobile) return null;
+  return (
+    <Sidebar.Trigger className="ml-auto" aria-label="サイドバー">
+      <SidebarSimpleIcon size={16} aria-hidden />
+    </Sidebar.Trigger>
+  );
+}
+
 function MobileSidebarClose() {
   const { isMobile } = useSidebar();
   if (!isMobile) return null;
@@ -1040,13 +1049,14 @@ function SidebarPaneButtons(props: {
   );
 }
 
+/** キーボードの操作の一覧。指で触る端末ではキーを押せないので出さない。 */
 function ShortcutHelp() {
   const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
   return (
     <Popover.Root>
       <Popover.Trigger
         render={
-          <Button size="sm" shape="square" variant="ghost" type="button" aria-label="ヘルプ" className="shrink-0">
+          <Button size="sm" shape="square" variant="ghost" type="button" aria-label="ヘルプ" className="shrink-0 pointer-coarse:hidden">
             <QuestionIcon size={16} aria-hidden />
           </Button>
         }
