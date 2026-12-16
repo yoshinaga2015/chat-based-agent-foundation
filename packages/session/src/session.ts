@@ -1,4 +1,5 @@
 // 製品の手元セッション。評価卓の画面は使わない。desk と runTurn は同じ関数を通す。
+import { merge3 } from "./merge3";
 import {
   deleteVaultLogin,
   createDesk,
@@ -283,10 +284,24 @@ export function createThread(session: Session, now: number): Session {
 }
 
 /**
+ * 読んでから保存するまでの間に、ほかが保存したものを残して合わせる（三方向の併合）。
+ * base は読んだときのセッション、next は自分が作ったもの、latest は保存の直前に読み直したもの。
+ */
+export function mergeCommit(base: Session, next: Session, latest: Session): Session {
+  if (next === base) return latest;
+  const merged = merge3(base, next, latest);
+  return { ...merged, seq: Math.max(next.seq, latest.seq) };
+}
+
+/**
  * speak / handoff 完了時、発信スレッドの結果を最新セッションへ取り込む。
  * ターン中に新規会話へ移っていても activeThreadId は latest を保ち、他スレッドを潰さない。
+ * base（ターンを始めたときのセッション）を渡すと、机（記録とパックの状態）は三方向に併合する。
+ * ターンの間に外の走らせ先が書いた記録を、ターンを始めたときの古い状態で上書きしないため。
  */
-export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadId: string): Session {
+export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadId: string, base?: Session): Session {
+  const desk = base ? merge3(base.desk, spoken.desk, latest.desk) : spoken.desk;
+  if (base) spoken = { ...spoken, desk };
   const spokenOrigin = spoken.threads.find((thread) => thread.id === originThreadId);
   if (!spokenOrigin) {
     return {

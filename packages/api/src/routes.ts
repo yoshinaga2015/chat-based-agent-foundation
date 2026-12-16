@@ -23,6 +23,7 @@ import {
   completeMcpOAuth,
   createThread,
   deleteItem,
+  mergeCommit,
   mergeSpeakCommit,
   applySessionOps,
   newSpeakRunId,
@@ -124,7 +125,7 @@ export async function handleApi(
         error: url.searchParams.get("error") ?? undefined,
         error_description: url.searchParams.get("error_description") ?? undefined
       });
-      await commitSession(env, finished.session);
+      await commitSession(env, finished.session, session);
       const target = new URL("/?pane=ability", finished.redirectOrigin);
       return Response.redirect(target.toString(), 302);
     }
@@ -142,8 +143,8 @@ export async function handleApi(
         const current = await loadFullSession(env);
         const next = setThreadModel(current, id, model);
         if (!next) return json(400, { reason: "model_unknown" });
-        await commitSession(env, next);
-        return json(200, await productView(env, next));
+        const saved = await commitSession(env, next, current);
+        return json(200, await productView(env, saved));
       }
       if (title) return mutate(env, (s) => renameThread(s, id, title));
       if (id) return mutate(env, (s) => selectThread(s, id));
@@ -223,7 +224,7 @@ export async function handleApi(
           redirectUri,
           origin
         );
-        await commitSession(env, started.session);
+        await commitSession(env, started.session, session);
         if ("authorizeUrl" in started) {
           return json(200, { authorizeUrl: started.authorizeUrl });
         }
@@ -270,7 +271,7 @@ export async function handleApi(
       if (!parsed) return json(400, { reason: "invalid_value" });
       const session = await loadFullSession(env);
       const next = settlePackJob(session, parsed.id, parsed.result);
-      if (next !== session) await commitSession(env, next);
+      if (next !== session) await commitSession(env, next, session);
       return json(200, { ok: true, applied: next !== session });
     }
     if (url.pathname === "/api/mail-enabled") {
@@ -294,8 +295,7 @@ export async function handleApi(
         })
       });
       if (!delivered.ok) return json(delivered.status, { reason: delivered.reason, detail: delivered.detail });
-      const next = { ...session, desk: delivered.desk };
-      await commitSession(env, next);
+      const next = await commitSession(env, { ...session, desk: delivered.desk }, session);
       return json(200, await productView(env, next));
     }
     if (url.pathname === "/api/vault") {
@@ -304,8 +304,7 @@ export async function handleApi(
       if (text(body, "op") === "delete") {
         const saved = removeVaultLogin(session, text(body, "origin"));
         if ("error" in saved) return json(400, { reason: saved.error });
-        await commitSession(env, saved);
-        return json(200, await productView(env, saved));
+        return json(200, await productView(env, await commitSession(env, saved, session)));
       }
       const saved = await saveVaultLogin(session, {
         origin: text(body, "origin"),
@@ -313,8 +312,7 @@ export async function handleApi(
         password: text(body, "password")
       });
       if ("error" in saved) return json(400, { reason: saved.error });
-      await commitSession(env, saved);
-      return json(200, await productView(env, saved));
+      return json(200, await productView(env, await commitSession(env, saved, session)));
     }
     if (url.pathname === "/api/note") {
       const body = await readJson(request);
@@ -389,8 +387,7 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
   }
   if (outcome.kind === "error") return json(outcome.status, { reason: outcome.reason });
   // 待っている時間のかかる仕事を、走らせ先に頼むか次へ回す。
-  outcome.session = await advanceJobs(env, outcome.session);
-  await commitSession(env, outcome.session);
+  outcome.session = await commitSession(env, await advanceJobs(env, outcome.session), session);
   // サービス用の入口には、画面の状態を返さない。パックが返した値だけにする。
   if (route.service) return json(200, outcome.extra ?? {});
   return json(200, { ...(await productView(env, outcome.session) as object), ...(outcome.extra ?? {}) });
@@ -398,8 +395,7 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
 
 async function mutate(env: Env, fn: (session: Session) => Session | Promise<Session>): Promise<Response> {
   const session = await loadFullSession(env);
-  const next = await advanceJobs(env, await fn(session));
-  await commitSession(env, next);
+  const next = await commitSession(env, await advanceJobs(env, await fn(session)), session);
   return json(200, await productView(env, next));
 }
 
@@ -499,8 +495,12 @@ async function speak(
       }
       const latest = await loadFullSession(env);
       const pin = originThreadId ?? draft.next.activeThreadId;
-      const next = applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin) : draft.next, draft.sessionOps, Date.now());
-      await commitSession(env, next);
+      // ターンの間にほかが保存した記録（外の走らせ先の結果など）を、ターンを始めたときの状態で上書きしない。
+      const next = await commitSession(
+        env,
+        applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin, committed) : mergeCommit(committed, draft.next, latest), draft.sessionOps, Date.now()),
+        latest
+      );
       const after = draft.tokensUsed > 0
         ? await addTokens(env.DB, STUB_USER_ID, draft.tokensUsed)
         : tokensToday;
@@ -603,8 +603,12 @@ async function browserHandoff(
       }
       const latest = await loadFullSession(env);
       const pin = originThreadId ?? draft.next.activeThreadId;
-      const next = applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin) : draft.next, draft.sessionOps, Date.now());
-      await commitSession(env, next);
+      // ターンの間にほかが保存した記録（外の走らせ先の結果など）を、ターンを始めたときの状態で上書きしない。
+      const next = await commitSession(
+        env,
+        applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin, committed) : mergeCommit(committed, draft.next, latest), draft.sessionOps, Date.now()),
+        latest
+      );
       const after = draft.tokensUsed > 0
         ? await addTokens(env.DB, STUB_USER_ID, draft.tokensUsed)
         : tokensToday;
