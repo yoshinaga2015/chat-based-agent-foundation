@@ -17,3 +17,8 @@ export const PACK_JOB_RESULT_PATH = "/api/pack-job/result";
 /** 会話の保存の版。読んだときの版を添えて保存し、その間にほかが保存していたら読み直して併合する。 */
 export const REVISION_HEADER = "x-fudo-revision";
 export const IF_REVISION_HEADER = "if-fudo-revision";
+
+/** 返答が走っている間、状態を書き直す間隔。長い資料の読み取りなど、何も書かない時間が続いても生きていると分かるように。 */
+export const SPEAK_HEARTBEAT_MS = 60_000;
+/** 返答がこれだけ何も書かなければ、途中で止まったとみなす（SessionDO）。 */
+export const SPEAK_RUN_STALE_MS = 10 * 60_000;
