@@ -20,6 +20,12 @@
   isolation: isolate;
 }
 
+/* Kumo の Select の項目は、中身を幅の決まらない div で包む。中身を行いっぱいに広げ、右寄せ（ml-auto）が効くようにする。 */
+[data-kumo-component="Select"][data-kumo-part="option"] > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /*
  * 指で触る端末（pointer: coarse）では、Kumo の小さいボタン（sm は 26px）を指で押せる大きさにする。
  * アイコンだけのボタンは 40px 四方、文字のボタンは高さ 36px。アイコンも 20px に上げて見やすくする。
