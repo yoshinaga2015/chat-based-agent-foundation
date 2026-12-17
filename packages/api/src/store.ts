@@ -139,6 +139,29 @@ export async function readSpeakRun(
   return { events: body.events, status: body.status };
 }
 
+/**
+ * 返答を SessionDO の予約実行に預ける。預けられなければ false（走らせ先の入口がない環境）。
+ * 依頼（発話と添付）は JSON にして置き、走らせ先が loadSpeakRequest で読む。
+ */
+export async function enqueueSpeakRun(env: Env, input: { runId: string }): Promise<boolean> {
+  const stub = sessionStub(env);
+  const response = await stub.fetch(`https://do/speak-run/enqueue?runId=${encodeURIComponent(input.runId)}`, {
+    method: "POST",
+    body: JSON.stringify(input)
+  });
+  if (!response.ok) return false;
+  const body = (await response.json()) as { ok?: boolean };
+  return body.ok === true;
+}
+
+/** 預けた依頼を読む。なければ null。 */
+export async function loadSpeakRequest<T>(env: Env, runId: string): Promise<T | null> {
+  const stub = sessionStub(env);
+  const response = await stub.fetch(`https://do/speak-run/request?runId=${encodeURIComponent(runId)}`);
+  if (!response.ok) return null;
+  return (await response.json()) as T;
+}
+
 export async function activeSpeakRun(env: Env): Promise<ActiveSpeak | null> {
   const stub = sessionStub(env);
   const body = (await stub.fetch("https://do/speak-run/active").then((r) => r.json())) as {

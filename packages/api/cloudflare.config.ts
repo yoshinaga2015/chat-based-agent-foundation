@@ -60,6 +60,8 @@ export default defineConfig({
     exports: {
       SessionDO: exports.durableObject({ storage: "sqlite" }),
       AnthropicEgress: exports.worker(),
+      // 返答の走らせ先。SessionDO の予約実行が ctx.exports から呼ぶ（画面との接続と切り離す）。
+      SpeakRunner: exports.worker(),
       UserSandbox: containersOn
         ? exports.durableObject({ storage: "sqlite", container: userSandbox })
         : exports.durableObject({ storage: "sqlite" }),
