@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { IF_REVISION_HEADER, REVISION_HEADER, SPEAK_RUN_STALE_MS, STUB_USER_ID } from "./constants";
+import { IF_REVISION_HEADER, REVISION_HEADER, SPEAK_REQUEST_CHUNK, SPEAK_RUN_STALE_MS, STUB_USER_ID } from "./constants";
 import { loadLedger, writeLedgerSlice, type LedgerSlice } from "./d1";
 import {
   createSession,
@@ -47,6 +47,17 @@ export class SessionDO extends DurableObject {
           id INTEGER PRIMARY KEY CHECK (id = 1),
           value INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS speak_queue (
+          run_id TEXT PRIMARY KEY,
+          at INTEGER NOT NULL,
+          started INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS speak_request (
+          run_id TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          chunk TEXT NOT NULL,
+          PRIMARY KEY (run_id, seq)
+        );
         INSERT OR IGNORE INTO turn (id, generation) VALUES (1, 0);
         INSERT OR IGNORE INTO revision (id, value) VALUES (1, 0);
       `);
@@ -70,16 +81,56 @@ export class SessionDO extends DurableObject {
    */
   private expireStaleRun(runId: string): void {
     const row = this.ctx.storage.sql
-      .exec<{ status: string; events: string; updated_at: number }>("SELECT status, events, updated_at FROM speak_run WHERE run_id = ?", runId)
+      .exec<{ status: string; updated_at: number }>("SELECT status, updated_at FROM speak_run WHERE run_id = ?", runId)
       .toArray()[0];
     if (!row || row.status !== "running" || Date.now() - row.updated_at < SPEAK_RUN_STALE_MS) return;
+    // 予約実行が順番を待っている返答は、まだ止まっていない。
+    const queued = this.ctx.storage.sql.exec<{ started: number }>("SELECT started FROM speak_queue WHERE run_id = ?", runId).toArray()[0];
+    if (queued && queued.started === 0) return;
+    console.error("[fudo] speak run lost", runId, Math.round((Date.now() - row.updated_at) / 1000));
+    this.finishLost(runId);
+  }
+
+  /** 走っているはずの返答を、止まったものとして終わらせる。画面に伝え、定期実行を止めないよう active を空にする。 */
+  private finishLost(runId: string): void {
+    const row = this.ctx.storage.sql
+      .exec<{ status: string; events: string }>("SELECT status, events FROM speak_run WHERE run_id = ?", runId)
+      .toArray()[0];
+    if (!row || row.status !== "running") return;
     const events = JSON.parse(row.events) as SpeakStreamEvent[];
     events.push({ name: "status", data: { text: "返答が途中で止まりました。もう一度送ってください" } });
     events.push({ name: "done", data: { interrupted: true, view: null, reason: "lost" } });
     this.ctx.storage.sql.exec("UPDATE speak_run SET status = 'failed', events = ?, updated_at = ? WHERE run_id = ?", JSON.stringify(events), Date.now(), runId);
-    console.error("[fudo] speak run lost", runId, Math.round((Date.now() - row.updated_at) / 1000));
     const active = this.ctx.storage.sql.exec<{ run_id: string | null }>("SELECT run_id FROM speak_active WHERE id = 1").toArray()[0];
     if (active?.run_id === runId) this.ctx.storage.sql.exec("UPDATE speak_active SET run_id = NULL WHERE id = 1");
+  }
+
+  /**
+   * 予約実行。順番待ちの返答を1つずつ、SpeakRunner（この Worker の別の入口）で走らせる。
+   * 画面との接続とは別に動くので、スマホの画面を閉じても返答は最後まで走る。走らせ先が落ちたら、止まったものとして終わらせる。
+   */
+  async alarm(): Promise<void> {
+    await this.ready;
+    const next = this.ctx.storage.sql
+      .exec<{ run_id: string }>("SELECT run_id FROM speak_queue WHERE started = 0 ORDER BY at LIMIT 1")
+      .toArray()[0];
+    if (!next) return;
+    const runId = next.run_id;
+    this.ctx.storage.sql.exec("UPDATE speak_queue SET started = 1 WHERE run_id = ?", runId);
+    console.log("[fudo] speak runner start", runId);
+    try {
+      const runner = this.ctx.exports.SpeakRunner!({ props: {} });
+      const response = await runner.fetch("https://speak-runner/run", { method: "POST", body: runId });
+      if (!response.ok) throw new Error(`runner_${response.status}`);
+    } catch (error) {
+      console.error("[fudo] speak runner failed", runId, error instanceof Error ? error.message.slice(0, 300) : "unknown");
+      this.finishLost(runId);
+    } finally {
+      this.ctx.storage.sql.exec("DELETE FROM speak_request WHERE run_id = ?", runId);
+      this.ctx.storage.sql.exec("DELETE FROM speak_queue WHERE run_id = ?", runId);
+      const more = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM speak_queue WHERE started = 0").one();
+      if ((more?.n ?? 0) > 0) await this.ctx.storage.setAlarm(Date.now());
+    }
   }
 
   /** 会話の保存の版。保存するたびに1つ進む。 */
@@ -165,6 +216,34 @@ export class SessionDO extends DurableObject {
         body.runId
       );
       return Response.json({ ok: true });
+    }
+    if (request.method === "POST" && url.pathname === "/speak-run/enqueue") {
+      // 走らせ先の入口がない環境（手元など）では受けない。呼び手がその場で走らせる。
+      if (!this.ctx.exports?.SpeakRunner) return Response.json({ ok: false });
+      const runId = url.searchParams.get("runId") ?? "";
+      const text = await request.text();
+      if (!runId || !text) return Response.json({ ok: false }, { status: 400 });
+      // SQLite の1行は 2MB まで。添付を含む依頼は 1M 文字ずつに分けて置く。
+      for (let seq = 0, at = 0; at < text.length; seq += 1, at += SPEAK_REQUEST_CHUNK) {
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO speak_request (run_id, seq, chunk) VALUES (?, ?, ?)",
+          runId,
+          seq,
+          text.slice(at, at + SPEAK_REQUEST_CHUNK)
+        );
+      }
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO speak_queue (run_id, at, started) VALUES (?, ?, 0)", runId, Date.now());
+      const alarm = await this.ctx.storage.getAlarm();
+      if (alarm === null) await this.ctx.storage.setAlarm(Date.now());
+      return Response.json({ ok: true });
+    }
+    if (request.method === "GET" && url.pathname === "/speak-run/request") {
+      const runId = url.searchParams.get("runId") ?? "";
+      const rows = this.ctx.storage.sql
+        .exec<{ chunk: string }>("SELECT chunk FROM speak_request WHERE run_id = ? ORDER BY seq", runId)
+        .toArray();
+      if (rows.length === 0) return new Response("not found", { status: 404 });
+      return new Response(rows.map((row) => row.chunk).join(""), { headers: { "content-type": "application/json" } });
     }
     if (request.method === "POST" && url.pathname === "/speak-run/append") {
       const body = (await request.json()) as { runId: string; event: SpeakStreamEvent };

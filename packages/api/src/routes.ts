@@ -5,6 +5,7 @@ import {
   domainRoute,
   gmailCredentials,
   parseSpeakAttachments,
+  type SpeakAttachment,
   productBrowserSession,
   resolveDailyTokenCap,
   type DomainRoute
@@ -58,6 +59,7 @@ import {
   beginTurn,
   commitSession,
   currentGeneration,
+  enqueueSpeakRun,
   finishSpeakRun,
   loadFullSession,
   readSpeakRun,
@@ -439,99 +441,17 @@ async function speak(
 
   const mine = await beginTurn(env);
   const committed = await loadFullSession(env);
-  const tokenCap = resolveDailyTokenCap(process.env);
-  const tokensToday = await loadTokensToday(env.DB, STUB_USER_ID);
   const runId = newSpeakRunId();
   const originThreadId = committed.activeThreadId;
   await startSpeakRun(env, { runId, threadId: originThreadId, generation: mine });
-
-  const work = (async () => {
-    let lastStatus = "考えています…";
-    const push = async (name: string, data: unknown) => {
-      if (name === "status" && data && typeof data === "object" && typeof (data as { text?: unknown }).text === "string") lastStatus = (data as { text: string }).text;
-      await appendSpeakEvent(env, runId, { name, data });
-    };
-    // 資料を何件も読むときなど、長く何も書かない間も生きていると分かるよう、状態を書き直す（SessionDO が止まった返答を見分ける）。
-    const heartbeat = setInterval(() => {
-      void push("status", { text: lastStatus }).catch(() => undefined);
-    }, SPEAK_HEARTBEAT_MS);
-    try {
-      await push("run", { runId, threadId: originThreadId });
-      await push("status", { text: "考えています…" });
-      await wait(gapMs);
-      if ((await currentGeneration(env)) !== mine) {
-        await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
-        await finishSpeakRun(env, runId, "interrupted");
-        return;
-      }
-      console.log("[fudo] speak run start", runId, parsed.attachments.length, Math.round(parsed.attachments.reduce((sum, item) => sum + item.dataBase64.length + (item.pages ?? []).reduce((pages, page) => pages + page.dataBase64.length, 0), 0) / 1024));
-      const draft = await draftSpeak(committed, textValue, Date.now(), undefined, parsed.attachments, {
-        tokensToday,
-        tokenCap
-      }, {
-        onStatus: (text) => {
-          void push("status", { text });
-        },
-        cliRunner: sandboxCliRunner(env, STUB_USER_ID),
-        agentHost: agentHostFor(env, STUB_USER_ID),
-        browserSession: productBrowserSessionFromWorker(env),
-        documentStore: domainDocumentStore(env),
-        onTool: (event) => {
-          void push("tool", event);
-          void push("status", { text: event.status === "running" ? event.label : "考えています…" });
-        }
-      });
-      if (draft.rejected) {
-        await push("done", {
-          interrupted: true,
-          view: await productView(env, committed, tokensToday),
-          reason: draft.rejected
-        });
-        await finishSpeakRun(env, runId, "interrupted");
-        return;
-      }
-      if ((await currentGeneration(env)) !== mine) {
-        await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
-        await finishSpeakRun(env, runId, "interrupted");
-        return;
-      }
-      // 返答の文は組み上がっているので、まとめて少ない回数で流す（1回の起動で DO へ出せる要求の数に上限がある）。
-      for (const text of tokenBatches(draft.tokens)) {
-        if ((await currentGeneration(env)) !== mine) {
-          await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
-          await finishSpeakRun(env, runId, "interrupted");
-          return;
-        }
-        await push("token", { text });
-      }
-      const latest = await loadFullSession(env);
-      const pin = originThreadId ?? draft.next.activeThreadId;
-      // ターンの間にほかが保存した記録（外の走らせ先の結果など）を、ターンを始めたときの状態で上書きしない。
-      const next = await commitSession(
-        env,
-        applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin, committed) : mergeCommit(committed, draft.next, latest), draft.sessionOps, Date.now()),
-        latest
-      );
-      const after = draft.tokensUsed > 0
-        ? await addTokens(env.DB, STUB_USER_ID, draft.tokensUsed)
-        : tokensToday;
-      await push("done", { interrupted: false, view: await productView(env, next, after) });
-      await finishSpeakRun(env, runId, "done");
-    } catch (error) {
-      console.error("[fudo] speak run failed", runId, error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : "unknown");
-      try {
-        await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
-      } catch {
-        // ignore
-      }
-      await finishSpeakRun(env, runId, "failed");
-    } finally {
-      clearInterval(heartbeat);
-    }
-  })();
-
-  if (ctx) ctx.waitUntil(work);
-  else void work;
+  const turn: SpeakTurnInput = { runId, text: textValue, attachments: parsed.attachments, generation: mine, originThreadId, gapMs };
+  // 返答は、画面との接続から切り離して SessionDO の予約実行で最後まで走らせる。スマホの画面を閉じても打ち切られない。
+  // 予約実行を使えない環境（手元など）では、これまでどおりこの要求の中で走らせる。
+  if (!(await enqueueSpeakRun(env, turn))) {
+    const work = runSpeakTurn(env, turn, committed);
+    if (ctx) ctx.waitUntil(work);
+    else void work;
+  }
 
   return speakLogSseResponse(
     runId,
@@ -539,6 +459,109 @@ async function speak(
     corsHeadersFor(request, env),
     Math.max(20, gapMs)
   );
+}
+
+export interface SpeakTurnInput {
+  runId: string;
+  text: string;
+  attachments: SpeakAttachment[];
+  /** 受け付けたときの世代。あとから送られた発話があれば、この返答は書き戻さない。 */
+  generation: number;
+  originThreadId: string | null;
+  gapMs: number;
+}
+
+/** 返答を1回走らせ、進み具合と結果を SessionDO の記録に書く。base がなければ、走り始めた時点のセッションを読む。 */
+export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Session): Promise<void> {
+  const { runId, originThreadId, gapMs } = input;
+  const textValue = input.text;
+  const mine = input.generation;
+  const parsed = { attachments: input.attachments };
+  const committed = base ?? await loadFullSession(env);
+  const tokenCap = resolveDailyTokenCap(process.env);
+  const tokensToday = await loadTokensToday(env.DB, STUB_USER_ID);
+  let lastStatus = "考えています…";
+  const push = async (name: string, data: unknown) => {
+    if (name === "status" && data && typeof data === "object" && typeof (data as { text?: unknown }).text === "string") lastStatus = (data as { text: string }).text;
+    await appendSpeakEvent(env, runId, { name, data });
+  };
+  // 資料を何件も読むときなど、長く何も書かない間も生きていると分かるよう、状態を書き直す（SessionDO が止まった返答を見分ける）。
+  const heartbeat = setInterval(() => {
+    void push("status", { text: lastStatus }).catch(() => undefined);
+  }, SPEAK_HEARTBEAT_MS);
+  try {
+    await push("run", { runId, threadId: originThreadId });
+    await push("status", { text: "考えています…" });
+    await wait(gapMs);
+    if ((await currentGeneration(env)) !== mine) {
+      await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
+      await finishSpeakRun(env, runId, "interrupted");
+      return;
+    }
+    console.log("[fudo] speak run start", runId, parsed.attachments.length, Math.round(parsed.attachments.reduce((sum, item) => sum + item.dataBase64.length + (item.pages ?? []).reduce((pages, page) => pages + page.dataBase64.length, 0), 0) / 1024));
+    const draft = await draftSpeak(committed, textValue, Date.now(), undefined, parsed.attachments, {
+      tokensToday,
+      tokenCap
+    }, {
+      onStatus: (text) => {
+        void push("status", { text });
+      },
+      cliRunner: sandboxCliRunner(env, STUB_USER_ID),
+      agentHost: agentHostFor(env, STUB_USER_ID),
+      browserSession: productBrowserSessionFromWorker(env),
+      documentStore: domainDocumentStore(env),
+      onTool: (event) => {
+        void push("tool", event);
+        void push("status", { text: event.status === "running" ? event.label : "考えています…" });
+      }
+    });
+    if (draft.rejected) {
+      await push("done", {
+        interrupted: true,
+        view: await productView(env, committed, tokensToday),
+        reason: draft.rejected
+      });
+      await finishSpeakRun(env, runId, "interrupted");
+      return;
+    }
+    if ((await currentGeneration(env)) !== mine) {
+      await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
+      await finishSpeakRun(env, runId, "interrupted");
+      return;
+    }
+    // 返答の文は組み上がっているので、まとめて少ない回数で流す（1回の起動で DO へ出せる要求の数に上限がある）。
+    for (const text of tokenBatches(draft.tokens)) {
+      if ((await currentGeneration(env)) !== mine) {
+        await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
+        await finishSpeakRun(env, runId, "interrupted");
+        return;
+      }
+      await push("token", { text });
+    }
+    const latest = await loadFullSession(env);
+    const pin = originThreadId ?? draft.next.activeThreadId;
+    // ターンの間にほかが保存した記録（外の走らせ先の結果など）を、ターンを始めたときの状態で上書きしない。
+    const next = await commitSession(
+      env,
+      applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin, committed) : mergeCommit(committed, draft.next, latest), draft.sessionOps, Date.now()),
+      latest
+    );
+    const after = draft.tokensUsed > 0
+      ? await addTokens(env.DB, STUB_USER_ID, draft.tokensUsed)
+      : tokensToday;
+    await push("done", { interrupted: false, view: await productView(env, next, after) });
+    await finishSpeakRun(env, runId, "done");
+  } catch (error) {
+    console.error("[fudo] speak run failed", runId, error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : "unknown");
+    try {
+      await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
+    } catch {
+      // ignore
+    }
+    await finishSpeakRun(env, runId, "failed");
+  } finally {
+    clearInterval(heartbeat);
+  }
 }
 
 async function browserHandoff(
