@@ -2,7 +2,10 @@
 import type { ChatContentPart } from "./chat";
 
 export const SPEAK_ATTACH_MAX_BYTES = 3 * 1024 * 1024;
-export const SPEAK_ATTACH_MAX_COUNT = 1;
+/** 1回に添付できる資料の数。同じ記録の資料を何枚か、違う記録の資料をまとめて、の両方に足りる数。 */
+export const SPEAK_ATTACH_MAX_COUNT = 8;
+/** 1回の添付の合計。Worker のメモリ（128MB）に Base64 とページ画像が載っても余るように抑える。 */
+export const SPEAK_ATTACH_MAX_TOTAL_BYTES = 12 * 1024 * 1024;
 /** PDF のうち画像にして観察へ回すページ数の上限。1 枚ものの資料は 1〜2 ページで、長い資料でも要点は冒頭にある。 */
 export const SPEAK_PDF_MAX_PAGES = 4;
 export const SPEAK_PAGE_MAX_BYTES = 1024 * 1024;
@@ -26,6 +29,8 @@ export interface SpeakAttachment {
   pageCount?: number;
   /** この資料から新しい記録を作る。既存の記録の資料として扱わない。どう作るかはパックが決める。 */
   newRecord?: boolean;
+  /** 利用者がどの記録の資料として添えたか（記録の id）。決めていなければ無い。どう使うかはパックが決める。 */
+  target?: string;
 }
 
 export type AttachParse =
@@ -39,6 +44,7 @@ export function parseSpeakAttachments(raw: unknown): AttachParse {
   if (!Array.isArray(raw)) return { ok: false, reason: "bad_payload" };
   if (raw.length > SPEAK_ATTACH_MAX_COUNT) return { ok: false, reason: "too_many" };
   const attachments: SpeakAttachment[] = [];
+  let total = 0;
   for (const item of raw) {
     if (!item || typeof item !== "object") return { ok: false, reason: "bad_payload" };
     const row = item as Record<string, unknown>;
@@ -46,18 +52,23 @@ export function parseSpeakAttachments(raw: unknown): AttachParse {
     const media = typeof row.media === "string" ? row.media : "";
     const dataBase64 = typeof row.dataBase64 === "string" ? row.dataBase64.replace(/\s/g, "") : "";
     const newRecord = row.newRecord === true ? { newRecord: true as const } : {};
+    const targetText = typeof row.target === "string" ? row.target.trim() : "";
+    if (targetText.length > 64) return { ok: false, reason: "bad_payload" };
+    const target = targetText ? { target: targetText } : {};
     if (!name || !dataBase64 || !MEDIA.has(media)) return { ok: false, reason: "bad_media" };
     const bytes = byteLengthOfBase64(dataBase64);
     if (bytes <= 0) return { ok: false, reason: "bad_payload" };
     if (bytes > SPEAK_ATTACH_MAX_BYTES) return { ok: false, reason: "too_large" };
+    total += bytes;
+    if (total > SPEAK_ATTACH_MAX_TOTAL_BYTES) return { ok: false, reason: "too_large" };
     if (media !== "application/pdf") {
       if (row.pages !== undefined || row.pageCount !== undefined) return { ok: false, reason: "bad_pages" };
-      attachments.push({ name, media: media as AttachMedia, dataBase64, ...newRecord });
+      attachments.push({ name, media: media as AttachMedia, dataBase64, ...newRecord, ...target });
       continue;
     }
     const pages = parsePages(row.pages, row.pageCount);
     if (!pages) return { ok: false, reason: "bad_pages" };
-    attachments.push({ name, media: "application/pdf", dataBase64, ...pages, ...newRecord });
+    attachments.push({ name, media: "application/pdf", dataBase64, ...pages, ...newRecord, ...target });
   }
   return { ok: true, attachments };
 }

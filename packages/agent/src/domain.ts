@@ -78,6 +78,8 @@ export interface DomainAttachment {
   docId: string;
   /** 利用者がこの資料から新しい記録を作るよう頼んだ。 */
   newRecord?: boolean;
+  /** 利用者がどの記録の資料として添えたか（記録の id）。 */
+  target?: string;
 }
 
 /** 殻が添付から取り出した本文。画像も PDF のページ画像も観察文にして渡す。 */
@@ -88,6 +90,10 @@ export interface DomainDocument {
   text: string;
   /** 利用者がこの資料から新しい記録を作るよう頼んだ。 */
   newRecord?: boolean;
+  /** 利用者がどの記録の資料として添えたか（記録の id）。 */
+  target?: string;
+  /** 同じ発話で一緒に添えた資料の docId（この資料を含む、添えた順）。同じ記録の資料がまとめて来たかを見分ける。 */
+  batch?: readonly string[];
 }
 
 /** パックがモデルに1回だけ問い合わせる口。応答の本文と消費トークンを返す。 */

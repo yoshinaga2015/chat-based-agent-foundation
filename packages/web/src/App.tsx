@@ -70,6 +70,8 @@ import {
   capabilityCatalog,
   MCP_FREE_BEARER_HINT,
   SPEAK_ATTACH_MAX_BYTES,
+  SPEAK_ATTACH_MAX_COUNT,
+  SPEAK_ATTACH_MAX_TOTAL_BYTES,
   type ActivityKind,
   type CapabilityGapId,
   type McpBearerHint,
@@ -165,12 +167,12 @@ import {
   type WorkflowView
 } from "./types";
 
-const ATTACH_HINT = "PDF / PNG / JPEG、1件、3MBまで";
+const ATTACH_HINT = `PDF / PNG / JPEG、${SPEAK_ATTACH_MAX_COUNT}件まで、1件3MB・合計12MBまで`;
 const CARD_DRAG = "application/x-fudo-card";
 
 type QueuedSpeak = {
   text: string;
-  attach: SpeakAttachPayload | null;
+  attachments: SpeakAttachPayload[];
 };
 
 export function App() {
@@ -209,7 +211,7 @@ export function App() {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [live, setLive] = useState("");
-  const [attach, setAttach] = useState<SpeakAttachPayload | null>(null);
+  const [attachments, setAttachments] = useState<SpeakAttachPayload[]>([]);
   const [tools, setTools] = useState<ToolProgress[]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [speakQueue, setSpeakQueue] = useState<QueuedSpeak | null>(null);
@@ -401,9 +403,9 @@ export function App() {
     await attachSpeakStream(response, threadId, mine);
   }
 
-  async function send(text: string, payload: SpeakAttachPayload | null) {
+  async function send(text: string, payloads: SpeakAttachPayload[]) {
     const utterance = text.trim();
-    if (!utterance && !payload) return;
+    if (!utterance && payloads.length === 0) return;
     if (utterance.length > 20_000) {
       setError("メッセージは 20,000 文字以内で入力してください");
       return;
@@ -418,7 +420,7 @@ export function App() {
     speakThreadIdRef.current = originThreadId;
     setError("");
     setDraft("");
-    setAttach(null);
+    setAttachments([]);
     setSpeakQueue(null);
     patchSpeakThread(originThreadId, () => startSpeakProgress());
     setPane("chat");
@@ -429,13 +431,13 @@ export function App() {
       const line: ThreadLine = {
         role: "user",
         text: utterance || "（添付のみ）",
-        ...(payload ? { attachments: [{ name: payload.name, media: payload.media }] } : {})
+        ...(payloads.length > 0 ? { attachments: payloads.map((payload) => ({ name: payload.name, media: payload.media })) } : {})
       };
       return { ...current, lines: [...current.lines, line] };
     });
     let response: Response;
     try {
-      response = await openSpeak(utterance, payload ? [payload] : [], { signal: abort.signal });
+      response = await openSpeak(utterance, payloads, { signal: abort.signal });
     } catch {
       if (mine !== speakGen.current) return;
       clearSpeakThread(originThreadId);
@@ -459,23 +461,26 @@ export function App() {
     // ワークスペースのボタンからチャットへ頼む。file があれば資料として添えて送る。
     // newRecord は「この資料から新しい記録を作る」。既存の記録の資料にはしない。
     const onSpeak = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: unknown; file?: unknown; newRecord?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ text?: unknown; file?: unknown; files?: unknown; newRecord?: unknown; target?: unknown }>).detail;
       const text = detail && typeof detail.text === "string" ? detail.text : "";
-      const file = detail && detail.file instanceof File ? detail.file : null;
-      if (!file) {
-        if (text.trim()) void sendRef.current(text, null);
+      const files = [
+        ...(detail && Array.isArray(detail.files) ? detail.files.filter((item): item is File => item instanceof File) : []),
+        ...(detail && detail.file instanceof File ? [detail.file] : [])
+      ];
+      if (files.length === 0) {
+        if (text.trim()) void sendRef.current(text, []);
         return;
       }
-      if (file.size > SPEAK_ATTACH_MAX_BYTES) {
-        setError(`ファイルサイズが上限を超えています（${ATTACH_HINT}）`);
-        return;
-      }
-      void fileToSpeakAttach(file).then((read) => {
+      const hints = {
+        ...(detail.newRecord === true ? { newRecord: true } : {}),
+        ...(typeof detail.target === "string" && detail.target ? { target: detail.target } : {})
+      };
+      void readSpeakFiles(files, []).then((read) => {
         if (!read.ok) {
-          setError(attachReadError(read.reason));
+          setError(read.error);
           return;
         }
-        void sendRef.current(text, detail.newRecord === true ? { ...read.payload, newRecord: true } : read.payload);
+        void sendRef.current(text, read.payloads.map((payload) => ({ ...payload, ...hints })));
       });
     };
     window.addEventListener("fudo-speak", onSpeak);
@@ -525,8 +530,8 @@ export function App() {
 
   function enqueueOrSend() {
     const utterance = draft.trim();
-    if (!utterance && !attach) {
-      if (speakQueue) void send(speakQueue.text, speakQueue.attach);
+    if (!utterance && attachments.length === 0) {
+      if (speakQueue) void send(speakQueue.text, speakQueue.attachments);
       return;
     }
     if (utterance.length > 20_000) {
@@ -534,13 +539,13 @@ export function App() {
       return;
     }
     if (speaking) {
-      setSpeakQueue({ text: utterance, attach });
+      setSpeakQueue({ text: utterance, attachments });
       setDraft("");
-      setAttach(null);
+      setAttachments([]);
       setError("");
       return;
     }
-    void send(utterance, attach);
+    void send(utterance, attachments);
   }
 
   async function stopSpeaking() {
@@ -643,8 +648,8 @@ export function App() {
       <ElementCommentLayer
         onSend={(text) => {
           // 応答の途中なら、入力欄から送るときと同じく次に送る分として待たせる。
-          if (speaking) setSpeakQueue({ text, attach: null });
-          else void send(text, null);
+          if (speaking) setSpeakQueue({ text, attachments: [] });
+          else void send(text, []);
         }}
       />
       <ShortcutKeys
@@ -748,7 +753,7 @@ export function App() {
             draft={draft}
             error={error}
             onDismissError={() => setError("")}
-            attach={attach}
+            attachments={attachments}
             speakQueue={speakQueue}
             last={view.last}
             focusNonce={composerFocusNonce}
@@ -774,7 +779,7 @@ export function App() {
             }}
             onSendNow={() => {
               if (!speakQueue) return;
-              void send(speakQueue.text, speakQueue.attach);
+              void send(speakQueue.text, speakQueue.attachments);
             }}
             onClearQueue={() => setSpeakQueue(null)}
             onDismissNotice={() => {
@@ -785,16 +790,16 @@ export function App() {
               const skipContinue = decision === "approve" && (view.pendingDelete !== null || view.pendingMcp !== null || view.pendingWorkflow !== null || view.pendingHeld === true);
               void postJson("/api/plan", { decision, threadId: view.activeThreadId }).then((next) => {
                 setView(next);
-                if (decision === "approve" && !skipContinue) void send("続けて。", null);
+                if (decision === "approve" && !skipContinue) void send("続けて。", []);
               });
             }}
             onPick={(text) => {
-              void send(text, null);
+              void send(text, []);
             }}
             onCardAction={(item) => {
               const request = cardActionRequest(item);
               if (!request) {
-                void send(pickSelectionText(item), null);
+                void send(pickSelectionText(item), []);
                 return;
               }
               void runCardAction(request).then((result) => {
@@ -812,7 +817,7 @@ export function App() {
             }}
             onFormCommit={(values, speakSummary, path) => {
               if (speakSummary) {
-                void send(`前提を更新します。${speakSummary}`, null);
+                void send(`前提を更新します。${speakSummary}`, []);
                 return;
               }
               // パックの経路へ直接送る。登録したワークスペースが許した経路だけ。
@@ -829,24 +834,16 @@ export function App() {
             onBrowserHandoffType={async (value) => {
               await postBrowserHandoffType(value);
             }}
-            onAttach={async (file) => {
-              if (!file) {
-                setAttach(null);
-                return;
-              }
-              if (file.size > SPEAK_ATTACH_MAX_BYTES) {
-                setError(`ファイルサイズが上限を超えています（${ATTACH_HINT}）`);
-                return;
-              }
-              const read = await fileToSpeakAttach(file);
+            onAttach={async (files) => {
+              const read = await readSpeakFiles(files, attachments);
               if (!read.ok) {
-                setError(attachReadError(read.reason));
+                setError(read.error);
                 return;
               }
               setError("");
-              setAttach(read.payload);
+              setAttachments((current) => [...current, ...read.payloads]);
             }}
-            onClearAttach={() => setAttach(null)}
+            onRemoveAttach={(index) => setAttachments((current) => current.filter((_, at) => at !== index))}
           />
         ) : pane === "workspace" && registeredWorkspace() ? (
           <WorkspaceFrame target={workspaceTarget} />
@@ -909,11 +906,34 @@ function storedWidth(): number {
 
 function speakError(reason: string | undefined): string {
   if (reason === "too_long" || reason === "message_too_long") return "メッセージは 20,000 文字以内で入力してください";
-  if (reason === "too_many") return `添付できるファイルは1件までです（${ATTACH_HINT}）`;
+  if (reason === "too_many") return `添付できるファイルは${SPEAK_ATTACH_MAX_COUNT}件までです（${ATTACH_HINT}）`;
   if (reason === "too_large") return `ファイルサイズが上限を超えています（${ATTACH_HINT}）`;
   if (reason === "bad_media" || reason === "bad_payload") return `対応していないファイル形式です（${ATTACH_HINT}）`;
   if (reason === "bad_pages") return "PDF のページ画像を受け付けられませんでした。添付し直してください";
   return "";
+}
+
+/** 選んだファイルを添付の形にする。件数と大きさの上限は、すでに添えた分と合わせて見る。 */
+async function readSpeakFiles(
+  files: readonly File[],
+  current: readonly SpeakAttachPayload[]
+): Promise<{ ok: true; payloads: SpeakAttachPayload[] } | { ok: false; error: string }> {
+  if (current.length + files.length > SPEAK_ATTACH_MAX_COUNT) {
+    return { ok: false, error: `添付できるファイルは${SPEAK_ATTACH_MAX_COUNT}件までです（${ATTACH_HINT}）` };
+  }
+  const already = current.reduce((sum, item) => sum + Math.floor((item.dataBase64.length * 3) / 4), 0);
+  const adding = files.reduce((sum, file) => sum + file.size, 0);
+  const tooLarge = files.find((file) => file.size > SPEAK_ATTACH_MAX_BYTES);
+  if (tooLarge || already + adding > SPEAK_ATTACH_MAX_TOTAL_BYTES) {
+    return { ok: false, error: `${tooLarge ? `${tooLarge.name} の` : "合計の"}ファイルサイズが上限を超えています（${ATTACH_HINT}）` };
+  }
+  const payloads: SpeakAttachPayload[] = [];
+  for (const file of files) {
+    const read = await fileToSpeakAttach(file);
+    if (!read.ok) return { ok: false, error: `${file.name}: ${attachReadError(read.reason)}` };
+    payloads.push(read.payload);
+  }
+  return { ok: true, payloads };
 }
 
 function attachReadError(reason: "bad_media" | "pdf_unreadable" | "pdf_page_too_large"): string {
@@ -1286,7 +1306,7 @@ function ChatPane(props: {
   draft: string;
   error: string;
   onDismissError: () => void;
-  attach: SpeakAttachPayload | null;
+  attachments: SpeakAttachPayload[];
   speakQueue: QueuedSpeak | null;
   last: ProductView["last"];
   focusNonce: number;
@@ -1313,8 +1333,8 @@ function ChatPane(props: {
   ) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
   onBrowserHandoffComplete: (outcome?: "done" | "failed") => void;
   onBrowserHandoffType: (text: string) => Promise<void>;
-  onAttach: (file: File | null) => void | Promise<void>;
-  onClearAttach: () => void;
+  onAttach: (files: File[]) => void | Promise<void>;
+  onRemoveAttach: (index: number) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1379,8 +1399,7 @@ function ChatPane(props: {
       enabled={!props.speaking && !props.tokenCapReached}
       className="flex w-full flex-1 flex-col gap-3 overflow-hidden py-5"
       onFiles={(files) => {
-        const file = files[0] ?? null;
-        void props.onAttach(file);
+        void props.onAttach([...files]);
       }}
     >
       <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-auto">
@@ -1478,8 +1497,8 @@ function ChatPane(props: {
           <LayerCard className="flex flex-wrap items-center gap-2 rounded-lg p-3">
             <div className="min-w-0 flex-1 truncate">
               <Text size="sm" as="span">
-                {props.speakQueue.attach
-                  ? `${props.speakQueue.text || "（添付のみ）"} · ${props.speakQueue.attach.name}`
+                {props.speakQueue.attachments.length > 0
+                  ? `${props.speakQueue.text || "（添付のみ）"} · ${props.speakQueue.attachments.map((item) => item.name).join("、")}`
                   : props.speakQueue.text}
               </Text>
             </div>
@@ -1487,32 +1506,39 @@ function ChatPane(props: {
             <Button size="sm" variant="ghost" type="button" onClick={props.onClearQueue}>取り消す</Button>
           </LayerCard>
         ) : null}
-        {props.attach ? (
-          <div className="flex flex-wrap items-center gap-2 px-1">
-            <Text size="sm" as="span">{props.attach.name}</Text>
-            {props.attach.pages && props.attach.pageCount && props.attach.pageCount > props.attach.pages.length ? (
-              <Text variant="secondary" size="sm" as="span">
-                {`先頭 ${props.attach.pages.length} / ${props.attach.pageCount} ページ`}
-              </Text>
-            ) : null}
+        {props.attachments.length > 0 ? (
+          <ul className="flex flex-col gap-1 px-1" aria-label="添付する資料">
+            {props.attachments.map((item, index) => (
+              <li key={`${item.name}-${index}`} className="flex flex-wrap items-center gap-2">
+                <Text size="sm" as="span">{item.name}</Text>
+                {item.pages && item.pageCount && item.pageCount > item.pages.length ? (
+                  <Text variant="secondary" size="sm" as="span">
+                    {`先頭 ${item.pages.length} / ${item.pageCount} ページ`}
+                  </Text>
+                ) : null}
+                <Button size="sm" variant="ghost" type="button" aria-label={`${item.name} を外す`} onClick={() => props.onRemoveAttach(index)}>外す</Button>
+              </li>
+            ))}
             {props.modelChoices.find((choice) => choice.id === props.model)?.images === false ? (
-              <Text variant="secondary" size="sm" as="span" role="status">
-                Vision 非対応
-              </Text>
+              <li>
+                <Text variant="secondary" size="sm" as="span" role="status">
+                  Vision 非対応
+                </Text>
+              </li>
             ) : null}
-            <Button size="sm" variant="ghost" type="button" onClick={props.onClearAttach}>外す</Button>
-          </div>
+          </ul>
         ) : null}
         <input
           ref={fileRef}
           type="file"
           accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+          multiple
           className="hidden"
           tabIndex={-1}
           onChange={(event) => {
-            const file = event.currentTarget.files?.[0] ?? null;
-            void props.onAttach(file);
+            const files = [...(event.currentTarget.files ?? [])];
             event.currentTarget.value = "";
+            if (files.length > 0) void props.onAttach(files);
           }}
         />
         {props.error ? (
@@ -1571,7 +1597,7 @@ function ChatPane(props: {
               type="button"
               aria-label="送る"
               className="self-center"
-              disabled={!props.draft.trim() && !props.attach && !props.speakQueue}
+              disabled={!props.draft.trim() && props.attachments.length === 0 && !props.speakQueue}
               onClick={props.onSend}
             >
               <PaperPlaneTiltIcon size={16} aria-hidden />

@@ -559,7 +559,7 @@ async function draftSpeakMounted(
   const documents = attachments.map((attachment) => ({ attachment, docId: crypto.randomUUID() }));
   if (pack.attach) {
     for (const { attachment, docId } of documents) {
-      const desk = pack.attach(withFiles.desk, { bytes: decodeAttachment(attachment), media: attachment.media, name: attachment.name, docId, ...(attachment.newRecord ? { newRecord: true } : {}) }, now);
+      const desk = pack.attach(withFiles.desk, { bytes: decodeAttachment(attachment), media: attachment.media, name: attachment.name, docId, ...(attachment.newRecord ? { newRecord: true } : {}), ...(attachment.target ? { target: attachment.target } : {}) }, now);
       // 台帳メタは残すが、受付時の UNREAD バナーはチャット添付では出さない（本文はこのあと読む）
       withFiles = { ...withFiles, desk: withoutNotice(desk) };
     }
@@ -645,10 +645,10 @@ async function draftSpeakMounted(
     const history = activeHistory(withFiles);
     const tools: ToolProgress[] = [];
     const config = loadChatConfig(process.env, model);
-    const vision = config ? await describeSpeakAttachments(config, attachments) : { text: null, tokens: 0 };
+    const vision = config ? await describeSpeakAttachments(config, attachments) : { text: null, tokens: 0, each: [] };
     tokensUsed += vision.tokens;
     const reading = config
-      ? await readAttachedDocuments(withFiles.desk, documents, vision.text, config, now, adapters.documentStore)
+      ? await readAttachedDocuments(withFiles.desk, documents, vision.each, config, now, adapters.documentStore)
       : { desk: withFiles.desk, notes: [], tokens: 0, ui: [] };
     tokensUsed += reading.tokens;
     withFiles = { ...withFiles, desk: reading.desk };

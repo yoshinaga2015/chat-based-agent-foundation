@@ -27,11 +27,14 @@ export interface DocumentReading {
   ui: UiPart[];
 }
 
-/** observation は画像と PDF のページ画像をまとめて観察した文。添付は 1 件に限っている。 */
+/**
+ * observations は添付ごとの観察文（documents と同じ並び）。資料は1件ずつ、その資料の観察文だけで読む。
+ * 一緒に添えた資料の docId（batch）も渡し、同じ記録の資料がまとめて来たかをパックが見分けられるようにする。
+ */
 export async function readAttachedDocuments(
   desk: Desk,
   documents: readonly AttachedDocument[],
-  observation: string | null,
+  observations: readonly (string | null)[],
   config: ChatConfig,
   now: number,
   store: DocumentStore | undefined
@@ -42,14 +45,24 @@ export async function readAttachedDocuments(
   const notes: string[] = [];
   const ui: UiPart[] = [];
   let tokens = 0;
-  for (const { attachment, docId } of documents) {
+  const batch = documents.map((row) => row.docId);
+  for (const [index, { attachment, docId }] of documents.entries()) {
+    const observation = observations[index] ?? null;
     if (!observation) {
       notes.push(`【添付: ${attachment.name}】中身を観察できず、台帳には何も載せていない。中身を推測しない。`);
       continue;
     }
     const read = await pack.readDocument(
       current.domain,
-      { docId, name: attachment.name, media: attachment.media, text: observation, ...(attachment.newRecord ? { newRecord: true } : {}) },
+      {
+        docId,
+        name: attachment.name,
+        media: attachment.media,
+        text: observation,
+        ...(attachment.newRecord ? { newRecord: true } : {}),
+        ...(attachment.target ? { target: attachment.target } : {}),
+        ...(batch.length > 1 ? { batch } : {})
+      },
       domainComplete(config),
       now
     );

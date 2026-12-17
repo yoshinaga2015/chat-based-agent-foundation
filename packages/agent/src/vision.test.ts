@@ -16,7 +16,8 @@ describe("画像観察", () => {
         return { choices: [{ message: { content: "白い壁に価格表がある。" } }], usage: { prompt_tokens: 100, completion_tokens: 20 } };
       })
     }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }]);
-    expect(out.text).toBe("【添付画像の観察】\n白い壁に価格表がある。");
+    expect(out.text).toBe("【添付画像 a.png の観察】\n白い壁に価格表がある。");
+    expect(out.each).toEqual(["【添付画像 a.png の観察】\n白い壁に価格表がある。"]);
     expect(out.tokens).toBe(120);
     expect(JSON.stringify(sent)).toContain("data:image/png;base64,qq==");
     expect(JSON.stringify(sent)).not.toContain("enable_thinking");
@@ -82,6 +83,6 @@ describe("画像観察", () => {
       ai: ai(async () => {
         throw new Error("called");
       })
-    }, [{ name: "a.pdf", media: "application/pdf", dataBase64: "AAAA" }])).resolves.toEqual({ text: null, tokens: 0 });
+    }, [{ name: "a.pdf", media: "application/pdf", dataBase64: "AAAA" }])).resolves.toEqual({ text: null, tokens: 0, each: [null] });
   });
 });

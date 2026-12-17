@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSpeakAttachments, userContentWithAttachments } from "./attach";
+import { SPEAK_ATTACH_MAX_BYTES, SPEAK_ATTACH_MAX_COUNT, SPEAK_ATTACH_MAX_TOTAL_BYTES, parseSpeakAttachments, userContentWithAttachments } from "./attach";
 
 describe("チャット添付", () => {
   it("空は通す", () => {
@@ -14,12 +14,25 @@ describe("チャット添付", () => {
     expect(parsed.attachments[0]?.name).toBe("a.jpg");
   });
 
-  it("枚数超過は拒む", () => {
+  it("上限までの枚数は受け、超えたら拒む", () => {
     const dataBase64 = "AAAA";
-    expect(parseSpeakAttachments([
-      { name: "a.png", media: "image/png", dataBase64 },
-      { name: "b.png", media: "image/png", dataBase64 }
-    ])).toEqual({ ok: false, reason: "too_many" });
+    const files = (count: number) => Array.from({ length: count }, (_, index) => ({ name: `${index}.png`, media: "image/png", dataBase64 }));
+    const ok = parseSpeakAttachments(files(SPEAK_ATTACH_MAX_COUNT));
+    expect(ok.ok && ok.attachments).toHaveLength(SPEAK_ATTACH_MAX_COUNT);
+    expect(parseSpeakAttachments(files(SPEAK_ATTACH_MAX_COUNT + 1))).toEqual({ ok: false, reason: "too_many" });
+  });
+
+  it("1件ずつは上限内でも、合計が上限を超えたら拒む", () => {
+    const big = "A".repeat(Math.floor((SPEAK_ATTACH_MAX_BYTES * 4) / 3 / 4) * 4);
+    const files = Array.from({ length: Math.ceil(SPEAK_ATTACH_MAX_TOTAL_BYTES / SPEAK_ATTACH_MAX_BYTES) + 1 }, (_, index) => ({ name: `${index}.png`, media: "image/png", dataBase64: big }));
+    expect(parseSpeakAttachments(files)).toEqual({ ok: false, reason: "too_large" });
+  });
+
+  it("どの記録の資料として添えたか（target）を受け取る", () => {
+    expect(parseSpeakAttachments([{ name: "a.png", media: "image/png", dataBase64: "AAAA", target: " p2 " }])).toEqual({
+      ok: true,
+      attachments: [{ name: "a.png", media: "image/png", dataBase64: "AAAA", target: "p2" }]
+    });
   });
 
   it("PDF はページ画像と総ページ数を添えて受理する", () => {
