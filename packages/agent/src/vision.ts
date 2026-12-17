@@ -19,12 +19,14 @@ const OBSERVE_MAX_TOKENS = 2048;
 /** PDF はページごとに観察する。4 ページを 1 回に詰めると Workers AI が 3046（Request timeout）で落ちる。 */
 export async function describeSpeakAttachments(
   config: ChatConfig,
-  attachments: readonly SpeakAttachment[]
+  attachments: readonly SpeakAttachment[],
+  onAttachment?: (index: number) => void
 ): Promise<VisionDescribe> {
   const parts: string[] = [];
   const each: (string | null)[] = [];
   let tokens = 0;
-  for (const attachment of attachments) {
+  for (const [index, attachment] of attachments.entries()) {
+    onAttachment?.(index);
     if (attachment.media === "image/png" || attachment.media === "image/jpeg") {
       const seen = await observe(config, `data:${attachment.media};base64,${attachment.dataBase64}`);
       tokens += seen.tokens;

@@ -73,7 +73,7 @@ import { documentsRoute } from "./documents-route";
 import { domainDocumentStore } from "./documents";
 import { jobResultOf, settlePackJob } from "session";
 import { advanceJobs } from "./jobRunners";
-import { PACK_JOB_RESULT_PATH } from "./constants";
+import { SPEAK_HEARTBEAT_MS, PACK_JOB_RESULT_PATH } from "./constants";
 
 export { sseFrame };
 
@@ -446,9 +446,15 @@ async function speak(
   await startSpeakRun(env, { runId, threadId: originThreadId, generation: mine });
 
   const work = (async () => {
+    let lastStatus = "考えています…";
     const push = async (name: string, data: unknown) => {
+      if (name === "status" && data && typeof data === "object" && typeof (data as { text?: unknown }).text === "string") lastStatus = (data as { text: string }).text;
       await appendSpeakEvent(env, runId, { name, data });
     };
+    // 資料を何件も読むときなど、長く何も書かない間も生きていると分かるよう、状態を書き直す（SessionDO が止まった返答を見分ける）。
+    const heartbeat = setInterval(() => {
+      void push("status", { text: lastStatus }).catch(() => undefined);
+    }, SPEAK_HEARTBEAT_MS);
     try {
       await push("run", { runId, threadId: originThreadId });
       await push("status", { text: "考えています…" });
@@ -458,10 +464,14 @@ async function speak(
         await finishSpeakRun(env, runId, "interrupted");
         return;
       }
+      console.log("[fudo] speak run start", runId, parsed.attachments.length, Math.round(parsed.attachments.reduce((sum, item) => sum + item.dataBase64.length + (item.pages ?? []).reduce((pages, page) => pages + page.dataBase64.length, 0), 0) / 1024));
       const draft = await draftSpeak(committed, textValue, Date.now(), undefined, parsed.attachments, {
         tokensToday,
         tokenCap
       }, {
+        onStatus: (text) => {
+          void push("status", { text });
+        },
         cliRunner: sandboxCliRunner(env, STUB_USER_ID),
         agentHost: agentHostFor(env, STUB_USER_ID),
         browserSession: productBrowserSessionFromWorker(env),
@@ -506,13 +516,16 @@ async function speak(
         : tokensToday;
       await push("done", { interrupted: false, view: await productView(env, next, after) });
       await finishSpeakRun(env, runId, "done");
-    } catch {
+    } catch (error) {
+      console.error("[fudo] speak run failed", runId, error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : "unknown");
       try {
         await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
       } catch {
         // ignore
       }
       await finishSpeakRun(env, runId, "failed");
+    } finally {
+      clearInterval(heartbeat);
     }
   })();
 
@@ -560,9 +573,15 @@ async function browserHandoff(
   await startSpeakRun(env, { runId, threadId: originThreadId, generation: mine });
 
   const work = (async () => {
+    let lastStatus = "考えています…";
     const push = async (name: string, data: unknown) => {
+      if (name === "status" && data && typeof data === "object" && typeof (data as { text?: unknown }).text === "string") lastStatus = (data as { text: string }).text;
       await appendSpeakEvent(env, runId, { name, data });
     };
+    // 資料を何件も読むときなど、長く何も書かない間も生きていると分かるよう、状態を書き直す（SessionDO が止まった返答を見分ける）。
+    const heartbeat = setInterval(() => {
+      void push("status", { text: lastStatus }).catch(() => undefined);
+    }, SPEAK_HEARTBEAT_MS);
     try {
       await push("run", { runId, threadId: originThreadId });
       await push("status", { text: "考えています…" });
@@ -614,13 +633,16 @@ async function browserHandoff(
         : tokensToday;
       await push("done", { interrupted: false, view: await productView(env, next, after) });
       await finishSpeakRun(env, runId, "done");
-    } catch {
+    } catch (error) {
+      console.error("[fudo] speak run failed", runId, error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : "unknown");
       try {
         await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
       } catch {
         // ignore
       }
       await finishSpeakRun(env, runId, "failed");
+    } finally {
+      clearInterval(heartbeat);
     }
   })();
 

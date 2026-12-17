@@ -37,7 +37,8 @@ export async function readAttachedDocuments(
   observations: readonly (string | null)[],
   config: ChatConfig,
   now: number,
-  store: DocumentStore | undefined
+  store: DocumentStore | undefined,
+  onDocument?: (index: number) => void
 ): Promise<DocumentReading> {
   const pack = domainPack();
   if (!pack.readDocument) return { desk, notes: [], tokens: 0, ui: [] };
@@ -48,6 +49,7 @@ export async function readAttachedDocuments(
   const batch = documents.map((row) => row.docId);
   for (const [index, { attachment, docId }] of documents.entries()) {
     const observation = observations[index] ?? null;
+    onDocument?.(index);
     if (!observation) {
       notes.push(`【添付: ${attachment.name}】中身を観察できず、台帳には何も載せていない。中身を推測しない。`);
       continue;

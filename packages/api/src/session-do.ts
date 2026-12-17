@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { IF_REVISION_HEADER, REVISION_HEADER, STUB_USER_ID } from "./constants";
+import { IF_REVISION_HEADER, REVISION_HEADER, SPEAK_RUN_STALE_MS, STUB_USER_ID } from "./constants";
 import { loadLedger, writeLedgerSlice, type LedgerSlice } from "./d1";
 import {
   createSession,
@@ -60,6 +60,26 @@ export class SessionDO extends DurableObject {
     const run = this.queue.then(fn, fn);
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * 走っているはずの返答が、長く何も書かなくなったら止まったとみなす。
+   * Worker が途中で落ちると（CPU の上限、接続が切れたあとの待ち時間の上限など）、終わりの印が書かれず、
+   * 画面は「考えています…」のまま、定期実行も「返答の途中」として回らなくなるため。
+   * 走っている間は、返答の側が少なくとも1分おきに状態を書く（SPEAK_HEARTBEAT_MS）。
+   */
+  private expireStaleRun(runId: string): void {
+    const row = this.ctx.storage.sql
+      .exec<{ status: string; events: string; updated_at: number }>("SELECT status, events, updated_at FROM speak_run WHERE run_id = ?", runId)
+      .toArray()[0];
+    if (!row || row.status !== "running" || Date.now() - row.updated_at < SPEAK_RUN_STALE_MS) return;
+    const events = JSON.parse(row.events) as SpeakStreamEvent[];
+    events.push({ name: "status", data: { text: "返答が途中で止まりました。もう一度送ってください" } });
+    events.push({ name: "done", data: { interrupted: true, view: null, reason: "lost" } });
+    this.ctx.storage.sql.exec("UPDATE speak_run SET status = 'failed', events = ?, updated_at = ? WHERE run_id = ?", JSON.stringify(events), Date.now(), runId);
+    console.error("[fudo] speak run lost", runId, Math.round((Date.now() - row.updated_at) / 1000));
+    const active = this.ctx.storage.sql.exec<{ run_id: string | null }>("SELECT run_id FROM speak_active WHERE id = 1").toArray()[0];
+    if (active?.run_id === runId) this.ctx.storage.sql.exec("UPDATE speak_active SET run_id = NULL WHERE id = 1");
   }
 
   /** 会話の保存の版。保存するたびに1つ進む。 */
@@ -186,6 +206,7 @@ export class SessionDO extends DurableObject {
     }
     if (request.method === "GET" && url.pathname === "/speak-run/read") {
       const runId = url.searchParams.get("runId") ?? "";
+      this.expireStaleRun(runId);
       const after = Number(url.searchParams.get("after") ?? "0");
       const row = this.ctx.storage.sql
         .exec<{ status: string; events: string }>(
@@ -206,6 +227,7 @@ export class SessionDO extends DurableObject {
         .exec<{ run_id: string | null }>("SELECT run_id FROM speak_active WHERE id = 1")
         .toArray()[0];
       if (!active?.run_id) return Response.json({ active: null });
+      this.expireStaleRun(active.run_id);
       const row = this.ctx.storage.sql
         .exec<{ thread_id: string | null; status: string }>(
           "SELECT thread_id, status FROM speak_run WHERE run_id = ?",

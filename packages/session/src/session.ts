@@ -507,6 +507,8 @@ export type SpeakAdapters = {
   onTool?: (event: ToolProgress) => void;
   /** 公開資料の原本の置き場。未指定なら原本は預からない。 */
   documentStore?: DocumentStore;
+  /** 進み具合の文（「資料を見ています（1/3）」など）。ツールを呼ぶ前の長い段で、画面に出す。 */
+  onStatus?: (text: string) => void;
 };
 
 /** 表示中スレッドの承認枠だけでターンを回す。他スレッドの承認待ち・引き継ぎに塞がれない。 */
@@ -645,10 +647,15 @@ async function draftSpeakMounted(
     const history = activeHistory(withFiles);
     const tools: ToolProgress[] = [];
     const config = loadChatConfig(process.env, model);
-    const vision = config ? await describeSpeakAttachments(config, attachments) : { text: null, tokens: 0, each: [] };
+    if (attachments.length > 0) adapters.onStatus?.(attachments.length > 1 ? `資料を見ています（${attachments.length}件）` : "資料を見ています");
+    const vision = config
+      ? await describeSpeakAttachments(config, attachments, (index) => adapters.onStatus?.(attachments.length > 1 ? `資料を見ています（${index + 1}/${attachments.length}）` : "資料を見ています"))
+      : { text: null, tokens: 0, each: [] };
     tokensUsed += vision.tokens;
     const reading = config
-      ? await readAttachedDocuments(withFiles.desk, documents, vision.each, config, now, adapters.documentStore)
+      ? await readAttachedDocuments(withFiles.desk, documents, vision.each, config, now, adapters.documentStore, (index) => {
+          adapters.onStatus?.(documents.length > 1 ? `資料を読み取っています（${index + 1}/${documents.length}）` : "資料を読み取っています");
+        })
       : { desk: withFiles.desk, notes: [], tokens: 0, ui: [] };
     tokensUsed += reading.tokens;
     withFiles = { ...withFiles, desk: reading.desk };
