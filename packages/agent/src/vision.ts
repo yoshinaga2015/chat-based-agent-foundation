@@ -6,6 +6,8 @@ import type { SpeakAttachment } from "./attach";
 export type VisionDescribe = {
   text: string | null;
   tokens: number;
+  /** 添付ごとの観察文（添付と同じ並び）。資料を1件ずつ読むときに、ほかの添付の中身を混ぜないため。 */
+  each: (string | null)[];
 };
 
 const OBSERVE_PROMPT =
@@ -20,16 +22,22 @@ export async function describeSpeakAttachments(
   attachments: readonly SpeakAttachment[]
 ): Promise<VisionDescribe> {
   const parts: string[] = [];
+  const each: (string | null)[] = [];
   let tokens = 0;
   for (const attachment of attachments) {
     if (attachment.media === "image/png" || attachment.media === "image/jpeg") {
       const seen = await observe(config, `data:${attachment.media};base64,${attachment.dataBase64}`);
       tokens += seen.tokens;
-      if (seen.text) parts.push(`【添付画像の観察】\n${seen.text}`);
+      const part = seen.text ? `【添付画像 ${attachment.name} の観察】\n${seen.text}` : null;
+      each.push(part);
+      if (part) parts.push(part);
       continue;
     }
     const pages = attachment.pages ?? [];
-    if (pages.length === 0) continue;
+    if (pages.length === 0) {
+      each.push(null);
+      continue;
+    }
     const results = await Promise.allSettled(pages.map((page) => observe(config, `data:${page.media};base64,${page.dataBase64}`)));
     const failed = results.flatMap((result, index) => (result.status === "rejected" ? [index + 1] : []));
     if (failed.length === pages.length) throw (results[0] as PromiseRejectedResult).reason;
@@ -41,9 +49,11 @@ export async function describeSpeakAttachments(
       tokens += result.value.tokens;
       return result.value.text ? [`〔${index + 1} ページ目〕\n${result.value.text}`] : [];
     });
-    if (body.length > 0) parts.push(`【添付PDF ${attachment.name} の観察（${range}${missed}）】\n${body.join("\n\n")}`);
+    const part = body.length > 0 ? `【添付PDF ${attachment.name} の観察（${range}${missed}）】\n${body.join("\n\n")}` : null;
+    each.push(part);
+    if (part) parts.push(part);
   }
-  return { text: parts.length > 0 ? parts.join("\n\n") : null, tokens };
+  return { text: parts.length > 0 ? parts.join("\n\n") : null, tokens, each };
 }
 
 async function observe(config: ChatConfig, url: string): Promise<{ text: string | null; tokens: number }> {
