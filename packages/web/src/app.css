@@ -49,6 +49,20 @@
     width: 2.75rem;
     height: 2.75rem;
   }
+
+  /*
+   * 文字を入れる欄は 16px にする。iOS は 16px 未満の欄に触れると画面を拡大する。
+   * Kumo の text-base は 14px、sm の欄は 12px なので、指で触る端末ではどちらも足りない。小さい欄は高さも上げる。
+   */
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  input:is(.h-5, .h-6\.5):not([type="checkbox"], [type="radio"], [type="range"]) {
+    height: 2.25rem;
+  }
 }
 
 /*
