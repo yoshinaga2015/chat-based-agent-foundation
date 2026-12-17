@@ -51,7 +51,7 @@ import { resolveServerBuildId, staleBuildHttpResponse } from "./build-id";
 import { STUB_USER_ID } from "./constants";
 import { applyAi, applyProcessEnv } from "./env";
 import { corsHeadersFor, rejectBadOrigin } from "./security";
-import { speakLogSseResponse, sseFrame } from "./speak-sse";
+import { speakLogSseResponse, sseFrame, tokenBatches } from "./speak-sse";
 import {
   activeSpeakRun,
   appendSpeakEvent,
@@ -495,13 +495,14 @@ async function speak(
         await finishSpeakRun(env, runId, "interrupted");
         return;
       }
-      for (const token of draft.tokens) {
+      // 返答の文は組み上がっているので、まとめて少ない回数で流す（1回の起動で DO へ出せる要求の数に上限がある）。
+      for (const text of tokenBatches(draft.tokens)) {
         if ((await currentGeneration(env)) !== mine) {
           await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
           await finishSpeakRun(env, runId, "interrupted");
           return;
         }
-        await push("token", { text: token });
+        await push("token", { text });
       }
       const latest = await loadFullSession(env);
       const pin = originThreadId ?? draft.next.activeThreadId;
@@ -612,13 +613,14 @@ async function browserHandoff(
         await finishSpeakRun(env, runId, "interrupted");
         return;
       }
-      for (const token of draft.tokens) {
+      // 返答の文は組み上がっているので、まとめて少ない回数で流す（1回の起動で DO へ出せる要求の数に上限がある）。
+      for (const text of tokenBatches(draft.tokens)) {
         if ((await currentGeneration(env)) !== mine) {
           await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
           await finishSpeakRun(env, runId, "interrupted");
           return;
         }
-        await push("token", { text: token });
+        await push("token", { text });
       }
       const latest = await loadFullSession(env);
       const pin = originThreadId ?? draft.next.activeThreadId;
