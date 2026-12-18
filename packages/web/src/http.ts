@@ -38,6 +38,8 @@ import {
   settlePackJob,
   applySessionOps,
   newSpeakRunId,
+  speakRunLabel,
+  SPEAK_WAITING_STATUS,
   renameThread,
   setThreadModel,
   resolvePlan,
@@ -120,6 +122,7 @@ function localView(
       tokenCap: resolveDailyTokenCap(process.env)
     }) as object),
     activeSpeak: speakRuns?.active() ?? null,
+    activeSpeaks: speakRuns?.running() ?? [],
     capabilityGaps: capabilityGapsFromEnv(process.env, false)
   };
 }
@@ -148,6 +151,10 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
   let committed = readPersistedSession();
   let generation = 0;
   const speakRuns = createSpeakRunMemory();
+  /** 返答を続けてよいか。全部を止めたか、この返答を止めたら false。 */
+  const wanted = (runId: string, mine: number) => mine === generation && !speakRuns.cancelled(runId);
+  /** 会話ごとの、最後に預けた返答が終わる約束。同じ会話の返答を1つずつ走らせる。 */
+  const threadTails = new Map<string, Promise<void>>();
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -261,7 +268,7 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
           committed = commit(next);
         } else if (title) committed = commit(renameThread(committed, id, title));
         else if (id) committed = commit(selectThread(committed, id));
-        else committed = commit(createThread(committed, Date.now()));
+        else committed = commit(createThread(committed, Date.now(), new Set(speakRuns.running().flatMap((run) => (run.threadId ? [run.threadId] : [])))));
         json(response, 200, localView(committed));
         return;
       }
@@ -429,6 +436,14 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
         return;
       }
       if (url.pathname === "/api/interrupt") {
+        const body = await readJson(request);
+        const runIds = Array.isArray(body["runIds"]) ? body["runIds"].filter((id): id is string => typeof id === "string") : [];
+        // 返答を指定したら、その返答だけを止める。
+        if (runIds.length > 0) {
+          speakRuns.cancel(runIds);
+          json(response, 200, localView(committed, localTokensToday(), speakRuns));
+          return;
+        }
         committed = commit(interruptTurn(committed, Date.now()));
         generation += 1;
         json(response, 200, localView(committed, localTokensToday(), speakRuns));
@@ -442,7 +457,8 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
           json(response, 400, { reason: parsed.reason });
           return;
         }
-        const mine = ++generation;
+        // 後から送った指示で、前の指示の返答を止めない。
+        const mine = generation;
         if (textValue.trim().length > UTTERANCE_CHARS) {
           json(response, 400, { reason: "too_long" });
           return;
@@ -450,16 +466,31 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
         const tokenCap = resolveDailyTokenCap(process.env);
         const tokensToday = localTokensToday();
         const runId = newSpeakRunId();
+        // 会話がまだなければ、受け付けた時点で作る（続けて送った返答が同じ id の会話を別々に作らないように）。
+        if (!committed.activeThreadId) committed = commit(createThread(committed, Date.now()));
         const originThreadId = committed.activeThreadId;
-        const speakBase = committed;
-        speakRuns.start({ runId, threadId: originThreadId, generation: mine });
+        speakRuns.start({ runId, threadId: originThreadId, generation: mine, label: speakRunLabel(textValue, parsed.attachments) });
+        // 同じ会話の返答は1つずつ走らせる（後の指示が前の指示の結果を見てから動くように）。別の会話は並べて走らせる。
+        const lane = originThreadId ?? "";
+        const previous = threadTails.get(lane);
+        let release = () => {};
+        const finished = new Promise<void>((resolve) => { release = resolve; });
+        threadTails.set(lane, (previous ?? Promise.resolve()).then(() => finished));
         void (async () => {
           const push = (name: string, data: unknown) => speakRuns.append(runId, { name, data });
           try {
             push("run", { runId, threadId: originThreadId });
+            if (previous) {
+              push("status", { text: SPEAK_WAITING_STATUS });
+              await previous;
+            }
             push("status", { text: "考えています…" });
+            // 前の返答の結果を見てから動く。順番を待つ間に別の会話が開かれていても、送った会話に対して返答する。
+            const speakBase = originThreadId && committed.threads.some((thread) => thread.id === originThreadId)
+              ? { ...committed, activeThreadId: originThreadId }
+              : committed;
             await wait(gapMs);
-            if (mine !== generation) {
+            if (!wanted(runId, mine)) {
               push("done", { interrupted: true, view: localView(committed, tokensToday, speakRuns) });
               speakRuns.finish(runId, "interrupted");
               return;
@@ -488,13 +519,13 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
               speakRuns.finish(runId, "interrupted");
               return;
             }
-            if (mine !== generation) {
+            if (!wanted(runId, mine)) {
               push("done", { interrupted: true, view: localView(committed, tokensToday, speakRuns) });
               speakRuns.finish(runId, "interrupted");
               return;
             }
             for (const token of draft.tokens) {
-              if (mine !== generation) {
+              if (!wanted(runId, mine)) {
                 push("done", { interrupted: true, view: localView(committed, tokensToday, speakRuns) });
                 speakRuns.finish(runId, "interrupted");
                 return;
@@ -509,6 +540,8 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
           } catch {
             push("done", { interrupted: true, view: localView(committed, tokensToday, speakRuns) });
             speakRuns.finish(runId, "failed");
+          } finally {
+            release();
           }
         })();
         await writeSpeakLogSse(response, speakRuns, runId, Math.max(20, gapMs));
@@ -536,7 +569,7 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
           action === "fail"
             ? { outcome: "failed" as const, note }
             : { outcome: "done" as const };
-        const mine = ++generation;
+        const mine = generation;
         const tokenCap = resolveDailyTokenCap(process.env);
         const tokensToday = localTokensToday();
         const runId = newSpeakRunId();
@@ -549,7 +582,7 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
             push("run", { runId, threadId: originThreadId });
             push("status", { text: "考えています…" });
             await wait(gapMs);
-            if (mine !== generation) {
+            if (!wanted(runId, mine)) {
               push("done", { interrupted: true, view: localView(committed, tokensToday, speakRuns) });
               speakRuns.finish(runId, "interrupted");
               return;
@@ -567,13 +600,13 @@ export function createProductServer(page: Uint8Array, gapMs = 40): { server: Ret
               },
               resolve
             );
-            if (mine !== generation) {
+            if (!wanted(runId, mine)) {
               push("done", { interrupted: true, view: localView(committed, tokensToday, speakRuns) });
               speakRuns.finish(runId, "interrupted");
               return;
             }
             for (const token of draft.tokens) {
-              if (mine !== generation) {
+              if (!wanted(runId, mine)) {
                 push("done", { interrupted: true, view: localView(committed, tokensToday, speakRuns) });
                 speakRuns.finish(runId, "interrupted");
                 return;

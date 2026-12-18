@@ -383,6 +383,8 @@ export interface LastTurn {
 export interface ActiveSpeak {
   runId: string;
   threadId: string | null;
+  /** 頼んだ文と添えた資料の名前。画面を開き直したときに発言として出す。 */
+  label?: { text: string; attachments?: { name: string; media: string }[] };
 }
 
 export interface ProductView {
@@ -403,6 +405,8 @@ export interface ProductView {
   modelChoices: ChatModelChoice[];
   /** 進行中の detached speak。リロード復帰用。 */
   activeSpeak?: ActiveSpeak | null;
+  /** 走っている返答のすべて（続けて送った指示は並んで走る）。始めた順。 */
+  activeSpeaks?: ActiveSpeak[];
   /** 書類の置き場（R2）がある配備だけ true。 */
   documentsEnabled?: boolean;
   /** 確認したメールを外へ出してよいか。初期値はオフ。 */

@@ -124,17 +124,19 @@ import { FormInput, FormInputArea, FormSelect } from "./fields";
 import { FileDropZone } from "./FileDrop";
 import { hasMcpServiceMark, mcpServiceMark } from "./mcp-logos";
 import { shouldClearClientProgressOnStreamEnd } from "./progress-owner";
+import { applyStatusProgress, applyTokenProgress, applyToolProgress } from "./speakThreadProgress";
 import {
-  applyStatusProgress,
-  applyTokenProgress,
-  applyToolProgress,
-  emptySpeakProgress,
-  finishSpeakProgress,
+  endRun,
+  isWaiting,
+  lineFromLabel,
+  patchRun,
+  pruneEnded,
+  removeRun,
   runningThreadIds as listRunningThreadIds,
-  startSpeakProgress,
-  visibleSpeakProgress,
-  type ThreadSpeakProgress
-} from "./speakThreadProgress";
+  runsInThread,
+  startRun,
+  type SpeakRun
+} from "./speakRuns";
 import {
   clearReloadedFlag,
   reloadPhase,
@@ -170,11 +172,6 @@ import {
 const ATTACH_HINT = `PDF / PNG / JPEG、${SPEAK_ATTACH_MAX_COUNT}件まで、1件3MB・合計12MBまで`;
 const CARD_DRAG = "application/x-fudo-card";
 
-type QueuedSpeak = {
-  text: string;
-  attachments: SpeakAttachPayload[];
-};
-
 export function App() {
   const restored = useRef(takeRestoreState());
   const [view, setView] = useState<ProductView | null>(null);
@@ -209,24 +206,19 @@ export function App() {
   }
   const [draft, setDraft] = useState(() => restored.current?.draft ?? "");
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
-  const [live, setLive] = useState("");
   const [attachments, setAttachments] = useState<SpeakAttachPayload[]>([]);
-  const [tools, setTools] = useState<ToolProgress[]>([]);
-  const [speaking, setSpeaking] = useState(false);
-  const [speakQueue, setSpeakQueue] = useState<QueuedSpeak | null>(null);
+  /** 走っている返答。続けて送った指示は、それぞれ別の返答として並んで走る。 */
+  const [runs, setRunsState] = useState<SpeakRun[]>([]);
+  const runsRef = useRef<SpeakRun[]>([]);
+  const runAborts = useRef(new Map<string, AbortController>());
+  const runSeq = useRef(0);
   const [workspaceTarget, setWorkspaceTarget] = useState<{ value: string; nonce: number } | null>(null);
   const [actionAsk, setActionAsk] = useState<{ request: { path: string; body: Record<string, unknown> }; confirm: ActionConfirm } | null>(null);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [buildPhase, setBuildPhase] = useState<ReloadPhase>(() => reloadPhase());
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
-  const speakGen = useRef(0);
-  const speakAbort = useRef<AbortController | null>(null);
-  const speakThreadIdRef = useRef<string | null>(null);
-  const speakByThreadRef = useRef(new Map<string, ThreadSpeakProgress>());
   /** サーバー view 反映前でも「今見ているスレッド」を先に切る。 */
   const viewingThreadIdRef = useRef<string | null>(null);
-  const [runningThreads, setRunningThreads] = useState<string[]>([]);
   const viewRef = useRef<ProductView | null>(null);
   const width = storedWidth();
 
@@ -249,9 +241,8 @@ export function App() {
     void getSession().then((next) => {
       setView(next);
       viewingThreadIdRef.current = next.activeThreadId;
-      if (next.activeSpeak?.runId) {
-        void resumeSpeakRun(next.activeSpeak.runId, next.activeSpeak.threadId);
-      }
+      const running = next.activeSpeaks ?? (next.activeSpeak ? [next.activeSpeak] : []);
+      for (const run of running) void resumeSpeakRun(run.runId, run.threadId, lineFromLabel(run.label));
     });
   }, []);
 
@@ -263,144 +254,110 @@ export function App() {
 
   useEffect(() => {
     return () => {
-      // SSE 購読だけ切る。サーバー run は止めない（Stop は /api/interrupt）。
-      speakAbort.current?.abort();
-      speakAbort.current = null;
+      // SSE 購読だけ切る。サーバーの返答は止めない（止めるのは /api/interrupt）。
+      for (const abort of runAborts.current.values()) abort.abort();
+      runAborts.current.clear();
     };
   }, []);
 
-  function publishRunningThreads() {
-    setRunningThreads(listRunningThreadIds(speakByThreadRef.current));
+  function setRuns(update: (prev: SpeakRun[]) => SpeakRun[]) {
+    runsRef.current = update(runsRef.current);
+    setRunsState(runsRef.current);
   }
 
-  function mirrorVisibleProgress(threadId: string | null) {
-    const next = visibleSpeakProgress(speakByThreadRef.current, threadId);
-    setTools(next.tools);
-    setStatus(next.status);
-    setLive(next.live);
-    setSpeaking(next.speaking);
-  }
-
-  function patchSpeakThread(
-    threadId: string | null,
-    update: (prev: ThreadSpeakProgress) => ThreadSpeakProgress
-  ) {
-    if (!threadId) {
-      const next = update(emptySpeakProgress());
-      setTools(next.tools);
-      setStatus(next.status);
-      setLive(next.live);
-      setSpeaking(next.speaking);
-      return next;
-    }
-    const prev = speakByThreadRef.current.get(threadId) ?? emptySpeakProgress();
-    const next = update(prev);
-    speakByThreadRef.current.set(threadId, next);
-    publishRunningThreads();
-    if (viewingThreadIdRef.current === threadId) {
-      setTools(next.tools);
-      setStatus(next.status);
-      setLive(next.live);
-      setSpeaking(next.speaking);
-    }
-    return next;
-  }
-
-  function clearSpeakThread(threadId: string | null) {
-    if (threadId) {
-      speakByThreadRef.current.delete(threadId);
-      publishRunningThreads();
-    }
-    if (!threadId || viewingThreadIdRef.current === threadId) {
-      setTools([]);
-      setStatus("");
-      setLive("");
-      setSpeaking(false);
-    }
-  }
-
-  /** 表示スレッドを変える。バックグラウンド speak は止めず、進捗はキャッシュから復元。 */
+  /** 表示する会話を変える。走っている返答は止めない。 */
   function showThreadProgress(threadId: string | null) {
     viewingThreadIdRef.current = threadId;
-    mirrorVisibleProgress(threadId);
   }
 
-  async function attachSpeakStream(
-    response: Response,
-    originThreadId: string | null,
-    mine: number
-  ): Promise<void> {
+  /** 返答1つを始める。返す key で、その返答の進み具合を書き換える。 */
+  function beginRun(input: { threadId: string | null; line: ThreadLine | null; runId?: string | null }, status?: string): { key: string; abort: AbortController } {
+    const key = `run-${++runSeq.current}`;
+    const abort = new AbortController();
+    runAborts.current.set(key, abort);
+    setRuns((prev) => [...pruneEnded(prev, input.threadId), startRun({ ...input, key }, status)]);
+    return { key, abort };
+  }
+
+  function dropRun(key: string) {
+    runAborts.current.get(key)?.abort();
+    runAborts.current.delete(key);
+    setRuns((prev) => removeRun(prev, key));
+  }
+
+  async function attachSpeakStream(response: Response, key: string): Promise<void> {
     let spoken = "";
     let receivedDone = false;
-    let threadId = originThreadId;
     try {
       await readEvents(response, (name, data) => {
-        if (mine !== speakGen.current) return;
-        if (
-          name === "run" &&
-          data &&
-          typeof data === "object" &&
-          "threadId" in data &&
-          typeof (data as { threadId: unknown }).threadId === "string"
-        ) {
-          threadId = (data as { threadId: string }).threadId;
-          speakThreadIdRef.current = threadId;
+        const run = runsRef.current.find((item) => item.key === key);
+        // 止めた返答の残りのイベントは見ない。
+        if (!run || run.ended) return;
+        if (name === "run" && data && typeof data === "object") {
+          const runId = "runId" in data && typeof (data as { runId: unknown }).runId === "string" ? (data as { runId: string }).runId : null;
+          const threadId = "threadId" in data && typeof (data as { threadId: unknown }).threadId === "string" ? (data as { threadId: string }).threadId : null;
+          setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, ...(runId ? { runId } : {}), ...(threadId ? { threadId } : {}) })));
+          // 新しい会話で送ったときは、サーバーが受け付けた時点で会話を作る。まだ新しい会話を見ていれば、その会話を開いたことにする。
+          if (threadId && run.threadId === null && viewingThreadIdRef.current === null) {
+            showThreadProgress(threadId);
+            setView((current) => (current && current.activeThreadId === null ? { ...current, activeThreadId: threadId } : current));
+          }
         }
         if (name === "status" && data && typeof data === "object" && "text" in data) {
-          patchSpeakThread(threadId, (prev) => applyStatusProgress(prev, String(data.text)));
+          setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, ...applyStatusProgress(item, String(data.text)) })));
         }
         if (name === "tool" && data && typeof data === "object" && "id" in data && "label" in data) {
-          patchSpeakThread(threadId, (prev) => applyToolProgress(prev, data as ToolProgress));
+          setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, ...applyToolProgress(item, data as ToolProgress) })));
         }
         if (name === "token" && data && typeof data === "object" && "text" in data) {
           spoken += String(data.text);
-          patchSpeakThread(threadId, (prev) => applyTokenProgress(prev, spoken));
+          setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, ...applyTokenProgress(item, spoken) })));
         }
         if (name === "done" && data && typeof data === "object" && "view" in data) {
           receivedDone = true;
           const interrupted = "interrupted" in data && Boolean(data.interrupted);
-          patchSpeakThread(threadId, () => finishSpeakProgress(interrupted));
-          if (!interrupted) clearSpeakThread(threadId);
+          const lost = "reason" in data && (data as { reason?: unknown }).reason === "lost";
           const nextView = data.view as ProductView | null;
           if (nextView) {
             setView(nextView);
             showThreadProgress(nextView.activeThreadId);
           }
+          if (interrupted) {
+            const text = lost ? "返答が途中で止まりました。もう一度送ってください" : "";
+            setRuns((prev) => patchRun(prev, key, (item) => endRun(item, "interrupted", text)));
+            runAborts.current.delete(key);
+          } else {
+            runAborts.current.delete(key);
+            setRuns((prev) => removeRun(prev, key));
+          }
         }
       });
     } catch {
-      // abort / 切断 — run はサーバー側で継続
+      // 購読の切断。サーバーの返答は続いている（画面を開き直せば activeSpeaks から再開する）。
     }
-    if (mine !== speakGen.current) return;
     if (shouldClearClientProgressOnStreamEnd(receivedDone)) {
-      // 購読切断だけではキャッシュを消さない（resume 用）。明示 Stop / 新 speak が消す。
+      // 終わりの印なしに切れたら、この画面では追えない。表示だけ片付ける。
+      const run = runsRef.current.find((item) => item.key === key);
+      if (run && !run.ended) dropRun(key);
     }
   }
 
-  async function resumeSpeakRun(runId: string, threadId: string | null) {
-    const prevOrigin = speakThreadIdRef.current;
-    speakAbort.current?.abort();
-    if (prevOrigin && prevOrigin !== threadId) clearSpeakThread(prevOrigin);
-    const abort = new AbortController();
-    speakAbort.current = abort;
-    const mine = ++speakGen.current;
-    speakThreadIdRef.current = threadId;
-    patchSpeakThread(threadId, () => startSpeakProgress("再開しています…"));
+  async function resumeSpeakRun(runId: string, threadId: string | null, line: ThreadLine | null) {
+    if (runsRef.current.some((run) => run.runId === runId)) return;
+    const { key, abort } = beginRun({ threadId, line, runId }, "再開しています…");
     setPane("chat");
     let response: Response;
     try {
       response = await openSpeakStream(runId, { signal: abort.signal });
     } catch {
-      if (mine !== speakGen.current) return;
-      clearSpeakThread(threadId);
+      dropRun(key);
       return;
     }
-    if (mine !== speakGen.current) return;
     if (!response.ok) {
-      clearSpeakThread(threadId);
+      dropRun(key);
       return;
     }
-    await attachSpeakStream(response, threadId, mine);
+    await attachSpeakStream(response, key);
   }
 
   async function send(text: string, payloads: SpeakAttachPayload[]) {
@@ -410,49 +367,34 @@ export function App() {
       setError("メッセージは 20,000 文字以内で入力してください");
       return;
     }
-    const prevOrigin = speakThreadIdRef.current;
-    speakAbort.current?.abort();
-    const abort = new AbortController();
-    speakAbort.current = abort;
-    const mine = ++speakGen.current;
+    // 走っている返答があっても止めない。この指示は別の返答として並んで走る。
     const originThreadId = viewRef.current?.activeThreadId ?? null;
-    if (prevOrigin && prevOrigin !== originThreadId) clearSpeakThread(prevOrigin);
-    speakThreadIdRef.current = originThreadId;
     setError("");
     setDraft("");
     setAttachments([]);
-    setSpeakQueue(null);
-    patchSpeakThread(originThreadId, () => startSpeakProgress());
     setPane("chat");
-    let beforeSend: ProductView | null = null;
-    setView((current) => {
-      beforeSend = current;
-      if (!current) return current;
-      const line: ThreadLine = {
-        role: "user",
-        text: utterance || "（添付のみ）",
-        ...(payloads.length > 0 ? { attachments: payloads.map((payload) => ({ name: payload.name, media: payload.media })) } : {})
-      };
-      return { ...current, lines: [...current.lines, line] };
-    });
+    const line: ThreadLine = {
+      role: "user",
+      text: utterance || "（添付のみ）",
+      ...(payloads.length > 0 ? { attachments: payloads.map((payload) => ({ name: payload.name, media: payload.media })) } : {})
+    };
+    const { key, abort } = beginRun({ threadId: originThreadId, line });
     let response: Response;
     try {
       response = await openSpeak(utterance, payloads, { signal: abort.signal });
     } catch {
-      if (mine !== speakGen.current) return;
-      clearSpeakThread(originThreadId);
-      if (!abort.signal.aborted) setError("送信に失敗しました");
+      const aborted = abort.signal.aborted;
+      dropRun(key);
+      if (!aborted) setError("送信に失敗しました");
       return;
     }
-    if (mine !== speakGen.current) return;
     if (!response.ok) {
-      setView(beforeSend);
-      clearSpeakThread(originThreadId);
+      dropRun(key);
       const body = await response.json().catch(() => ({})) as { reason?: string };
       setError(speakError(body.reason) || "送信に失敗しました");
       return;
     }
-    await attachSpeakStream(response, originThreadId, mine);
+    await attachSpeakStream(response, key);
   }
 
   const sendRef = useRef(send);
@@ -499,77 +441,63 @@ export function App() {
   }, []);
 
   async function completeHandoff(outcome: "done" | "failed" = "done") {
-    const prevOrigin = speakThreadIdRef.current;
-    speakAbort.current?.abort();
-    const abort = new AbortController();
-    speakAbort.current = abort;
-    const mine = ++speakGen.current;
     const originThreadId = viewRef.current?.activeThreadId ?? null;
-    if (prevOrigin && prevOrigin !== originThreadId) clearSpeakThread(prevOrigin);
-    speakThreadIdRef.current = originThreadId;
     setError("");
-    patchSpeakThread(originThreadId, () => startSpeakProgress());
     setPane("chat");
+    const { key, abort } = beginRun({ threadId: originThreadId, line: null });
     let response: Response;
     try {
       response = await openBrowserHandoffComplete({ signal: abort.signal, outcome });
     } catch {
-      if (mine !== speakGen.current) return;
-      clearSpeakThread(originThreadId);
-      if (!abort.signal.aborted) setError("応答の再開に失敗しました");
+      const aborted = abort.signal.aborted;
+      dropRun(key);
+      if (!aborted) setError("応答の再開に失敗しました");
       return;
     }
-    if (mine !== speakGen.current) return;
     if (!response.ok) {
-      clearSpeakThread(originThreadId);
+      dropRun(key);
       setError("応答の再開に失敗しました");
       return;
     }
-    await attachSpeakStream(response, originThreadId, mine);
+    await attachSpeakStream(response, key);
   }
 
-  function enqueueOrSend() {
+  function sendDraft() {
     const utterance = draft.trim();
-    if (!utterance && attachments.length === 0) {
-      if (speakQueue) void send(speakQueue.text, speakQueue.attachments);
-      return;
-    }
+    if (!utterance && attachments.length === 0) return;
     if (utterance.length > 20_000) {
       setError("メッセージは 20,000 文字以内で入力してください");
-      return;
-    }
-    if (speaking) {
-      setSpeakQueue({ text: utterance, attachments });
-      setDraft("");
-      setAttachments([]);
-      setError("");
       return;
     }
     void send(utterance, attachments);
   }
 
-  async function stopSpeaking() {
-    const origin = speakThreadIdRef.current;
-    const active = speaking || (origin != null && speakByThreadRef.current.get(origin)?.speaking);
-    if (!active) return;
-    speakAbort.current?.abort();
-    speakAbort.current = null;
-    speakGen.current += 1;
-    clearSpeakThread(origin);
-    setStatus("停止しました");
+  /** 返答を止める。key を渡せばその返答だけ、なければ今の会話で走っている返答をすべて。ほかの会話の返答は止めない。 */
+  async function stopSpeaking(key?: string) {
+    const threadId = viewRef.current?.activeThreadId ?? null;
+    const targets = runsRef.current.filter((run) => run.speaking && (key ? run.key === key : run.threadId === threadId));
+    if (targets.length === 0) return;
+    for (const run of targets) {
+      runAborts.current.get(run.key)?.abort();
+      runAborts.current.delete(run.key);
+    }
+    const keys = new Set(targets.map((run) => run.key));
+    setRuns((prev) => prev.map((run) => (keys.has(run.key) ? endRun(run, "stopped", isWaiting(run) ? "取り消しました" : "") : run)));
+    const runIds = targets.flatMap((run) => (run.runId ? [run.runId] : []));
+    if (runIds.length === 0) return;
     try {
-      const next = await postJson("/api/interrupt", {});
+      const next = await postJson("/api/interrupt", { runIds });
       setView(next);
       showThreadProgress(next.activeThreadId);
     } catch {
-      // クライアント側は既に止めた。サーバー世代更新に失敗しても続行可。
+      // 画面では止めた。サーバーに伝わらなくても、返答の結果は保存されて会話に出る。
     }
   }
 
   function onDraftKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      enqueueOrSend();
+      sendDraft();
     }
   }
 
@@ -647,9 +575,7 @@ export function App() {
       </a>
       <ElementCommentLayer
         onSend={(text) => {
-          // 応答の途中なら、入力欄から送るときと同じく次に送る分として待たせる。
-          if (speaking) setSpeakQueue({ text, attachments: [] });
-          else void send(text, []);
+          void send(text, []);
         }}
       />
       <ShortcutKeys
@@ -681,7 +607,7 @@ export function App() {
             pane={pane}
             threads={view?.threads ?? []}
             activeThreadId={view?.activeThreadId ?? null}
-            runningThreadIds={runningThreads}
+            runningThreadIds={listRunningThreadIds(runs)}
             editingThreadId={editingThreadId}
             onEditingThreadId={setEditingThreadId}
             onView={(next) => {
@@ -735,10 +661,7 @@ export function App() {
           <ChatPane
             lines={view.lines}
             cards={view.cards}
-            live={live}
-            status={status}
-            tools={tools}
-            speaking={speaking}
+            runs={runsInThread(runs, view.activeThreadId)}
             notice={view.notice}
             tokenCapReached={view.tokenCapReached}
             tokenCapMessage={view.tokenCapMessage}
@@ -754,7 +677,6 @@ export function App() {
             error={error}
             onDismissError={() => setError("")}
             attachments={attachments}
-            speakQueue={speakQueue}
             last={view.last}
             focusNonce={composerFocusNonce}
             model={view.model}
@@ -773,15 +695,10 @@ export function App() {
             }}
             onDraft={setDraft}
             onKeyDown={onDraftKey}
-            onSend={enqueueOrSend}
-            onStop={() => {
-              void stopSpeaking();
+            onSend={sendDraft}
+            onStop={(key) => {
+              void stopSpeaking(key);
             }}
-            onSendNow={() => {
-              if (!speakQueue) return;
-              void send(speakQueue.text, speakQueue.attachments);
-            }}
-            onClearQueue={() => setSpeakQueue(null)}
             onDismissNotice={() => {
               void postJson("/api/notice", { scope: "notice" }).then(setView);
             }}
@@ -1285,13 +1202,53 @@ function ThreadTitleEditor(props: {
   );
 }
 
+/** 走っている返答1つ。利用者の発言と、返答の進み具合（保存せずに終わったときはその旨）を出す。 */
+function SpeakRunBlock(props: { run: SpeakRun; onStop?: () => void }) {
+  const { run } = props;
+  const livePreview = [...run.tools].reverse().find((row) => row.preview)?.preview;
+  const liveViewUrl = [...run.tools]
+    .reverse()
+    .find((row) => typeof row.liveViewUrl === "string" && row.liveViewUrl.startsWith("http"))
+    ?.liveViewUrl;
+  return (
+    <>
+      {run.line ? <Message line={run.line} /> : null}
+      {run.speaking ? (
+        <div className="flex flex-col gap-1">
+          <Message
+            line={{ role: "assistant", text: run.live || run.status || "…" }}
+            busy
+            statusPending={!run.live && Boolean(run.status)}
+            liveTools={run.tools}
+            livePreview={livePreview}
+            liveViewUrl={liveViewUrl}
+          />
+          {props.onStop ? (
+            <div className="flex">
+              {isWaiting(run) ? (
+                <Button size="sm" variant="ghost" type="button" onClick={props.onStop}>
+                  取り消す
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" type="button" icon={<StopIcon size={16} weight="fill" aria-hidden />} onClick={props.onStop}>
+                  止める
+                </Button>
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : run.ended ? (
+        <Text variant="secondary" size="sm" as="p" role="status">{run.endedText}</Text>
+      ) : null}
+    </>
+  );
+}
+
 function ChatPane(props: {
   lines: ThreadLine[];
   cards: CardView[];
-  live: string;
-  status: string;
-  tools: ToolProgress[];
-  speaking: boolean;
+  /** この会話で走っている返答（と、保存せずに終わった返答の跡）。送った順。 */
+  runs: SpeakRun[];
   notice: string | null;
   tokenCapReached: boolean;
   tokenCapMessage: string;
@@ -1307,7 +1264,6 @@ function ChatPane(props: {
   error: string;
   onDismissError: () => void;
   attachments: SpeakAttachPayload[];
-  speakQueue: QueuedSpeak | null;
   last: ProductView["last"];
   focusNonce: number;
   model: string;
@@ -1316,9 +1272,8 @@ function ChatPane(props: {
   onDraft: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onSend: () => void;
-  onStop: () => void;
-  onSendNow: () => void;
-  onClearQueue: () => void;
+  /** key を渡せばその返答だけ、なければこの会話の返答をすべて止める。 */
+  onStop: (key?: string) => void;
   onDismissNotice: () => void;
   onPlan: (decision: "approve" | "reject") => void;
   onPick: (text: string) => void;
@@ -1340,6 +1295,8 @@ function ChatPane(props: {
   const fileRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const [tokenCapHidden, setTokenCapHidden] = useState(false);
+  const speaking = props.runs.some((run) => run.speaking);
+  const runningCount = props.runs.filter((run) => run.speaking).length;
   useEffect(() => {
     if (!props.tokenCapReached) setTokenCapHidden(false);
   }, [props.tokenCapReached]);
@@ -1349,20 +1306,13 @@ function ChatPane(props: {
     list.scrollTop = list.scrollHeight;
   }, [
     props.lines.length,
-    props.live,
-    props.status,
-    props.tools.length,
+    props.runs.map((run) => `${run.key}:${run.live.length}:${run.status}:${run.tools.length}:${run.ended ?? ""}`).join("|"),
     props.notice,
     props.planPending,
     props.pendingBrowserHandoff,
     props.last?.operation?.reason
   ]);
 
-  const livePreview = [...props.tools].reverse().find((row) => row.preview)?.preview;
-  const liveViewUrl = [...props.tools]
-    .reverse()
-    .find((row) => typeof row.liveViewUrl === "string" && row.liveViewUrl.startsWith("http"))
-    ?.liveViewUrl;
   const cardTitles: Record<string, string> = {};
   for (const card of props.cards) {
     if (card.id && card.title) cardTitles[card.id] = card.title;
@@ -1396,7 +1346,7 @@ function ChatPane(props: {
 
   return (
     <FileDropZone
-      enabled={!props.speaking && !props.tokenCapReached}
+      enabled={!props.tokenCapReached}
       className="flex w-full flex-1 flex-col gap-3 overflow-hidden py-5"
       onFiles={(files) => {
         void props.onAttach([...files]);
@@ -1404,7 +1354,7 @@ function ChatPane(props: {
     >
       <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pt-0.5 pb-1">
-        {props.lines.length === 0 && !props.live && !props.speaking ? (
+        {props.lines.length === 0 && props.runs.length === 0 ? (
           <Empty title="まだ発話はない。" />
         ) : null}
         {props.lines.map((line, index) => (
@@ -1416,21 +1366,21 @@ function ChatPane(props: {
               index === props.lines.length - 1 &&
               line.role === "assistant" &&
               props.pendingBrowserHandoff &&
-              !props.speaking
+              !speaking
                 ? props.pendingBrowserHandoff
                 : null
             }
             onHandoffComplete={props.onBrowserHandoffComplete}
             onHandoffType={props.onBrowserHandoffType}
             onPick={
-              index === props.lines.length - 1 && line.role === "assistant" && !props.speaking
+              index === props.lines.length - 1 && line.role === "assistant"
                 ? props.onPick
                 : undefined
             }
             onAction={line.role === "assistant" ? props.onCardAction : undefined}
             actionDone={props.actionDone}
             onFormCommit={
-              index === props.lines.length - 1 && line.role === "assistant" && !props.speaking
+              index === props.lines.length - 1 && line.role === "assistant"
                 ? props.onFormCommit
                 : undefined
             }
@@ -1438,7 +1388,7 @@ function ChatPane(props: {
             cardTitles={cardTitles}
             sendEnabled={props.sendEnabled}
             onMailSend={props.onMailSend}
-            speaking={props.speaking}
+            speaking={speaking}
             modelLabel={
               line.role === "assistant" && line.model && line.model !== props.model
                 ? modelLabelOf(props.modelChoices, line.model)
@@ -1446,20 +1396,18 @@ function ChatPane(props: {
             }
           />
         ))}
-        {props.live || (props.speaking && props.tools.length > 0) || props.status ? (
-          <Message
-            line={{ role: "assistant", text: props.live || props.status || "…" }}
-            busy
-            statusPending={!props.live && Boolean(props.status)}
-            liveTools={props.tools}
-            livePreview={livePreview}
-            liveViewUrl={liveViewUrl}
+        {props.runs.map((run) => (
+          <SpeakRunBlock
+            key={run.key}
+            run={run}
+            // 返答が2つ以上（走っている返答と順番待ち）あるときだけ、返答ごとに止める・取り消すを出す。1つなら入力欄の停止で足りる。
+            onStop={runningCount > 1 ? () => props.onStop(run.key) : undefined}
           />
-        ) : null}
+        ))}
         {props.pendingBrowserHandoff && props.lines.length === 0 ? (
           <BrowserHandoffBar
             handoff={props.pendingBrowserHandoff}
-            disabled={props.speaking}
+            disabled={speaking}
             onComplete={props.onBrowserHandoffComplete}
             onType={props.onBrowserHandoffType}
           />
@@ -1492,19 +1440,6 @@ function ChatPane(props: {
             title={props.tokenCapMessage || "本日の利用上限に達しました。明日以降に再度ご利用ください。"}
             onDismiss={() => setTokenCapHidden(true)}
           />
-        ) : null}
-        {props.speakQueue ? (
-          <LayerCard className="flex flex-wrap items-center gap-2 rounded-lg p-3">
-            <div className="min-w-0 flex-1 truncate">
-              <Text size="sm" as="span">
-                {props.speakQueue.attachments.length > 0
-                  ? `${props.speakQueue.text || "（添付のみ）"} · ${props.speakQueue.attachments.map((item) => item.name).join("、")}`
-                  : props.speakQueue.text}
-              </Text>
-            </div>
-            <Button size="sm" variant="primary" type="button" onClick={props.onSendNow}>今すぐ送信</Button>
-            <Button size="sm" variant="ghost" type="button" onClick={props.onClearQueue}>取り消す</Button>
-          </LayerCard>
         ) : null}
         {props.attachments.length > 0 ? (
           <ul className="flex flex-col gap-1 px-1" aria-label="添付する資料">
@@ -1574,35 +1509,35 @@ function ChatPane(props: {
           <ModelPicker
             model={props.model}
             choices={props.modelChoices}
-            disabled={props.speaking}
+            disabled={false}
             onModel={props.onModel}
           />
-          {props.speaking ? (
+          {speaking ? (
             <Button
               size="sm"
               shape="circle"
-              variant="primary"
+              variant="secondary"
               type="button"
-              aria-label="停止"
+              aria-label={runningCount > 1 ? "この会話の返答をすべて止める" : "停止"}
               className="self-center"
-              onClick={props.onStop}
+              onClick={() => props.onStop()}
             >
               <StopIcon size={16} weight="fill" aria-hidden />
             </Button>
-          ) : (
-            <Button
-              size="sm"
-              shape="circle"
-              variant="primary"
-              type="button"
-              aria-label="送る"
-              className="self-center"
-              disabled={!props.draft.trim() && props.attachments.length === 0 && !props.speakQueue}
-              onClick={props.onSend}
-            >
-              <PaperPlaneTiltIcon size={16} aria-hidden />
-            </Button>
-          )}
+          ) : null}
+          {/* 返答の途中でも送れる。送った指示は別の返答として並んで走る。 */}
+          <Button
+            size="sm"
+            shape="circle"
+            variant="primary"
+            type="button"
+            aria-label="送る"
+            className="self-center"
+            disabled={!props.draft.trim() && props.attachments.length === 0}
+            onClick={props.onSend}
+          >
+            <PaperPlaneTiltIcon size={16} aria-hidden />
+          </Button>
         </div>
       </div>
     </FileDropZone>

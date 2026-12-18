@@ -257,12 +257,14 @@ export function selectThread(session: Session, id: string): Session {
   return { ...session, activeThreadId: id };
 }
 
-export function createThread(session: Session, now: number): Session {
+/** busy は返答が走っている会話。発言の記録がまだなくても空とみなさず、新しい会話を作る。 */
+export function createThread(session: Session, now: number, busy: ReadonlySet<string> = new Set()): Session {
   const emptyActive = session.threads.find(
     (thread) =>
       thread.id === session.activeThreadId &&
       thread.lines.length === 0 &&
-      !thread.titleLocked
+      !thread.titleLocked &&
+      !busy.has(thread.id)
   );
   if (emptyActive) return session;
   const id = `t${session.seq + 1}`;
@@ -313,8 +315,13 @@ export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadI
     };
   }
   const latestOrigin = latest.threads.find((thread) => thread.id === originThreadId);
+  const baseOrigin = base?.threads.find((thread) => thread.id === originThreadId);
+  // 同じ会話で並んで走った返答（先に保存したほう）の発言を、この返答の発言で消さない。両方の追加を残す。
+  const lines = baseOrigin && latestOrigin ? merge3(baseOrigin.lines, spokenOrigin.lines, latestOrigin.lines) : spokenOrigin.lines;
   const mergedOrigin: Thread = {
     ...spokenOrigin,
+    lines,
+    updatedAt: Math.max(spokenOrigin.updatedAt, latestOrigin?.updatedAt ?? 0),
     title:
       latestOrigin?.titleLocked
         ? latestOrigin.title
@@ -331,7 +338,7 @@ export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadI
   return {
     ...latest,
     desk: { ...spoken.desk, workflows: mergeWorkflowBookkeeping(spoken.desk.workflows, latest.desk.workflows) },
-    undoStack: spoken.undoStack,
+    undoStack: base ? merge3(base.undoStack, spoken.undoStack, latest.undoStack) : spoken.undoStack,
     threads,
     activeThreadId: latest.activeThreadId,
     seq: Math.max(latest.seq, spoken.seq)

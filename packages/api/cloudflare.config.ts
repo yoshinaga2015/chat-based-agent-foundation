@@ -60,8 +60,10 @@ export default defineConfig({
     exports: {
       SessionDO: exports.durableObject({ storage: "sqlite" }),
       AnthropicEgress: exports.worker(),
-      // 返答の走らせ先。SessionDO の予約実行が ctx.exports から呼ぶ（画面との接続と切り離す）。
+      // 返答の走らせ先。SpeakRunDO の予約実行が ctx.exports から呼ぶ（画面との接続と切り離す）。
       SpeakRunner: exports.worker(),
+      // 返答1つごとの走らせ先の持ち主。予約実行で SpeakRunner を呼ぶ（続けて送った指示を並べて走らせる）。
+      SpeakRunDO: exports.durableObject({ storage: "sqlite" }),
       UserSandbox: containersOn
         ? exports.durableObject({ storage: "sqlite", container: userSandbox })
         : exports.durableObject({ storage: "sqlite" }),
@@ -80,6 +82,10 @@ export default defineConfig({
       SESSION: bindings.durableObject({
         worker: "fudo-api",
         exportName: "SessionDO"
+      }),
+      SPEAK_RUN: bindings.durableObject({
+        worker: "fudo-api",
+        exportName: "SpeakRunDO"
       }),
       USER_SANDBOX: bindings.durableObject({
         worker: "fudo-api",
