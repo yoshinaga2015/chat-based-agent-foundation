@@ -57,11 +57,11 @@ let schemaReady: Promise<void> | null = null;
 
 export function ensureD1Schema(db: D1Database): Promise<void> {
   if (!schemaReady) {
-    schemaReady = (async () => {
-      for (const sql of TABLES) {
-        await db.prepare(sql).run();
-      }
-    })();
+    // 表を1つずつ作ると、D1 との往復が表の数だけ重なる。まとめて1回で送る。
+    schemaReady = db.batch(TABLES.map((sql) => db.prepare(sql))).then(() => undefined, (error: unknown) => {
+      schemaReady = null;
+      throw error;
+    });
   }
   return schemaReady;
 }
@@ -70,12 +70,22 @@ export type LedgerSlice = Pick<SessionBlob, "notes" | "cards" | "skills" | "work
 
 export async function loadLedger(db: D1Database, userId: string): Promise<LedgerSlice> {
   await ensureD1Schema(db);
-  const notesRows = await db.prepare("SELECT id, payload FROM notes WHERE user_id = ?").bind(userId).all<{ id: string; payload: string }>();
-  const cardsRows = await db.prepare("SELECT id, payload FROM cards WHERE user_id = ?").bind(userId).all<{ id: string; payload: string }>();
-  const skillsRows = await db.prepare("SELECT name, payload FROM skills WHERE user_id = ?").bind(userId).all<{ name: string; payload: string }>();
-  const workflowRows = await db.prepare("SELECT id, payload FROM workflows WHERE user_id = ?").bind(userId).all<{ id: string; payload: string }>();
-  const ranRows = await db.prepare("SELECT name FROM ran WHERE user_id = ? ORDER BY seq").bind(userId).all<{ name: string }>();
-  const fileRows = await db.prepare("SELECT payload FROM files WHERE user_id = ? ORDER BY seq").bind(userId).all<{ payload: string }>();
+  // 6つの表を1回の往復で読む（1つずつ読むと、D1 との往復が6回重なり、本番で 0.8 秒ほどかかっていた）。
+  const [notesRows, cardsRows, skillsRows, workflowRows, ranRows, fileRows] = (await db.batch([
+    db.prepare("SELECT id, payload FROM notes WHERE user_id = ?").bind(userId),
+    db.prepare("SELECT id, payload FROM cards WHERE user_id = ?").bind(userId),
+    db.prepare("SELECT name, payload FROM skills WHERE user_id = ?").bind(userId),
+    db.prepare("SELECT id, payload FROM workflows WHERE user_id = ?").bind(userId),
+    db.prepare("SELECT name FROM ran WHERE user_id = ? ORDER BY seq").bind(userId),
+    db.prepare("SELECT payload FROM files WHERE user_id = ? ORDER BY seq").bind(userId)
+  ])) as [
+    D1Result<{ id: string; payload: string }>,
+    D1Result<{ id: string; payload: string }>,
+    D1Result<{ name: string; payload: string }>,
+    D1Result<{ id: string; payload: string }>,
+    D1Result<{ name: string }>,
+    D1Result<{ payload: string }>
+  ];
 
   const notes: [string, Note][] = (notesRows.results ?? []).map((row) => [row.id, JSON.parse(row.payload) as Note]);
   const cards: [string, Card][] = (cardsRows.results ?? []).map((row) => [row.id, JSON.parse(row.payload) as Card]);
