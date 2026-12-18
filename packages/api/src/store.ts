@@ -89,7 +89,9 @@ export async function currentGeneration(env: Env): Promise<number> {
 export async function tryImportBlob(env: Env, blob: SessionBlob): Promise<void> {
   const stub = sessionStub(env);
   await stub.fetch("https://do/import", { method: "POST", body: JSON.stringify(blob) });
-  await importLedgerIfEmpty(env.DB, STUB_USER_ID, blob);
+  if (await importLedgerIfEmpty(env.DB, STUB_USER_ID, blob)) {
+    await stub.fetch("https://do/ledger/forget", { method: "POST" });
+  }
 }
 
 export async function startSpeakRun(

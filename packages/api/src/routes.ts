@@ -370,8 +370,10 @@ export async function handleApi(
 }
 
 async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, env: Env): Promise<Response> {
-  const session = await loadFullSession(env);
-  const outcome = await runDomainRoute(
+  // 段ごとの時間を Server-Timing で返す（ブラウザの開発者ツールで見られる）。
+  const timing = serverTiming();
+  const session = await timing.step("load", () => loadFullSession(env));
+  const outcome = await timing.step("handle", () => runDomainRoute(
     route,
     {
       method: request.method,
@@ -388,7 +390,7 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
     },
     session,
     Date.now()
-  );
+  ));
   if (outcome.kind === "file") {
     return new Response(outcome.bytes, {
       headers: {
@@ -399,11 +401,30 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
     });
   }
   if (outcome.kind === "error") return json(outcome.status, { reason: outcome.reason });
-  // 待っている時間のかかる仕事を、走らせ先に頼むか次へ回す。
-  outcome.session = await commitSession(env, await advanceJobs(env, outcome.session), session);
-  // サービス用の入口には、画面の状態を返さない。パックが返した値だけにする。
+  // 待っている時間のかかる仕事を、走らせ先に頼むか次へ回す。何も変わらなければ保存しない（見るだけの読み込みを速くする）。
+  const advanced = await advanceJobs(env, outcome.session);
+  if (advanced !== session) outcome.session = await timing.step("commit", () => commitSession(env, advanced, session));
+  // サービス用の入口と、パックの部品だけを読み込む入口には、画面の状態を返さない。パックが返した値だけにする。
   if (route.service) return json(200, outcome.extra ?? {});
-  return json(200, { ...(await productView(env, outcome.session) as object), ...(outcome.extra ?? {}) });
+  const view = route.bare ? {} : await timing.step("view", () => productView(env, outcome.session));
+  const body = JSON.stringify({ ...(view as object), ...(outcome.extra ?? {}) });
+  return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "server-timing": timing.header() } });
+}
+
+/** 段ごとの時間を測り、Server-Timing の値にする。 */
+function serverTiming() {
+  const steps: string[] = [];
+  return {
+    async step<T>(name: string, fn: () => Promise<T>): Promise<T> {
+      const start = Date.now();
+      try {
+        return await fn();
+      } finally {
+        steps.push(`${name};dur=${Date.now() - start}`);
+      }
+    },
+    header: () => steps.join(", ")
+  };
 }
 
 async function mutate(env: Env, fn: (session: Session) => Session | Promise<Session>): Promise<Response> {

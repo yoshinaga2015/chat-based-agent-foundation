@@ -137,6 +137,11 @@ export interface DomainRoute {
    * 手元の定期実行など、画面を持たない呼び手のためのもの。画面の版は確かめず、応答はパックの extra だけを返す。
    */
   service?: boolean;
+  /**
+   * 画面の状態（会話の一覧など）を付けずに、パックの extra だけを返す入口。
+   * パックの画面が自分の部品だけを読み込むとき（画面の中で表示する記録を切り替えるなど）に、応答を小さく速くする。
+   */
+  bare?: boolean;
   handle: (request: DomainRouteRequest, desk: Desk, now: number) => Promise<DomainRouteResult> | DomainRouteResult;
 }
 

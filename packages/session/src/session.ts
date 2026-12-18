@@ -221,6 +221,10 @@ export async function runDomainRoute(
 ): Promise<DomainRouteOutcome> {
   const result = await route.handle(request, session.desk, now);
   if (result.kind !== "desk") return result;
+  // 机を変えず、会話にも何も足さないなら、同じセッションを返す（呼び手は保存を省ける）。
+  if (result.desk === session.desk && (result.lines ?? []).length === 0) {
+    return { kind: "session", session, ...(result.extra ? { extra: result.extra } : {}) };
+  }
   let next: Session = { ...session, desk: result.desk };
   for (const line of result.lines ?? []) {
     next = appendAssistantWithUi(next, line.text, now, line.activities ?? [], line.ui ?? []);

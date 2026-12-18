@@ -69,6 +69,12 @@ export class SessionDO extends DurableObject {
     });
   }
 
+  /**
+   * 最後に D1 から読んだか D1 へ書いた記録。記録を書くのはこの DO だけ（PUT /state）なので、覚えておけば読み直さずに済む。
+   * D1 との往復は本番で1回 0.15 秒ほどかかり、画面を読み込むたびに待っていた。DO が眠ると消え、次に読むときに D1 から読み直す。
+   */
+  private ledgerCache: LedgerSlice | null = null;
+
   /** 読み書きを1つずつ通す。D1 を待つ間に別の要求が割り込み、会話と D1 の版がずれないようにする。 */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -206,7 +212,8 @@ export class SessionDO extends DurableObject {
     if (request.method === "GET" && url.pathname === "/state") {
       // 会話（ここ）と D1 の記録を、同じ版で読む。
       return this.serial(async () => {
-        const ledger = await loadLedger((this.env as Env).DB, STUB_USER_ID);
+        const ledger = this.ledgerCache ?? await loadLedger((this.env as Env).DB, STUB_USER_ID);
+        this.ledgerCache = ledger;
         return Response.json({ dialogue: this.readDialogue(), ledger, revision: this.revision() });
       });
     }
@@ -220,13 +227,22 @@ export class SessionDO extends DurableObject {
         }
         const body = (await request.json()) as { dialogue: DialogueBlob; ledger: LedgerSlice };
         // D1 を先に書く。失敗したら会話も版も進めない。
+        this.ledgerCache = null;
         await writeLedgerSlice((this.env as Env).DB, STUB_USER_ID, body.ledger);
+        this.ledgerCache = body.ledger;
         this.ctx.storage.sql.exec(
           "INSERT INTO dialogue (id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
           JSON.stringify(body.dialogue)
         );
         this.ctx.storage.sql.exec("UPDATE revision SET value = ? WHERE id = 1", current + 1);
         return Response.json({ ok: true, revision: current + 1 }, { headers: { [REVISION_HEADER]: String(current + 1) } });
+      });
+    }
+    if (request.method === "POST" && url.pathname === "/ledger/forget") {
+      // この DO を通さずに D1 の記録を書いたとき（古い保存の移行）。次に読むときに D1 から読み直す。
+      return this.serial(async () => {
+        this.ledgerCache = null;
+        return Response.json({ ok: true });
       });
     }
     if (request.method === "POST" && url.pathname === "/import") {
