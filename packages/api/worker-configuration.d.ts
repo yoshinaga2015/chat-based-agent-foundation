@@ -139,6 +139,8 @@ interface SqlStorageCursor<T> {
 declare namespace Cloudflare {
   interface Env {
     SESSION: DurableObjectNamespace;
+    /** 返答1つごとの走らせ先の持ち主（SpeakRunDO）。 */
+    SPEAK_RUN?: DurableObjectNamespace;
     USER_SANDBOX: DurableObjectNamespace;
     DB: D1Database;
     AI: WorkerAi;

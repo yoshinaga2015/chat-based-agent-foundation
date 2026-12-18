@@ -10,6 +10,7 @@ export { SessionDO } from "./session-do";
 export { UserSandbox } from "./user-sandbox";
 export { AnthropicEgress } from "./agent-egress";
 export { SpeakRunner } from "./speak-runner";
+export { SpeakRunDO } from "./speak-run-do";
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

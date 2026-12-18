@@ -28,6 +28,7 @@ import {
   mergeSpeakCommit,
   applySessionOps,
   newSpeakRunId,
+  speakRunLabel,
   probeMcpServer,
   dismissNotice,
   removeMcpServer,
@@ -54,7 +55,9 @@ import { applyAi, applyProcessEnv } from "./env";
 import { corsHeadersFor, rejectBadOrigin } from "./security";
 import { speakLogSseResponse, sseFrame, tokenBatches } from "./speak-sse";
 import {
-  activeSpeakRun,
+  runningSpeakRuns,
+  cancelSpeakRuns,
+  speakRunWanted,
   appendSpeakEvent,
   beginTurn,
   commitSession,
@@ -150,7 +153,8 @@ export async function handleApi(
       }
       if (title) return mutate(env, (s) => renameThread(s, id, title));
       if (id) return mutate(env, (s) => selectThread(s, id));
-      return mutate(env, (s) => createThread(s, Date.now()));
+      const busy = new Set((await runningSpeakRuns(env)).flatMap((run) => (run.threadId ? [run.threadId] : [])));
+      return mutate(env, (s) => createThread(s, Date.now(), busy));
     }
     if (url.pathname === "/api/card") {
       const body = await readJson(request);
@@ -335,6 +339,13 @@ export async function handleApi(
       return mutate(env, (s) => startJob(s, text(body, "name") || "demo.ping", Date.now()));
     }
     if (url.pathname === "/api/interrupt") {
+      const body = await readJson(request);
+      const runIds = Array.isArray(body["runIds"]) ? body["runIds"].filter((id): id is string => typeof id === "string") : [];
+      // 返答を指定したら、その返答だけを止める。ほかの指示の返答は走らせ続ける。
+      if (runIds.length > 0) {
+        await cancelSpeakRuns(env, runIds);
+        return json(200, await productView(env, await loadFullSession(env)));
+      }
       await beginTurn(env);
       return mutate(env, (s) => interruptTurn(s, Date.now()));
     }
@@ -404,10 +415,11 @@ async function mutate(env: Env, fn: (session: Session) => Session | Promise<Sess
 async function productView(env: Env, session: Session, tokensToday?: number): Promise<unknown> {
   const tokenCap = resolveDailyTokenCap(process.env);
   const today = tokensToday ?? await loadTokensToday(env.DB, STUB_USER_ID);
-  const activeSpeak = await activeSpeakRun(env);
+  const activeSpeaks = await runningSpeakRuns(env);
   return {
     ...(viewOf(session, { tokensToday: today, tokenCap }) as object),
-    activeSpeak,
+    activeSpeak: activeSpeaks.at(-1) ?? null,
+    activeSpeaks,
     documentsEnabled: Boolean(env.DOCS),
     capabilityGaps: capabilityGapsFromEnv(
       {
@@ -439,11 +451,14 @@ async function speak(
   if (!parsed.ok) return json(400, { reason: parsed.reason });
   if (textValue.trim().length > UTTERANCE_CHARS) return json(400, { reason: "too_long" });
 
-  const mine = await beginTurn(env);
-  const committed = await loadFullSession(env);
+  // 後から送った指示で、前の指示の返答を止めない。止めるのは、利用者が止める操作をしたときだけ。
+  const mine = await currentGeneration(env);
+  let committed = await loadFullSession(env);
+  // 会話がまだなければ、受け付けた時点で作る。返答ごとに作ると、続けて送った返答が同じ id の会話を別々に作り、片方が消えるため。
+  if (!committed.activeThreadId) committed = await commitSession(env, createThread(committed, Date.now()), committed);
   const runId = newSpeakRunId();
   const originThreadId = committed.activeThreadId;
-  await startSpeakRun(env, { runId, threadId: originThreadId, generation: mine });
+  await startSpeakRun(env, { runId, threadId: originThreadId, generation: mine, label: speakRunLabel(textValue, parsed.attachments) });
   const turn: SpeakTurnInput = { runId, text: textValue, attachments: parsed.attachments, generation: mine, originThreadId, gapMs };
   // 返答は、画面との接続から切り離して SessionDO の予約実行で最後まで走らせる。スマホの画面を閉じても打ち切られない。
   // 予約実行を使えない環境（手元など）では、これまでどおりこの要求の中で走らせる。
@@ -477,7 +492,11 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
   const textValue = input.text;
   const mine = input.generation;
   const parsed = { attachments: input.attachments };
-  const committed = base ?? await loadFullSession(env);
+  const loaded = base ?? await loadFullSession(env);
+  // 順番を待つ間に利用者が別の会話を開いていても、送った会話に対して返答する。
+  const committed = originThreadId && loaded.activeThreadId !== originThreadId && loaded.threads.some((thread) => thread.id === originThreadId)
+    ? { ...loaded, activeThreadId: originThreadId }
+    : loaded;
   const tokenCap = resolveDailyTokenCap(process.env);
   const tokensToday = await loadTokensToday(env.DB, STUB_USER_ID);
   let lastStatus = "考えています…";
@@ -493,7 +512,7 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
     await push("run", { runId, threadId: originThreadId });
     await push("status", { text: "考えています…" });
     await wait(gapMs);
-    if ((await currentGeneration(env)) !== mine) {
+    if (!(await speakRunWanted(env, runId, mine))) {
       await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
       await finishSpeakRun(env, runId, "interrupted");
       return;
@@ -524,14 +543,14 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
       await finishSpeakRun(env, runId, "interrupted");
       return;
     }
-    if ((await currentGeneration(env)) !== mine) {
+    if (!(await speakRunWanted(env, runId, mine))) {
       await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
       await finishSpeakRun(env, runId, "interrupted");
       return;
     }
     // 返答の文は組み上がっているので、まとめて少ない回数で流す（1回の起動で DO へ出せる要求の数に上限がある）。
     for (const text of tokenBatches(draft.tokens)) {
-      if ((await currentGeneration(env)) !== mine) {
+      if (!(await speakRunWanted(env, runId, mine))) {
         await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
         await finishSpeakRun(env, runId, "interrupted");
         return;
@@ -588,7 +607,7 @@ async function browserHandoff(
       ? { outcome: "failed" as const, note }
       : { outcome: "done" as const };
 
-  const mine = await beginTurn(env);
+  const mine = await currentGeneration(env);
   const committed = await loadFullSession(env);
   const tokenCap = resolveDailyTokenCap(process.env);
   const tokensToday = await loadTokensToday(env.DB, STUB_USER_ID);
@@ -610,7 +629,7 @@ async function browserHandoff(
       await push("run", { runId, threadId: originThreadId });
       await push("status", { text: "考えています…" });
       await wait(gapMs);
-      if ((await currentGeneration(env)) !== mine) {
+      if (!(await speakRunWanted(env, runId, mine))) {
         await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
         await finishSpeakRun(env, runId, "interrupted");
         return;
@@ -631,14 +650,14 @@ async function browserHandoff(
         },
         resolve
       );
-      if ((await currentGeneration(env)) !== mine) {
+      if (!(await speakRunWanted(env, runId, mine))) {
         await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
         await finishSpeakRun(env, runId, "interrupted");
         return;
       }
       // 返答の文は組み上がっているので、まとめて少ない回数で流す（1回の起動で DO へ出せる要求の数に上限がある）。
       for (const text of tokenBatches(draft.tokens)) {
-        if ((await currentGeneration(env)) !== mine) {
+        if (!(await speakRunWanted(env, runId, mine))) {
           await push("done", { interrupted: true, view: await productView(env, committed, tokensToday) });
           await finishSpeakRun(env, runId, "interrupted");
           return;

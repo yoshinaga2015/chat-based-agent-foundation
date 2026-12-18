@@ -5,6 +5,7 @@ import {
   createSession,
   dialogueFromSession,
   loadSession,
+  SPEAK_WAITING_STATUS,
   type SessionBlob,
   type SpeakRunStatus,
   type SpeakStreamEvent
@@ -61,6 +62,10 @@ export class SessionDO extends DurableObject {
         INSERT OR IGNORE INTO turn (id, generation) VALUES (1, 0);
         INSERT OR IGNORE INTO revision (id, value) VALUES (1, 0);
       `);
+      // 並んで走る返答の見出しと、利用者が止めた印（あとから足した列）。
+      const columns = new Set(this.ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(speak_run)").toArray().map((row) => row.name));
+      if (!columns.has("label")) this.ctx.storage.sql.exec("ALTER TABLE speak_run ADD COLUMN label TEXT");
+      if (!columns.has("cancelled")) this.ctx.storage.sql.exec("ALTER TABLE speak_run ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0");
     });
   }
 
@@ -84,7 +89,7 @@ export class SessionDO extends DurableObject {
       .exec<{ status: string; updated_at: number }>("SELECT status, updated_at FROM speak_run WHERE run_id = ?", runId)
       .toArray()[0];
     if (!row || row.status !== "running" || Date.now() - row.updated_at < SPEAK_RUN_STALE_MS) return;
-    // 予約実行が順番を待っている返答は、まだ止まっていない。
+    // 同じ会話の前の返答を待っている返答は、まだ止まっていない（前の返答が止まれば、こちらが始まる）。
     const queued = this.ctx.storage.sql.exec<{ started: number }>("SELECT started FROM speak_queue WHERE run_id = ?", runId).toArray()[0];
     if (queued && queued.started === 0) return;
     console.error("[fudo] speak run lost", runId, Math.round((Date.now() - row.updated_at) / 1000));
@@ -101,36 +106,83 @@ export class SessionDO extends DurableObject {
     events.push({ name: "status", data: { text: "返答が途中で止まりました。もう一度送ってください" } });
     events.push({ name: "done", data: { interrupted: true, view: null, reason: "lost" } });
     this.ctx.storage.sql.exec("UPDATE speak_run SET status = 'failed', events = ?, updated_at = ? WHERE run_id = ?", JSON.stringify(events), Date.now(), runId);
-    const active = this.ctx.storage.sql.exec<{ run_id: string | null }>("SELECT run_id FROM speak_active WHERE id = 1").toArray()[0];
-    if (active?.run_id === runId) this.ctx.storage.sql.exec("UPDATE speak_active SET run_id = NULL WHERE id = 1");
+    this.ctx.storage.sql.exec("DELETE FROM speak_queue WHERE run_id = ?", runId);
+  }
+
+  /** 返答の記録にイベントを1つ足す。 */
+  private appendEvent(runId: string, event: SpeakStreamEvent): void {
+    const row = this.ctx.storage.sql
+      .exec<{ status: string; events: string }>("SELECT status, events FROM speak_run WHERE run_id = ?", runId)
+      .toArray()[0];
+    if (!row || row.status !== "running") return;
+    const events = JSON.parse(row.events) as SpeakStreamEvent[];
+    events.push(event);
+    this.ctx.storage.sql.exec("UPDATE speak_run SET events = ?, updated_at = ? WHERE run_id = ?", JSON.stringify(events), Date.now(), runId);
+  }
+
+  /** 始まる前に止めた返答を終える。 */
+  private finishQueued(runId: string): void {
+    this.appendEvent(runId, { name: "done", data: { interrupted: true, view: null, reason: "cancelled" } });
+    this.ctx.storage.sql.exec("UPDATE speak_run SET status = 'interrupted', updated_at = ? WHERE run_id = ?", Date.now(), runId);
+    this.ctx.storage.sql.exec("DELETE FROM speak_queue WHERE run_id = ?", runId);
+    this.ctx.storage.sql.exec("DELETE FROM speak_request WHERE run_id = ?", runId);
   }
 
   /**
-   * 予約実行。順番待ちの返答を1つずつ、SpeakRunner（この Worker の別の入口）で走らせる。
-   * 画面との接続とは別に動くので、スマホの画面を閉じても返答は最後まで走る。走らせ先が落ちたら、止まったものとして終わらせる。
+   * 順番待ちの返答を始める。同じ会話の返答は1つずつ（後の指示が前の指示の結果を見てから動くように）、
+   * 別の会話の返答は並べて走らせる。返答ごとに SpeakRunDO の予約実行で SpeakRunner を呼ぶ。
    */
+  private async pump(): Promise<void> {
+    const waiting = this.ctx.storage.sql
+      .exec<{ run_id: string; thread: string }>(
+        `SELECT q.run_id AS run_id, COALESCE(r.thread_id, '') AS thread FROM speak_queue q
+         LEFT JOIN speak_run r ON r.run_id = q.run_id
+         WHERE q.started = 0 ORDER BY q.at`
+      )
+      .toArray();
+    const busy = new Set(
+      this.ctx.storage.sql
+        .exec<{ thread: string }>(
+          `SELECT COALESCE(r.thread_id, '') AS thread FROM speak_queue q
+           LEFT JOIN speak_run r ON r.run_id = q.run_id WHERE q.started = 1`
+        )
+        .toArray()
+        .map((row) => row.thread)
+    );
+    const owners = (this.env as Env).SPEAK_RUN;
+    for (const row of waiting) {
+      if (busy.has(row.thread)) continue;
+      busy.add(row.thread);
+      // 読んでから印を付けるまでの間に await を挟まない（同じ返答を二度始めない）。
+      this.ctx.storage.sql.exec("UPDATE speak_queue SET started = 1 WHERE run_id = ?", row.run_id);
+      try {
+        if (!owners) throw new Error("speak_run_binding_missing");
+        await owners.get(owners.idFromName(row.run_id)).fetch("https://speak-run/start", { method: "POST", body: row.run_id });
+      } catch (error) {
+        console.error("[fudo] speak run start failed", row.run_id, error instanceof Error ? error.message.slice(0, 300) : "unknown");
+        this.finishLost(row.run_id);
+      }
+    }
+  }
+
+  /** 走っている返答のすべて（止まったものは終わらせてから）。始めた順。 */
+  private runningRuns(): { runId: string; threadId: string | null; label?: unknown }[] {
+    const rows = this.ctx.storage.sql
+      .exec<{ run_id: string }>("SELECT run_id FROM speak_run WHERE status = 'running' ORDER BY rowid")
+      .toArray();
+    for (const row of rows) this.expireStaleRun(row.run_id);
+    return this.ctx.storage.sql
+      .exec<{ run_id: string; thread_id: string | null; label: string | null }>(
+        "SELECT run_id, thread_id, label FROM speak_run WHERE status = 'running' ORDER BY rowid"
+      )
+      .toArray()
+      .map((row) => ({ runId: row.run_id, threadId: row.thread_id, ...(row.label ? { label: JSON.parse(row.label) as unknown } : {}) }));
+  }
+
+  /** 以前の版が予約した実行が残っていたら、順番待ちを進める。 */
   async alarm(): Promise<void> {
     await this.ready;
-    const next = this.ctx.storage.sql
-      .exec<{ run_id: string }>("SELECT run_id FROM speak_queue WHERE started = 0 ORDER BY at LIMIT 1")
-      .toArray()[0];
-    if (!next) return;
-    const runId = next.run_id;
-    this.ctx.storage.sql.exec("UPDATE speak_queue SET started = 1 WHERE run_id = ?", runId);
-    console.log("[fudo] speak runner start", runId);
-    try {
-      const runner = this.ctx.exports.SpeakRunner!({ props: {} });
-      const response = await runner.fetch("https://speak-runner/run", { method: "POST", body: runId });
-      if (!response.ok) throw new Error(`runner_${response.status}`);
-    } catch (error) {
-      console.error("[fudo] speak runner failed", runId, error instanceof Error ? error.message.slice(0, 300) : "unknown");
-      this.finishLost(runId);
-    } finally {
-      this.ctx.storage.sql.exec("DELETE FROM speak_request WHERE run_id = ?", runId);
-      this.ctx.storage.sql.exec("DELETE FROM speak_queue WHERE run_id = ?", runId);
-      const more = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM speak_queue WHERE started = 0").one();
-      if ((more?.n ?? 0) > 0) await this.ctx.storage.setAlarm(Date.now());
-    }
+    await this.pump();
   }
 
   /** 会話の保存の版。保存するたびに1つ進む。 */
@@ -195,31 +247,62 @@ export class SessionDO extends DurableObject {
         runId: string;
         threadId: string | null;
         generation: number;
+        label?: unknown;
       };
       const now = Date.now();
       this.ctx.storage.sql.exec(
-        `INSERT INTO speak_run (run_id, thread_id, generation, status, events, updated_at)
-         VALUES (?, ?, ?, 'running', '[]', ?)
+        `INSERT INTO speak_run (run_id, thread_id, generation, status, events, updated_at, label, cancelled)
+         VALUES (?, ?, ?, 'running', '[]', ?, ?, 0)
          ON CONFLICT(run_id) DO UPDATE SET
            thread_id = excluded.thread_id,
            generation = excluded.generation,
            status = 'running',
            events = '[]',
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at,
+           label = excluded.label,
+           cancelled = 0`,
         body.runId,
         body.threadId,
         body.generation,
-        now
-      );
-      this.ctx.storage.sql.exec(
-        "INSERT INTO speak_active (id, run_id) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET run_id = excluded.run_id",
-        body.runId
+        now,
+        body.label === undefined ? null : JSON.stringify(body.label)
       );
       return Response.json({ ok: true });
     }
+    if (request.method === "POST" && url.pathname === "/speak-run/cancel") {
+      // 利用者が止めた返答に印を付ける。返答は次の区切り（stillWanted）で止まる。
+      const body = (await request.json()) as { runIds?: unknown };
+      const ids = Array.isArray(body.runIds) ? body.runIds.filter((id): id is string => typeof id === "string") : [];
+      for (const id of ids) {
+        this.ctx.storage.sql.exec("UPDATE speak_run SET cancelled = 1 WHERE run_id = ? AND status = 'running'", id);
+        // まだ始まっていない（同じ会話の前の返答を待っている）返答は、その場で終える。
+        const queued = this.ctx.storage.sql.exec<{ started: number }>("SELECT started FROM speak_queue WHERE run_id = ?", id).toArray()[0];
+        if (queued && queued.started === 0) this.finishQueued(id);
+      }
+      await this.pump();
+      return Response.json({ ok: true });
+    }
+    if (request.method === "GET" && url.pathname === "/speak-run/wanted") {
+      // 返答を続けてよいか。止める操作（全部を止める・この返答を止める）がなければ続ける。
+      const runId = url.searchParams.get("runId") ?? "";
+      const generation = Number(url.searchParams.get("generation"));
+      const row = this.ctx.storage.sql.exec<{ cancelled: number }>("SELECT cancelled FROM speak_run WHERE run_id = ?", runId).toArray()[0];
+      const current = this.ctx.storage.sql.exec<{ generation: number }>("SELECT generation FROM turn WHERE id = 1").one()?.generation ?? 0;
+      return Response.json({ wanted: Boolean(row) && row!.cancelled === 0 && current === generation });
+    }
+    if (request.method === "POST" && url.pathname === "/speak-run/lost") {
+      // 走らせ先が落ちた返答を、止まったものとして終わらせる（SpeakRunDO から）。
+      this.finishLost(url.searchParams.get("runId") ?? "");
+      await this.pump();
+      return Response.json({ ok: true });
+    }
+    if (request.method === "DELETE" && url.pathname === "/speak-run/request") {
+      this.ctx.storage.sql.exec("DELETE FROM speak_request WHERE run_id = ?", url.searchParams.get("runId") ?? "");
+      return Response.json({ ok: true });
+    }
     if (request.method === "POST" && url.pathname === "/speak-run/enqueue") {
-      // 走らせ先の入口がない環境（手元など）では受けない。呼び手がその場で走らせる。
-      if (!this.ctx.exports?.SpeakRunner) return Response.json({ ok: false });
+      // 走らせ先の入口がない環境では受けない。呼び手がその場で走らせる。
+      if (!this.ctx.exports?.SpeakRunner || !(this.env as Env).SPEAK_RUN) return Response.json({ ok: false });
       const runId = url.searchParams.get("runId") ?? "";
       const text = await request.text();
       if (!runId || !text) return Response.json({ ok: false }, { status: 400 });
@@ -233,8 +316,10 @@ export class SessionDO extends DurableObject {
         );
       }
       this.ctx.storage.sql.exec("INSERT OR REPLACE INTO speak_queue (run_id, at, started) VALUES (?, ?, 0)", runId, Date.now());
-      const alarm = await this.ctx.storage.getAlarm();
-      if (alarm === null) await this.ctx.storage.setAlarm(Date.now());
+      await this.pump();
+      // 同じ会話の前の返答がまだ走っていれば、終わるまで待つ。画面には待っていることを出す。
+      const queued = this.ctx.storage.sql.exec<{ started: number }>("SELECT started FROM speak_queue WHERE run_id = ?", runId).toArray()[0];
+      if (queued && queued.started === 0) this.appendEvent(runId, { name: "status", data: { text: SPEAK_WAITING_STATUS } });
       return Response.json({ ok: true });
     }
     if (request.method === "GET" && url.pathname === "/speak-run/request") {
@@ -254,14 +339,7 @@ export class SessionDO extends DurableObject {
         )
         .toArray()[0];
       if (!row || row.status !== "running") return Response.json({ ok: false });
-      const events = JSON.parse(row.events) as SpeakStreamEvent[];
-      events.push(body.event);
-      this.ctx.storage.sql.exec(
-        "UPDATE speak_run SET events = ?, updated_at = ? WHERE run_id = ?",
-        JSON.stringify(events),
-        Date.now(),
-        body.runId
-      );
+      this.appendEvent(body.runId, body.event);
       return Response.json({ ok: true });
     }
     if (request.method === "POST" && url.pathname === "/speak-run/finish") {
@@ -275,17 +353,16 @@ export class SessionDO extends DurableObject {
         Date.now(),
         body.runId
       );
-      const active = this.ctx.storage.sql
-        .exec<{ run_id: string | null }>("SELECT run_id FROM speak_active WHERE id = 1")
-        .toArray()[0];
-      if (active?.run_id === body.runId) {
-        this.ctx.storage.sql.exec("UPDATE speak_active SET run_id = NULL WHERE id = 1");
-      }
+      // 同じ会話で次に待っている返答を始める。
+      this.ctx.storage.sql.exec("DELETE FROM speak_queue WHERE run_id = ?", body.runId);
+      await this.pump();
       return Response.json({ ok: true });
     }
     if (request.method === "GET" && url.pathname === "/speak-run/read") {
       const runId = url.searchParams.get("runId") ?? "";
       this.expireStaleRun(runId);
+      // 止まったとみなした返答のあとに、同じ会話で待っている返答があれば始める。
+      await this.pump();
       const after = Number(url.searchParams.get("after") ?? "0");
       const row = this.ctx.storage.sql
         .exec<{ status: string; events: string }>(
@@ -302,21 +379,9 @@ export class SessionDO extends DurableObject {
       });
     }
     if (request.method === "GET" && url.pathname === "/speak-run/active") {
-      const active = this.ctx.storage.sql
-        .exec<{ run_id: string | null }>("SELECT run_id FROM speak_active WHERE id = 1")
-        .toArray()[0];
-      if (!active?.run_id) return Response.json({ active: null });
-      this.expireStaleRun(active.run_id);
-      const row = this.ctx.storage.sql
-        .exec<{ thread_id: string | null; status: string }>(
-          "SELECT thread_id, status FROM speak_run WHERE run_id = ?",
-          active.run_id
-        )
-        .toArray()[0];
-      if (!row || row.status !== "running") return Response.json({ active: null });
-      return Response.json({
-        active: { runId: active.run_id, threadId: row.thread_id }
-      });
+      const running = this.runningRuns();
+      await this.pump();
+      return Response.json({ active: running.at(-1) ?? null, running });
     }
     return new Response("not found", { status: 404 });
   }

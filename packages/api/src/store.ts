@@ -5,6 +5,7 @@ import {
   type ActiveSpeak,
   type Session,
   type SessionBlob,
+  type SpeakRunLabel,
   type SpeakRunStatus,
   type SpeakStreamEvent
 } from "session";
@@ -93,7 +94,7 @@ export async function tryImportBlob(env: Env, blob: SessionBlob): Promise<void> 
 
 export async function startSpeakRun(
   env: Env,
-  input: { runId: string; threadId: string | null; generation: number }
+  input: { runId: string; threadId: string | null; generation: number; label?: SpeakRunLabel }
 ): Promise<void> {
   const stub = sessionStub(env);
   await stub.fetch("https://do/speak-run/start", {
@@ -140,18 +141,36 @@ export async function readSpeakRun(
 }
 
 /**
- * 返答を SessionDO の予約実行に預ける。預けられなければ false（走らせ先の入口がない環境）。
- * 依頼（発話と添付）は JSON にして置き、走らせ先が loadSpeakRequest で読む。
+ * 返答を預ける。預けられなければ false（走らせ先の入口がない環境）。
+ * 依頼（発話と添付）は JSON にして SessionDO に置き、走らせ先が loadSpeakRequest で読む。
+ * SessionDO が、同じ会話の返答は1つずつ、別の会話の返答は並べて、返答ごとの SpeakRunDO で走らせる。
  */
 export async function enqueueSpeakRun(env: Env, input: { runId: string }): Promise<boolean> {
   const stub = sessionStub(env);
-  const response = await stub.fetch(`https://do/speak-run/enqueue?runId=${encodeURIComponent(input.runId)}`, {
+  const runId = encodeURIComponent(input.runId);
+  const response = await stub.fetch(`https://do/speak-run/enqueue?runId=${runId}`, {
     method: "POST",
     body: JSON.stringify(input)
   });
   if (!response.ok) return false;
   const body = (await response.json()) as { ok?: boolean };
   return body.ok === true;
+}
+
+/** 返答を続けてよいか。利用者が全部を止めたか、この返答を止めたら false。 */
+export async function speakRunWanted(env: Env, runId: string, generation: number): Promise<boolean> {
+  const stub = sessionStub(env);
+  const body = (await stub
+    .fetch(`https://do/speak-run/wanted?runId=${encodeURIComponent(runId)}&generation=${generation}`)
+    .then((r) => r.json())) as { wanted?: boolean };
+  return body.wanted === true;
+}
+
+/** 返答を止める印を付ける。返答は次の区切りで止まる。 */
+export async function cancelSpeakRuns(env: Env, runIds: readonly string[]): Promise<void> {
+  if (runIds.length === 0) return;
+  const stub = sessionStub(env);
+  await stub.fetch("https://do/speak-run/cancel", { method: "POST", body: JSON.stringify({ runIds }) });
 }
 
 /** 預けた依頼を読む。なければ null。 */
@@ -162,10 +181,16 @@ export async function loadSpeakRequest<T>(env: Env, runId: string): Promise<T | 
   return (await response.json()) as T;
 }
 
+/** 走っている返答のうち、いちばん新しいもの。 */
 export async function activeSpeakRun(env: Env): Promise<ActiveSpeak | null> {
+  return (await runningSpeakRuns(env)).at(-1) ?? null;
+}
+
+/** 走っている返答のすべて。始めた順。 */
+export async function runningSpeakRuns(env: Env): Promise<ActiveSpeak[]> {
   const stub = sessionStub(env);
   const body = (await stub.fetch("https://do/speak-run/active").then((r) => r.json())) as {
-    active: ActiveSpeak | null;
+    running?: ActiveSpeak[];
   };
-  return body.active ?? null;
+  return body.running ?? [];
 }

@@ -154,7 +154,7 @@ describe("日次トークン上限", () => {
 });
 
 describe("SSE", () => {
-  it("考えていますのあとで、後から来た発話が先の応答を捨てる", async () => {
+  it("同じ会話で続けて送った発話は、前の応答を止めずに順番を待ち、両方の発言と応答が順に会話に残る", async () => {
     const { server } = createProductServer(new Uint8Array(), 50);
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -163,22 +163,85 @@ describe("SSE", () => {
     const first = fetch(`http://127.0.0.1:${port}/api/speak`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "こんにちは" })
+      body: JSON.stringify({ text: "一つ目の頼みごと" })
     });
     await new Promise((resolve) => setTimeout(resolve, 10));
+    const running = await (await fetch(`http://127.0.0.1:${port}/api/session`)).json() as { activeSpeaks: { label?: { text: string } }[] };
+    expect(running.activeSpeaks.map((run) => run.label?.text)).toEqual(["一つ目の頼みごと"]);
     const second = await fetch(`http://127.0.0.1:${port}/api/speak`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "こんにちは" })
+      body: JSON.stringify({ text: "二つ目の頼みごと" })
     });
     const firstText = await (await first).text();
     const secondText = await second.text();
     expect(firstText).toContain("考えています…");
-    expect(firstText).toContain("\"interrupted\":true");
-    expect(secondText).toContain("考えています…");
+    expect(firstText).toContain("\"interrupted\":false");
+    expect(firstText).not.toContain("前の返答が終わるのを待っています");
+    expect(secondText).toContain("前の返答が終わるのを待っています");
     expect(secondText).toContain("\"interrupted\":false");
     expect(secondText).toContain("バインディング");
+    const after = await (await fetch(`http://127.0.0.1:${port}/api/session`)).json() as { lines: { role: string; text: string }[]; activeSpeaks: unknown[] };
+    // テストのサーバーは前のテストの会話を持ち越すので、末尾の2往復だけを見る。
+    const added = after.lines.slice(-4);
+    expect(added.map((line) => line.role)).toEqual(["user", "assistant", "user", "assistant"]);
+    expect(added.filter((line) => line.role === "user").map((line) => line.text)).toEqual(["一つ目の頼みごと", "二つ目の頼みごと"]);
+    expect(after.activeSpeaks).toEqual([]);
     expect(chunks("あいう")).toEqual(["あいう"]);
+    server.close();
+  });
+
+  it("別の会話で送った発話は、ほかの会話の応答を待たずに走る", async () => {
+    const { server } = createProductServer(new Uint8Array(), 80);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const port = (server.address() as AddressInfo).port;
+    const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${port}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    await post("/api/thread", {});
+    const first = post("/api/speak", { text: "一つ目の会話の頼みごと" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const other = await (await post("/api/thread", {})).json() as { activeThreadId: string };
+    const secondText = await (await post("/api/speak", { text: "二つ目の会話の頼みごと" })).text();
+    expect(secondText).not.toContain("前の返答が終わるのを待っています");
+    expect(secondText).toContain("\"interrupted\":false");
+    expect(await (await first).text()).toContain("\"interrupted\":false");
+    expect(other.activeThreadId).toBeTruthy();
+    server.close();
+  });
+
+  it("返答を指して止めると、その返答だけが止まる", async () => {
+    const { server } = createProductServer(new Uint8Array(), 80);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const port = (server.address() as AddressInfo).port;
+    await fetch(`http://127.0.0.1:${port}/api/sample`, { method: "POST" });
+    const speak = (text: string) => fetch(`http://127.0.0.1:${port}/api/speak`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text })
+    });
+    const first = speak("止める頼みごと");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const second = speak("続ける頼みごと");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const running = await (await fetch(`http://127.0.0.1:${port}/api/session`)).json() as { activeSpeaks: { runId: string; label?: { text: string } }[] };
+    const target = running.activeSpeaks.find((run) => run.label?.text === "止める頼みごと");
+    expect(target).toBeTruthy();
+    await fetch(`http://127.0.0.1:${port}/api/interrupt`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ runIds: [target!.runId] })
+    });
+    expect(await (await first).text()).toContain("\"interrupted\":true");
+    expect(await (await second).text()).toContain("\"interrupted\":false");
+    const after = await (await fetch(`http://127.0.0.1:${port}/api/session`)).json() as { lines: { role: string; text: string }[] };
+    const added = after.lines.slice(-2).map((line) => line.text);
+    expect(added[0]).toBe("続ける頼みごと");
+    expect(after.lines.slice(-4).map((line) => line.text)).not.toContain("止める頼みごと");
     server.close();
   });
 
