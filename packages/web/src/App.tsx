@@ -632,7 +632,8 @@ export function App() {
           <DesktopSidebarToggle />
         </Sidebar.Footer>
       </Sidebar>
-      <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base">
+      {/* relative で、中の位置を指定した要素（読み上げ用の隠し表など）の基準を main にする。基準が外にあると overflow で切れず、ページ全体が下へ伸びる。 */}
+      <main id="main" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base">
         <MobileSidebarOpen />
         {buildPhase === "failed" ? (
           <div className="px-5 py-3">
@@ -1352,7 +1353,7 @@ function ChatPane(props: {
         void props.onAttach([...files]);
       }}
     >
-      <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div ref={listRef} className="relative flex min-h-0 flex-1 flex-col overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pt-0.5 pb-1">
         {props.lines.length === 0 && props.runs.length === 0 ? (
           <Empty title="まだ発話はない。" />
