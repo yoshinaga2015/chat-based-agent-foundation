@@ -986,7 +986,7 @@ async function runToolMaybeAsync(input: TurnInput, draft: Draft, call: ToolCall)
   const packTool = domainPack().tools?.find((tool) => tool.name === call.name);
   if (packTool) {
     try {
-      const result = await packTool.run(draft.domainState ?? input.domain, call.args, { now: input.now });
+      const result = await packTool.run(draft.domainState ?? input.domain, call.args, { now: input.now, pages: draft.pages, ...(input.userText ? { userText: input.userText } : {}) });
       draft.packToolResults.push({ name: call.name, result });
       return packTool.forModel ? packTool.forModel(result) : result;
     } catch {

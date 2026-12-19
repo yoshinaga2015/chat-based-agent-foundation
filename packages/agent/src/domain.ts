@@ -152,7 +152,8 @@ export interface DomainTool {
   parameters: Record<string, unknown>;
   /** 活動表示の文言。 */
   activity: { kind: ActivityKind; running: string; ok: string; fail: string };
-  run(state: unknown, args: unknown, context: { now: number }): Promise<unknown>;
+  /** context の pages と userText は、出典の確かめに使う（このターンに読んだページと、利用者の発話）。 */
+  run(state: unknown, args: unknown, context: { now: number; pages?: readonly DomainReadPage[]; userText?: string }): Promise<unknown>;
   /** 結果を画面の部品へ。 */
   ui?(args: unknown, result: unknown): UiPart[];
   /**
