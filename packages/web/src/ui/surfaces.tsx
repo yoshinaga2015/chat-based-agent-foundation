@@ -84,34 +84,37 @@ function useIsDarkMode(): boolean {
 function ChartDataTable(props: { part: Extract<UiPart, { kind: "chart" }>; labelledBy?: string }): ReactNode {
   const table = chartDataTable(props.part);
   if (!table.rows.length) return null;
+  // 表には sr-only を直に付けない。表は幅と高さの指定より中身の大きさを優先して 1px に縮まらず、スクロールの枠の下に空白を作る。
   return (
-    <table className="sr-only" aria-labelledby={props.labelledBy}>
-      <caption>{table.caption}のデータ</caption>
-      <thead>
-        <tr>
-          {table.columns.map((col) => (
-            <th key={col} scope="col">
-              {col}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {table.rows.map((row, i) => (
-          <tr key={i}>
-            {row.map((cell, j) =>
-              j === 0 ? (
-                <th key={j} scope="row">
-                  {cell}
-                </th>
-              ) : (
-                <td key={j}>{cell}</td>
-              )
-            )}
+    <div className="sr-only">
+      <table aria-labelledby={props.labelledBy}>
+        <caption>{table.caption}のデータ</caption>
+        <thead>
+          <tr>
+            {table.columns.map((col) => (
+              <th key={col} scope="col">
+                {col}
+              </th>
+            ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {table.rows.map((row, i) => (
+            <tr key={i}>
+              {row.map((cell, j) =>
+                j === 0 ? (
+                  <th key={j} scope="row">
+                    {cell}
+                  </th>
+                ) : (
+                  <td key={j}>{cell}</td>
+                )
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
