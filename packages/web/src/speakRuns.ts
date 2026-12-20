@@ -16,6 +16,8 @@ export type SpeakRun = ThreadSpeakProgress & {
   ended?: "stopped" | "interrupted";
   /** 終わったときに出す文（「返答が途中で止まりました」など）。 */
   endedText?: string;
+  /** 受信が切れ、つなぎ直している（画面がうしろにある間も含む）。 */
+  reconnecting?: boolean;
 };
 
 /** 同じ会話の前の返答を待っている間の状態の文（session の SPEAK_WAITING_STATUS と同じ）。 */
@@ -69,4 +71,30 @@ export function lineFromLabel(label: { text: string; attachments?: { name: strin
   const attachments = label.attachments ?? [];
   if (!label.text && attachments.length === 0) return null;
   return { role: "user", text: label.text || "（添付のみ）", ...(attachments.length > 0 ? { attachments } : {}) };
+}
+
+/** 画面に戻ったときの、受信の切れた返答の扱い。 */
+export type ReconnectPlan =
+  | { kind: "reattach"; runId: string }
+  | { kind: "adopt"; runId: string }
+  | { kind: "lost" };
+
+/**
+ * 受信が切れた返答を、どうつなぎ直すか。
+ * サーバーが受け付けた返答（runId がある）は、その id で読み直す。終わっていれば、終わりまでの記録が返る。
+ * まだ受け付けの知らせを受けていない返答は、サーバーで走っている返答のうち、画面がまだ追っていないものを同じ会話から探す。
+ * どれでもなければ、送信がサーバーに届かなかったとみなす。
+ */
+export function reconnectPlan(run: SpeakRun, active: readonly { runId: string; threadId: string | null }[], tracked: readonly SpeakRun[]): ReconnectPlan {
+  if (run.runId) return { kind: "reattach", runId: run.runId };
+  const followed = new Set(tracked.flatMap((item) => (item.runId ? [item.runId] : [])));
+  const candidate = active.find((item) => !followed.has(item.runId) && (run.threadId === null || item.threadId === run.threadId));
+  return candidate ? { kind: "adopt", runId: candidate.runId } : { kind: "lost" };
+}
+
+/** 返答の下に添える一文。送り終わるまでは画面を開いたままにしてもらい、受け付けたあとは閉じてよいと伝える。 */
+export function runNote(run: SpeakRun): string {
+  if (!run.speaking) return "";
+  if (run.reconnecting) return "接続し直しています。返答はサーバーで続いています";
+  return run.runId ? "サーバーで処理しています。この画面や端末を閉じても止まりません" : "送り終わるまで、この画面を開いたままにしてください";
 }
