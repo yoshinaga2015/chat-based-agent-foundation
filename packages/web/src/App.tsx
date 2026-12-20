@@ -131,12 +131,30 @@ import {
   lineFromLabel,
   patchRun,
   pruneEnded,
+  reconnectPlan,
   removeRun,
+  runNote,
   runningThreadIds as listRunningThreadIds,
   runsInThread,
   startRun,
   type SpeakRun
 } from "./speakRuns";
+
+/** 受信の切れた返答を、つなぎ直す回数。 */
+const RECONNECT_TRIES = 6;
+
+/** 画面が前に出るまで待つ。うしろにある間は、つなぎ直しても OS に切られる。 */
+function whenVisible(): Promise<void> {
+  if (typeof document === "undefined" || document.visibilityState === "visible") return Promise.resolve();
+  return new Promise((resolve) => {
+    const onChange = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", onChange);
+      resolve();
+    };
+    document.addEventListener("visibilitychange", onChange);
+  });
+}
 import {
   clearReloadedFlag,
   reloadPhase,
@@ -161,6 +179,7 @@ import {
   type NoteView,
   type Pane,
   type PickItem,
+  type ActiveSpeak,
   type ProductView,
   type SkillView,
   type ThreadLine,
@@ -212,6 +231,7 @@ export function App() {
   const [runs, setRunsState] = useState<SpeakRun[]>([]);
   const runsRef = useRef<SpeakRun[]>([]);
   const runAborts = useRef(new Map<string, AbortController>());
+  const reconnecting = useRef(new Set<string>());
   const runSeq = useRef(0);
   const [workspaceTarget, setWorkspaceTarget] = useState<{ value: string; nonce: number } | null>(null);
   const [actionAsk, setActionAsk] = useState<{ request: { path: string; body: Record<string, unknown> }; confirm: ActionConfirm } | null>(null);
@@ -245,6 +265,30 @@ export function App() {
       const running = next.activeSpeaks ?? (next.activeSpeak ? [next.activeSpeak] : []);
       for (const run of running) void resumeSpeakRun(run.runId, run.threadId, lineFromLabel(run.label));
     });
+  }, []);
+
+  useEffect(() => {
+    // スマホでほかのアプリから戻ったとき。離れている間に終わった返答は会話に、続いている返答は進み具合に出す。
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      // うしろにある間に止まった受信は、切れたことが知らされないまま黙ることがある。受け付け済みの返答は、受信を切ってつなぎ直す。
+      for (const run of runsRef.current) {
+        if (run.runId && run.speaking && !run.ended && !reconnecting.current.has(run.key)) runAborts.current.get(run.key)?.abort();
+      }
+      void getSession().then((next) => {
+        setView(next);
+        // 受け付けの知らせの前に切れた返答があれば、そちらのつなぎ直しが拾う。
+        if (runsRef.current.some((run) => !run.runId && !run.ended)) return;
+        const running = next.activeSpeaks ?? (next.activeSpeak ? [next.activeSpeak] : []);
+        for (const run of running) void resumeSpeakRun(run.runId, run.threadId, lineFromLabel(run.label));
+      }).catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onVisible);
+    };
   }, []);
 
   useEffect(() => {
@@ -337,9 +381,59 @@ export function App() {
       // 購読の切断。サーバーの返答は続いている（画面を開き直せば activeSpeaks から再開する）。
     }
     if (shouldClearClientProgressOnStreamEnd(receivedDone)) {
-      // 終わりの印なしに切れたら、この画面では追えない。表示だけ片付ける。
+      // 終わりの印なしに切れた（スマホで画面を離れたなど）。サーバーの返答は続いているので、消さずにつなぎ直す。
       const run = runsRef.current.find((item) => item.key === key);
-      if (run && !run.ended) dropRun(key);
+      if (run && !run.ended) void reconnectRun(key);
+    }
+  }
+
+  /**
+   * 受信の切れた返答を、画面が前に出てからつなぎ直す。発言と進み具合は画面に残したままにする。
+   * 受け付け済みならその id で読み直す（終わっていれば、終わりまでの記録が返る）。受け付けの知らせの前に切れたときは、
+   * サーバーで走っている返答から同じ会話のものを探す。見つからなければ、届かなかったかもしれないと伝える。
+   */
+  async function reconnectRun(key: string): Promise<void> {
+    if (reconnecting.current.has(key)) return;
+    reconnecting.current.add(key);
+    setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, reconnecting: true })));
+    try {
+      for (let attempt = 0; attempt < RECONNECT_TRIES; attempt += 1) {
+        await whenVisible();
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 15_000)));
+        const run = runsRef.current.find((item) => item.key === key);
+        if (!run || run.ended) return;
+        let active: ActiveSpeak[] = [];
+        if (!run.runId) {
+          const next = await getSession().catch(() => null);
+          if (!next) continue;
+          active = next.activeSpeaks ?? (next.activeSpeak ? [next.activeSpeak] : []);
+        }
+        const plan = reconnectPlan(run, active, runsRef.current);
+        if (plan.kind === "lost") {
+          const next = await getSession().catch(() => null);
+          if (next) setView(next);
+          dropRun(key);
+          setError("送信が届いたか確かめられませんでした。会話に出ていなければ、もう一度送ってください");
+          return;
+        }
+        setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, runId: plan.runId })));
+        const abort = new AbortController();
+        runAborts.current.set(key, abort);
+        let response: Response;
+        try {
+          response = await openSpeakStream(plan.runId, { signal: abort.signal });
+        } catch {
+          continue;
+        }
+        if (!response.ok) continue;
+        setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, reconnecting: false })));
+        reconnecting.current.delete(key);
+        await attachSpeakStream(response, key);
+        return;
+      }
+      setRuns((prev) => patchRun(prev, key, (item) => endRun(item, "interrupted", "接続し直せませんでした。返答はサーバーで続いているので、画面を開き直すと続きを表示します")));
+    } finally {
+      reconnecting.current.delete(key);
     }
   }
 
@@ -361,9 +455,12 @@ export function App() {
     await attachSpeakStream(response, key);
   }
 
-  async function send(text: string, payloads: SpeakAttachPayload[]) {
+  async function send(text: string, payloads: SpeakAttachPayload[], started?: { key: string; abort: AbortController }) {
     const utterance = text.trim();
-    if (!utterance && payloads.length === 0) return;
+    if (!utterance && payloads.length === 0) {
+      if (started) dropRun(started.key);
+      return;
+    }
     if (utterance.length > 20_000) {
       setError("メッセージは 20,000 文字以内で入力してください");
       return;
@@ -379,7 +476,8 @@ export function App() {
       text: utterance || "（添付のみ）",
       ...(payloads.length > 0 ? { attachments: payloads.map((payload) => ({ name: payload.name, media: payload.media })) } : {})
     };
-    const { key, abort } = beginRun({ threadId: originThreadId, line });
+    const { key, abort } = started ?? beginRun({ threadId: originThreadId, line });
+    if (started) setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, line, status: "送っています…" })));
     let response: Response;
     try {
       response = await openSpeak(utterance, payloads, { signal: abort.signal });
@@ -400,6 +498,10 @@ export function App() {
 
   const sendRef = useRef(send);
   sendRef.current = send;
+  const beginRunRef = useRef(beginRun);
+  beginRunRef.current = beginRun;
+  const dropRunRef = useRef(dropRun);
+  dropRunRef.current = dropRun;
   useEffect(() => {
     // ワークスペースのボタンからチャットへ頼む。file があれば資料として添えて送る。
     // newRecord は「この資料から新しい記録を作る」。既存の記録の資料にはしない。
@@ -418,12 +520,18 @@ export function App() {
         ...(detail.newRecord === true ? { newRecord: true } : {}),
         ...(typeof detail.target === "string" && detail.target ? { target: detail.target } : {})
       };
+      // 資料の下ごしらえ（PDF のページを画像にするなど）は時間がかかる。その間も発言と進み具合を出しておく。
+      const started = beginRunRef.current({
+        threadId: viewRef.current?.activeThreadId ?? null,
+        line: { role: "user", text: text.trim() || "（添付のみ）", attachments: files.map((file) => ({ name: file.name, media: file.type })) }
+      }, "資料を準備しています…");
       void readSpeakFiles(files, []).then((read) => {
         if (!read.ok) {
+          dropRunRef.current(started.key);
           setError(read.error);
           return;
         }
-        void sendRef.current(text, read.payloads.map((payload) => ({ ...payload, ...hints })));
+        void sendRef.current(text, read.payloads.map((payload) => ({ ...payload, ...hints })), started);
       });
     };
     window.addEventListener("fudo-speak", onSpeak);
@@ -1225,6 +1333,7 @@ function SpeakRunBlock(props: { run: SpeakRun; onStop?: () => void }) {
             livePreview={livePreview}
             liveViewUrl={liveViewUrl}
           />
+          {runNote(run) ? <Text variant="secondary" size="xs" as="p" role="status">{runNote(run)}</Text> : null}
           {props.onStop ? (
             <div className="flex">
               {isWaiting(run) ? (
