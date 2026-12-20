@@ -1,6 +1,6 @@
 # Chat-based Agent Foundation
 
-対話、承認、カンバン、スキル、ワークフロー、BrowserUse、MCP を持つエージェントの殻です。不動産の計算や台帳は入っていません。
+対話、承認、カンバン、スキル、定期実行、BrowserUse、MCP を持つエージェントの殻です。[FUDO](https://github.com/yoshinaga2015/fudo)（収益不動産を検討するエージェント）から、殻だけを書き出したものです。不動産の計算や台帳は入っていません。画面の左上の名前は `packages/web/src/brand.tsx` で変えられます。
 
 初めて配備する人は「別アカウントで配備する」を上から順に実行してください。Node.js 22 以上、pnpm 10、Cloudflare CLI（`cf`）が要ります。対話は、ログインしたアカウントの Workers AI を使います。
 
@@ -69,12 +69,17 @@ pnpm --filter web dev
 | `CF_ACCESS_TEAM_DOMAIN` `CF_ACCESS_AUD` `FUDO_OWNER_EMAIL` | 入口を持ち主だけにするとき。3つ揃えて初めて検証する |
 | `FUDO_ENABLE_CONTAINERS=1` と `ANTHROPIC_API_KEY` | Claude Code（`run_agent`）。Workers Paid の Containers が要る |
 | `GITHUB_APP_ID` `GITHUB_APP_INSTALLATION_ID` `GITHUB_APP_PRIVATE_KEY` `FUDO_AGENT_REPOS` | リポジトリへの PR。Containers と一緒に置く |
+| `FUDO_DAILY_TOKEN_CAP` | 1日に使うトークンの上限を決めるとき。空なら上限なし |
+| `FUDO_UNATTENDED_YEN_PER_RUN` `FUDO_UNATTENDED_YEN_PER_DAY` `FUDO_UNATTENDED_YEN_PER_MONTH` | 定期実行（人がいない回）の費用の上限を変えるとき。空なら1回10円、1日20円、1か月300円 |
+| `FUDO_SERVICE_CLIENT_IDS` | 手元の PC の定期実行などから、Access のサービストークンで入口を呼ばせるとき。Access の3つと一緒に置く |
+| `FUDO_GMAIL_CLIENT_ID` `FUDO_GMAIL_CLIENT_SECRET` `FUDO_GMAIL_REFRESH_TOKEN` | 画面からメールを送るとき（Gmail） |
+| `FUDO_ALLOWED_ORIGINS` | 画面を別のオリジンから開くとき |
 
 値がある資格情報だけ Secret として宣言します。空のままなら配備は通り、その能力は出ません。
 
 ## 殻に入っているもの
 
-入っているもの: 対話、スレッド、承認、カンバン、スキル、ワークフロー、Web 検索、ページの読み取り。
+入っているもの: 対話、スレッド、承認、カンバン、スキル、定期実行、Web 検索、ページの読み取り、資料の預かり（R2）、MCP の接続、ログイン情報の保管庫、画面の操作をチャットから呼ぶ経路。
 
 Workers Paid が要るもの: BrowserUse（Browser Run）、Claude Code のコンテナ。
 
