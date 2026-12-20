@@ -168,6 +168,7 @@ import {
   type ChatModelChoice,
   type WorkflowView
 } from "./types";
+import { BrandLogo } from "./brand";
 
 const ATTACH_HINT = `PDF / PNG / JPEG、${SPEAK_ATTACH_MAX_COUNT}件まで、1件3MB・合計12MBまで`;
 const CARD_DRAG = "application/x-fudo-card";
@@ -589,7 +590,7 @@ export function App() {
         <Sidebar.Header>
           <div className="flex min-w-0 flex-1 items-center gap-2 px-2 group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:px-0">
             <div className="min-w-0 flex-1 truncate group-data-[state=collapsed]/sidebar:hidden">
-              <Text variant="heading" as="p">fudo</Text>
+              <BrandLogo />
             </div>
             <ShortcutHelp />
             <SidebarSettings
