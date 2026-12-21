@@ -1,4 +1,5 @@
 // 壁時計。cron（5 分ごと）と /api/clock（試験の時刻送り）が同じ処理を通る。
+import { purgeShares } from "./share";
 import { UNATTENDED_MODEL, aiChat, domainPack, gmailCredentials, gmailSend, installedAi, mergeWorkflowBookkeeping, resolveDailyTokenCap } from "agent";
 import { clockReportMail, markRunMail, merge3, mergeSpeakCommit, runClock, type ClockRun, type Session } from "session";
 import { STUB_USER_ID } from "./constants";
@@ -18,6 +19,10 @@ export type ClockTick =
 export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   applyProcessEnv(env);
   applyAi(env);
+  // 期限の切れた共有リンクの写しを消す（返答が走っていても消してよい）。
+  await purgeShares(env.DB, now).catch((error: unknown) => {
+    console.warn(`share purge failed: ${error instanceof Error ? error.message : "error"}`);
+  });
   if (await activeSpeakRun(env)) return { kind: "busy" };
   const loaded = await loadFullSession(env);
   const desk = domainPack().prepareClock?.(loaded.desk, now) ?? loaded.desk;

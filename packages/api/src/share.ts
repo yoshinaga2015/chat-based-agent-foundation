@@ -4,7 +4,7 @@
  * 渡した時点の中身を見せる（あとで Artifact を書き直しても、渡したリンクの中身は変わらない）。
  */
 import { toHtml } from "hast-util-to-html";
-import rehypeSanitize from "rehype-sanitize";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
@@ -18,7 +18,8 @@ const SHARE_TABLE = `CREATE TABLE IF NOT EXISTS shares (
   body TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  revoked_at INTEGER
+  revoked_at INTEGER,
+  mode TEXT NOT NULL DEFAULT 'fixed'
 )`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -30,7 +31,14 @@ let ready: Promise<void> | null = null;
 
 export function ensureShareTable(db: D1Database): Promise<void> {
   if (!ready) {
-    ready = db.prepare(SHARE_TABLE).run().then(() => undefined, (error: unknown) => {
+    ready = (async () => {
+      await db.prepare(SHARE_TABLE).run();
+      // 最初の版の表には mode が無い。足す。
+      const columns = await db.prepare("PRAGMA table_info(shares)").all<{ name: string }>();
+      if (!(columns.results ?? []).some((column) => column.name === "mode")) {
+        await db.prepare("ALTER TABLE shares ADD COLUMN mode TEXT NOT NULL DEFAULT 'fixed'").run();
+      }
+    })().catch((error: unknown) => {
       ready = null;
       throw error;
     });
@@ -38,12 +46,16 @@ export function ensureShareTable(db: D1Database): Promise<void> {
   return ready;
 }
 
+/** fixed は共有した時点の版、latest は Artifact を書き直すたびに写しも書き直す。 */
+export type ShareMode = "fixed" | "latest";
+
 export interface ShareRow {
   token: string;
   artifactId: string;
   title: string;
   createdAt: number;
   expiresAt: number;
+  mode: ShareMode;
 }
 
 function newToken(): string {
@@ -58,13 +70,14 @@ export async function createShare(
   userId: string,
   artifact: { id: string; title: string; body: string },
   days: number,
-  now: number
+  now: number,
+  mode: ShareMode = "fixed"
 ): Promise<ShareRow> {
   await ensureShareTable(db);
-  const row: ShareRow = { token: newToken(), artifactId: artifact.id, title: artifact.title, createdAt: now, expiresAt: now + days * DAY_MS };
+  const row: ShareRow = { token: newToken(), artifactId: artifact.id, title: artifact.title, createdAt: now, expiresAt: now + days * DAY_MS, mode };
   await db
-    .prepare("INSERT INTO shares (token, user_id, artifact_id, title, body, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(row.token, userId, row.artifactId, row.title, artifact.body, row.createdAt, row.expiresAt)
+    .prepare("INSERT INTO shares (token, user_id, artifact_id, title, body, created_at, expires_at, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(row.token, userId, row.artifactId, row.title, artifact.body, row.createdAt, row.expiresAt, mode)
     .run();
   return row;
 }
@@ -73,21 +86,67 @@ export async function createShare(
 export async function listShares(db: D1Database, userId: string, artifactId: string, now: number): Promise<ShareRow[]> {
   await ensureShareTable(db);
   const result = await db
-    .prepare("SELECT token, artifact_id, title, created_at, expires_at FROM shares WHERE user_id = ? AND artifact_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC")
+    .prepare("SELECT token, artifact_id, title, created_at, expires_at, mode FROM shares WHERE user_id = ? AND artifact_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC")
     .bind(userId, artifactId, now)
-    .all<{ token: string; artifact_id: string; title: string; created_at: number; expires_at: number }>();
-  return (result.results ?? []).map((row) => ({ token: row.token, artifactId: row.artifact_id, title: row.title, createdAt: row.created_at, expiresAt: row.expires_at }));
+    .all<{ token: string; artifact_id: string; title: string; created_at: number; expires_at: number; mode: string }>();
+  return (result.results ?? []).map((row) => ({
+    token: row.token,
+    artifactId: row.artifact_id,
+    title: row.title,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    mode: row.mode === "latest" ? "latest" : "fixed"
+  }));
 }
 
-export async function revokeShare(db: D1Database, userId: string, token: string, now: number): Promise<void> {
+/** 取り消したリンクは、写しごと消す（渡した中身を残さない）。 */
+export async function revokeShare(db: D1Database, userId: string, token: string): Promise<void> {
   await ensureShareTable(db);
-  await db.prepare("UPDATE shares SET revoked_at = ? WHERE user_id = ? AND token = ? AND revoked_at IS NULL").bind(now, userId, token).run();
+  await db.prepare("DELETE FROM shares WHERE user_id = ? AND token = ?").bind(userId, token).run();
 }
 
-/** Artifact を消したら、その共有リンクも開けなくする。 */
-export async function revokeArtifactShares(db: D1Database, userId: string, artifactId: string, now: number): Promise<void> {
+/** Artifact を消したら、その共有リンクも写しごと消す。 */
+export async function revokeArtifactShares(db: D1Database, userId: string, artifactId: string): Promise<void> {
   await ensureShareTable(db);
-  await db.prepare("UPDATE shares SET revoked_at = ? WHERE user_id = ? AND artifact_id = ? AND revoked_at IS NULL").bind(now, userId, artifactId).run();
+  await db.prepare("DELETE FROM shares WHERE user_id = ? AND artifact_id = ?").bind(userId, artifactId).run();
+}
+
+/** 期限の切れたリンクの写しを消す。定期実行の時計から呼ぶ。消した数を返す。 */
+export async function purgeShares(db: D1Database, now: number): Promise<number> {
+  await ensureShareTable(db);
+  const result = await db.prepare("DELETE FROM shares WHERE expires_at <= ? OR revoked_at IS NOT NULL").bind(now).run();
+  return Number(result.meta?.changes ?? 0);
+}
+
+type ArtifactLike = { id: string; title: string; body: string; updatedAt: number };
+
+/**
+ * 保存の前後で Artifact を見比べ、共有リンクに当てる。
+ * 書き直した Artifact は「最新を見せる」リンクの写しを書き直し、消えた Artifact のリンクは消す。
+ * チャットからの書き直しや削除も、画面からと同じように届く。
+ */
+export async function syncArtifactShares(
+  db: D1Database,
+  userId: string,
+  before: readonly ArtifactLike[],
+  after: readonly ArtifactLike[]
+): Promise<void> {
+  const previous = new Map(before.map((row) => [row.id, row]));
+  const current = new Set(after.map((row) => row.id));
+  const statements: D1PreparedStatement[] = [];
+  for (const row of after) {
+    const old = previous.get(row.id);
+    if (!old || (old.title === row.title && old.body === row.body)) continue;
+    statements.push(
+      db.prepare("UPDATE shares SET title = ?, body = ? WHERE user_id = ? AND artifact_id = ? AND mode = 'latest'").bind(row.title, row.body, userId, row.id)
+    );
+  }
+  for (const row of before) {
+    if (!current.has(row.id)) statements.push(db.prepare("DELETE FROM shares WHERE user_id = ? AND artifact_id = ?").bind(userId, row.id));
+  }
+  if (statements.length === 0) return;
+  await ensureShareTable(db);
+  await db.batch(statements);
 }
 
 export type ShareLookup =
@@ -107,8 +166,13 @@ export async function readShare(db: D1Database, token: string, now: number): Pro
 }
 
 /** Markdown を HTML にする。生の HTML とスクリプトは通さない（rehype-sanitize の既定）。 */
+/**
+ * 画像は本文に埋め込んだもの（data:）だけ。外の画像を読むと、開いた人の IP や開いた時刻がその画像の持ち主に届く。
+ */
+const SHARE_SCHEMA = { ...defaultSchema, protocols: { ...defaultSchema.protocols, src: ["data"] } };
+
 export function markdownToSafeHtml(markdown: string): string {
-  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype).use(rehypeSanitize);
+  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype).use(rehypeSanitize, SHARE_SCHEMA);
   const tree = processor.runSync(processor.parse(markdown)) as Parameters<typeof toHtml>[0];
   return toHtml(tree);
 }
@@ -148,7 +212,7 @@ export function sharePage(share: ShareLookup): Response {
     "x-robots-tag": "noindex, nofollow",
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   };
   if (share.status !== "ok") {
     const body = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>開けないリンク</title><style>${PAGE_STYLE}</style></head><body><main><h1>このリンクは開けません</h1><p class="meta">有効期限が切れたか、共有が取り消されました。送った人に新しいリンクを頼んでください。</p></main></body></html>`;

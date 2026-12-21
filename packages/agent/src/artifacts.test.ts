@@ -10,7 +10,7 @@ describe("Artifact", () => {
     expect(first.ok).toBe(true);
     if (!first.ok) return;
     const again = upsertArtifact(first.artifacts, { title: "まとめ2", body: "本文", source: "record:r1" }, 2, ids);
-    expect(again.ok && again.artifacts).toEqual([{ id: first.id, title: "まとめ2", body: "本文", createdAt: 1, updatedAt: 2, source: "record:r1" }]);
+    expect(again.ok && again.artifacts).toEqual([{ id: first.id, title: "まとめ2", body: "本文", createdAt: 1, updatedAt: 2, source: "record:r1", history: [{ title: "まとめ", body: "# 見出し", at: 1 }] }]);
   });
 
   it("id があればその Artifact を書き直し、ない id は断る", () => {
@@ -55,5 +55,21 @@ describe("save_artifact", () => {
 
   it("Artifact を渡されていない対話では使えない", () => {
     expect(saveArtifactTool({}, [], { title: "t", body: "b" })).toMatchObject({ ok: false, reason: "unavailable" });
+  });
+});
+
+describe("前の版", () => {
+  it("書き直すと前の版を残し、中身が同じなら版を増やさない。残すのは上限まで", () => {
+    let list: Artifact[] = [{ id: "a1", title: "t", body: "v0", createdAt: 1, updatedAt: 1 }];
+    for (let index = 1; index <= 12; index += 1) {
+      const saved = upsertArtifact(list, { id: "a1", title: "t", body: `v${index}` }, 1 + index);
+      if (!saved.ok) throw new Error("save");
+      list = saved.artifacts;
+    }
+    expect(list[0]?.body).toBe("v12");
+    expect(list[0]?.history?.map((row) => row.body)).toEqual(["v11", "v10", "v9", "v8", "v7", "v6", "v5", "v4", "v3", "v2"]);
+    const same = upsertArtifact(list, { id: "a1", title: "t", body: "v12" }, 99);
+    expect(same.ok && same.artifacts[0]?.history?.length).toBe(10);
+    expect(same.ok && same.artifacts[0]?.updatedAt).toBe(13);
   });
 });

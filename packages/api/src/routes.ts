@@ -163,7 +163,7 @@ export async function handleApi(
     }
     if (url.pathname === "/api/artifact/delete") {
       const id = text(await readJson(request), "id");
-      await revokeArtifactShares(env.DB, STUB_USER_ID, id, Date.now());
+      await revokeArtifactShares(env.DB, STUB_USER_ID, id);
       return mutate(env, (s) => deleteArtifact(s, id));
     }
     if (url.pathname === "/api/artifact/share") {
@@ -175,14 +175,15 @@ export async function handleApi(
       const artifact = session.desk.artifacts.find((row) => row.id === text(body, "id"));
       if (!artifact) return json(404, { reason: "record_not_found" });
       const now = Date.now();
-      const created = await createShare(env.DB, STUB_USER_ID, artifact, days, now);
+      const mode = body.mode === "latest" ? "latest" : "fixed";
+      const created = await createShare(env.DB, STUB_USER_ID, artifact, days, now, mode);
       const shares = await listShares(env.DB, STUB_USER_ID, artifact.id, now);
       return json(200, { share: shareView(created, env, request), shares: shares.map((row) => shareView(row, env, request)) });
     }
     if (url.pathname === "/api/artifact/unshare") {
       const body = await readJson(request);
       const now = Date.now();
-      await revokeShare(env.DB, STUB_USER_ID, text(body, "token"), now);
+      await revokeShare(env.DB, STUB_USER_ID, text(body, "token"));
       const shares = await listShares(env.DB, STUB_USER_ID, text(body, "id"), now);
       return json(200, { shares: shares.map((row) => shareView(row, env, request)) });
     }
@@ -770,8 +771,8 @@ async function browserHandoff(
   );
 }
 
-function shareView(row: ShareRow, env: Env, request: Request): { token: string; url: string; createdAt: number; expiresAt: number } {
-  return { token: row.token, url: `${shareOrigin(env, request)}${SHARE_PATH}${row.token}`, createdAt: row.createdAt, expiresAt: row.expiresAt };
+function shareView(row: ShareRow, env: Env, request: Request): { token: string; url: string; createdAt: number; expiresAt: number; mode: ShareRow["mode"] } {
+  return { token: row.token, url: `${shareOrigin(env, request)}${SHARE_PATH}${row.token}`, createdAt: row.createdAt, expiresAt: row.expiresAt, mode: row.mode };
 }
 
 function json(status: number, body: unknown): Response {

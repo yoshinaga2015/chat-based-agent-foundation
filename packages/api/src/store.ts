@@ -46,6 +46,8 @@ const COMMIT_RETRIES = 8;
  * ほかが保存していたら、読み直して三方向に併合してから保存する（外の走らせ先の書き込みを上書きしない）。
  * 実際に保存したセッションを返す。
  */
+import { syncArtifactShares } from "./share";
+
 export async function commitSession(env: Env, session: Session, base?: Session): Promise<Session> {
   const stub = sessionStub(env);
   let next = session;
@@ -70,6 +72,12 @@ export async function commitSession(env: Env, session: Session, base?: Session):
     const saved = revisionOf(response);
     if (Number.isFinite(saved)) revisions.set(next, saved);
     break;
+  }
+  // Artifact の書き直しと削除を、共有リンクに当てる（チャットからの変更も、ここを通る）。共有の写しが遅れても保存は済んでいる。
+  if (base && base.desk.artifacts !== next.desk.artifacts) {
+    await syncArtifactShares(env.DB, STUB_USER_ID, base.desk.artifacts, next.desk.artifacts).catch((error: unknown) => {
+      console.warn(`share sync failed: ${error instanceof Error ? error.message : "error"}`);
+    });
   }
   return next;
 }

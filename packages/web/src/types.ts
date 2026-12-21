@@ -313,6 +313,8 @@ export interface ArtifactView {
   createdAt: number;
   updatedAt: number;
   source?: string;
+  /** 書き直す前の版（新しい順）。 */
+  history?: { title: string; body: string; at: number }[];
 }
 
 /** Artifact の共有リンク。期限を過ぎたもの、取り消したものは返らない。 */
@@ -321,6 +323,8 @@ export interface ShareView {
   url: string;
   createdAt: number;
   expiresAt: number;
+  /** fixed は共有した時点の版、latest は書き直すたびに最新。 */
+  mode: "fixed" | "latest";
 }
 
 export interface ThreadLine {

@@ -586,7 +586,15 @@ export function snapshot(desk: Desk): unknown {
     vaultSites: desk.vault.map((entry) => ({ origin: entry.origin, account: entry.account ?? "" })),
     artifacts: [...desk.artifacts]
       .sort((left, right) => right.updatedAt - left.updatedAt)
-      .map((row) => ({ id: row.id, title: row.title, body: row.body, createdAt: row.createdAt, updatedAt: row.updatedAt, ...(row.source ? { source: row.source } : {}) })),
+      .map((row) => ({
+        id: row.id,
+        title: row.title,
+        body: row.body,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        ...(row.source ? { source: row.source } : {}),
+        history: row.history ?? []
+      })),
     sends: desk.sends.map((record) => ({
       kind: record.kind,
       subject: record.subject,
