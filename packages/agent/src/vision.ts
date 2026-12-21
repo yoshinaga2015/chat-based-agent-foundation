@@ -40,7 +40,7 @@ export async function describeSpeakAttachments(
       each.push(null);
       continue;
     }
-    const results = await Promise.allSettled(pages.map((page) => observe(config, `data:${page.media};base64,${page.dataBase64}`)));
+    const results = await Promise.allSettled(pages.map((page) => observe(config, `data:${page.media};base64,${page.dataBase64}`, page.text)));
     const failed = results.flatMap((result, index) => (result.status === "rejected" ? [index + 1] : []));
     if (failed.length === pages.length) throw (results[0] as PromiseRejectedResult).reason;
     const total = attachment.pageCount ?? pages.length;
@@ -49,7 +49,10 @@ export async function describeSpeakAttachments(
     const body = results.flatMap((result, index) => {
       if (result.status === "rejected") return [];
       tokens += result.value.tokens;
-      return result.value.text ? [`〔${index + 1} ページ目〕\n${result.value.text}`] : [];
+      // 埋め込まれた文字も残す。後の項目の取り出しが、観察の言い換えでなく元の字を照らせるように。
+      const embedded = pages[index]?.text;
+      const seen = [result.value.text, embedded ? `${EMBEDDED_HEADING}\n${embedded}` : null].filter(Boolean).join("\n\n");
+      return seen ? [`〔${index + 1} ページ目〕\n${seen}`] : [];
     });
     const part = body.length > 0 ? `【添付PDF ${attachment.name} の観察（${range}${missed}）】\n${body.join("\n\n")}` : null;
     each.push(part);
@@ -58,9 +61,27 @@ export async function describeSpeakAttachments(
   return { text: parts.length > 0 ? parts.join("\n\n") : null, tokens, each };
 }
 
-async function observe(config: ChatConfig, url: string): Promise<{ text: string | null; tokens: number }> {
+const EMBEDDED_HEADING = "〔このページに埋め込まれた文字（PDF の文字情報。字は正確）〕";
+
+/**
+ * 図面の小さな字は、画像だけだと形の似た字に読み違える（本庄市を本多市など）。
+ * PDF に文字が埋め込まれていれば、字はそちらを正とさせる。並びと表の構造は画像で読む。
+ */
+export function observePrompt(embedded: string | undefined): string {
+  if (!embedded) return OBSERVE_PROMPT;
+  return [
+    OBSERVE_PROMPT,
+    "このページには、PDF に埋め込まれた文字がある。字そのものは正確だが、並び順や改行は崩れていることがある。",
+    "地名・人名・番地・金額・面積などの字は、画像の見た目ではなく下の文字の字を写す。画像は、どの字がどの見出しの値かを決めるのに使う。",
+    "下の文字にない字を、画像から推して補うときは推測と書く。",
+    EMBEDDED_HEADING,
+    embedded
+  ].join("\n");
+}
+
+async function observe(config: ChatConfig, url: string, embedded?: string): Promise<{ text: string | null; tokens: number }> {
   const content: ChatContentPart[] = [
-    { type: "text", text: OBSERVE_PROMPT },
+    { type: "text", text: observePrompt(embedded) },
     { type: "image_url", image_url: { url } }
   ];
   const output = readChatOutput(await config.ai.run(config.model, {

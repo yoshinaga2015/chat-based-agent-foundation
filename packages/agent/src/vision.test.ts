@@ -86,3 +86,37 @@ describe("画像観察", () => {
     }, [{ name: "a.pdf", media: "application/pdf", dataBase64: "AAAA" }])).resolves.toEqual({ text: null, tokens: 0, each: [null] });
   });
 });
+
+describe("PDF に埋め込まれた文字", () => {
+  it("ページの文字を観察に添え、字はそちらを写させる。観察の結果にも元の字を残す", async () => {
+    const prompts: string[] = [];
+    const out = await describeSpeakAttachments({
+      model: "@cf/google/gemma-4-26b-a4b-it",
+      ai: ai(async (_model, input) => {
+        prompts.push(JSON.stringify(input));
+        return { choices: [{ message: { content: "案内状。住所は本多市四季の里。" } }] };
+      })
+    }, [{
+      name: "案内.pdf",
+      media: "application/pdf",
+      dataBase64: "AAAA",
+      pages: [{ media: "image/jpeg", dataBase64: "qq==", text: "住所 本庄市四季の里2丁目57番80" }],
+      pageCount: 1
+    }]);
+    expect(prompts[0]).toContain("本庄市四季の里2丁目57番80");
+    expect(prompts[0]).toContain("画像の見た目ではなく下の文字の字を写す");
+    expect(out.each[0]).toContain("〔このページに埋め込まれた文字（PDF の文字情報。字は正確）〕\n住所 本庄市四季の里2丁目57番80");
+  });
+
+  it("文字のないページ（スキャン）は、これまでどおり画像だけで観察する", async () => {
+    const prompts: string[] = [];
+    await describeSpeakAttachments({
+      model: "@cf/google/gemma-4-26b-a4b-it",
+      ai: ai(async (_model, input) => {
+        prompts.push(JSON.stringify(input));
+        return { choices: [{ message: { content: "案内状。" } }] };
+      })
+    }, [{ name: "案内.pdf", media: "application/pdf", dataBase64: "AAAA", pages: [{ media: "image/jpeg", dataBase64: "qq==" }], pageCount: 1 }]);
+    expect(prompts[0]).not.toContain("埋め込まれた文字");
+  });
+});

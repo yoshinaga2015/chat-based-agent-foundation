@@ -9,6 +9,8 @@ export const SPEAK_ATTACH_MAX_TOTAL_BYTES = 12 * 1024 * 1024;
 /** PDF のうち画像にして観察へ回すページ数の上限。1 枚ものの資料は 1〜2 ページで、長い資料でも要点は冒頭にある。 */
 export const SPEAK_PDF_MAX_PAGES = 4;
 export const SPEAK_PAGE_MAX_BYTES = 1024 * 1024;
+/** PDF のページに埋め込まれた文字の上限。図面 1 ページは多くても 3000 字ほど。 */
+export const SPEAK_PAGE_TEXT_MAX_CHARS = 6000;
 
 export type AttachMedia = "image/png" | "image/jpeg" | "application/pdf";
 
@@ -16,6 +18,11 @@ export type AttachMedia = "image/png" | "image/jpeg" | "application/pdf";
 export interface SpeakPageImage {
   media: "image/jpeg";
   dataBase64: string;
+  /**
+   * そのページに埋め込まれた文字（PDF の文字情報から取り出したもの）。スキャンした PDF には無い。
+   * 字は正確だが、並びや改行は崩れていることがある。画像の観察で字を読み違えないよう、観察に添える。
+   */
+  text?: string;
 }
 
 export interface SpeakAttachment {
@@ -84,7 +91,9 @@ function parsePages(raw: unknown, rawCount: unknown): { pages: SpeakPageImage[];
     if (row.media !== "image/jpeg" || !dataBase64) return null;
     const bytes = byteLengthOfBase64(dataBase64);
     if (bytes <= 0 || bytes > SPEAK_PAGE_MAX_BYTES) return null;
-    pages.push({ media: "image/jpeg", dataBase64 });
+    if (row.text !== undefined && typeof row.text !== "string") return null;
+    const text = typeof row.text === "string" ? [...row.text.trim()].slice(0, SPEAK_PAGE_TEXT_MAX_CHARS).join("") : "";
+    pages.push({ media: "image/jpeg", dataBase64, ...(text ? { text } : {}) });
   }
   return { pages, pageCount: rawCount };
 }

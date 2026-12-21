@@ -52,6 +52,9 @@ describe("チャット添付", () => {
   it("ページ画像のない PDF、上限を超えるページ、総数より多いページ、画像に付いたページは拒む", () => {
     const page = { media: "image/jpeg", dataBase64: "qq==" };
     const pdf = { name: "a.pdf", media: "application/pdf", dataBase64: "AAAA" };
+    expect(parseSpeakAttachments([{ ...pdf, pages: [{ ...page, text: 42 }], pageCount: 1 }])).toEqual({ ok: false, reason: "bad_pages" });
+    const withText = parseSpeakAttachments([{ ...pdf, pages: [{ ...page, text: "  住所 本庄市  " }], pageCount: 1 }]);
+    expect(withText.ok && withText.attachments[0]?.pages?.[0]?.text).toBe("住所 本庄市");
     expect(parseSpeakAttachments([pdf])).toEqual({ ok: false, reason: "bad_pages" });
     expect(parseSpeakAttachments([{ ...pdf, pages: Array(5).fill(page), pageCount: 9 }])).toEqual({ ok: false, reason: "bad_pages" });
     expect(parseSpeakAttachments([{ ...pdf, pages: [page, page], pageCount: 1 }])).toEqual({ ok: false, reason: "bad_pages" });
