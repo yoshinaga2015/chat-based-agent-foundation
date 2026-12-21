@@ -85,6 +85,15 @@
   ) !important;
 }
 
+/*
+ * ライトの控えめな文字（neutral-500）は、薄いグレーの面（tint・#f3f3f3 前後）で 4.3:1 前後になり、WCAG 1.4.3 の 4.5:1 に届かない。
+ * 注意の文字も、注意の帯の薄い黄色の上で 4:1 にとどまる。どちらも少し暗くする。
+ */
+html:not([data-mode="dark"]) {
+  --text-color-kumo-subtle: oklch(53% 0 0);
+  --text-color-kumo-warning: oklch(54% 0.13 57.5);
+}
+
 /* Dark placeholder defaults to neutral-500 (~4.04:1); use light-side step for AA. */
 [data-mode="dark"] {
   --text-color-kumo-placeholder: var(--color-neutral-400, oklch(70.8% 0 0));
