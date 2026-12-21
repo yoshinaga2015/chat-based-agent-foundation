@@ -1,6 +1,6 @@
 // 添付画像と PDF のページ画像は、対話の前に観察文へ落としてから載せる。
 import { readChatOutput, type ChatContentPart } from "./chat";
-import type { ChatConfig } from "./config";
+import { VISION_FALLBACK_MODEL, visionModelFor, type ChatConfig } from "./config";
 import type { SpeakAttachment } from "./attach";
 
 export type VisionDescribe = {
@@ -10,18 +10,31 @@ export type VisionDescribe = {
   each: (string | null)[];
 };
 
+/**
+ * 書類は原文の字のまま書き起こさせる。「短く述べよ」では、番地を落とした要約や、簡体字への置き換えが出た。
+ * 写真や地図は、何の画像かだけを書かせる（店名を列挙し続けて時間切れになる）。
+ */
 const OBSERVE_PROMPT =
-  "添付画像の内容を日本語で短く述べよ。見える文字・数値・表は省略せず書く。推測は推測と明示する。" +
-  "地図・航空写真・風景や室内の写真は、何の画像かと所在地の手がかりだけを書き、写っている店名や地名を列挙しない。";
-/** 地図のページは店名を列挙し続け、上限なしでは 1 ページで 238 秒かけて 3046 で落ちた。思考なしの図面 1 ページは 600 前後で収まる。 */
+  "添付画像を日本語で文字に起こせ。書類なら、見える文字・数値・表を、原文の字のまま一字も変えずに書き起こす。" +
+  "要約・言い換え・省略をしない。漢字を簡体字や別の字に置き換えない。表は「見出し: 値」の形で1行ずつ書く。読めない字は推測せず〔?〕と書く。" +
+  "書類の中の図・写真・地図の部分は、何の図かを一言だけ書く。" +
+  "地図・航空写真・風景や室内の写真そのものは、何の画像かと所在地の手がかりだけを書き、写っている店名や地名を列挙しない。";
+/**
+ * 地図のページは店名を列挙し続け、上限なしでは 1 ページで 238 秒かけて 3046 で落ちた。思考なしの図面 1 ページは 600 前後で収まる。
+ * Workers AI の外のモデルは書き起こしが長くなる（図面 1 ページで 1,300 前後）ので上限を上げる。
+ */
 const OBSERVE_MAX_TOKENS = 2048;
+const OBSERVE_MAX_TOKENS_EXTERNAL = 4096;
 
 /** PDF はページごとに観察する。4 ページを 1 回に詰めると Workers AI が 3046（Request timeout）で落ちる。 */
 export async function describeSpeakAttachments(
-  config: ChatConfig,
+  chat: ChatConfig,
   attachments: readonly SpeakAttachment[],
-  onAttachment?: (index: number) => void
+  onAttachment?: (index: number) => void,
+  env: Readonly<Record<string, string | undefined>> = processEnv()
 ): Promise<VisionDescribe> {
+  // 対話で選んだモデルではなく、書き起こし用のモデルで読む。
+  const config: ChatConfig = { ...chat, model: visionModelFor(env) };
   const parts: string[] = [];
   const each: (string | null)[] = [];
   let tokens = 0;
@@ -79,16 +92,34 @@ export function observePrompt(embedded: string | undefined): string {
   ].join("\n");
 }
 
+function processEnv(): Readonly<Record<string, string | undefined>> {
+  return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+}
+
+/** 書き起こし用のモデルで読む。失敗するか空なら、無料枠のモデルで読み直す。 */
 async function observe(config: ChatConfig, url: string, embedded?: string): Promise<{ text: string | null; tokens: number }> {
+  try {
+    const seen = await observeWith(config, url, embedded);
+    if (seen.text || config.model === VISION_FALLBACK_MODEL) return seen;
+    console.warn(`vision: ${config.model} returned no text; retrying with ${VISION_FALLBACK_MODEL}`);
+  } catch (error) {
+    if (config.model === VISION_FALLBACK_MODEL) throw error;
+    console.warn(`vision: ${config.model} failed (${error instanceof Error ? error.message.slice(0, 200) : "error"}); retrying with ${VISION_FALLBACK_MODEL}`);
+  }
+  return observeWith({ ...config, model: VISION_FALLBACK_MODEL }, url, embedded);
+}
+
+async function observeWith(config: ChatConfig, url: string, embedded?: string): Promise<{ text: string | null; tokens: number }> {
   const content: ChatContentPart[] = [
     { type: "text", text: observePrompt(embedded) },
     { type: "image_url", image_url: { url } }
   ];
+  const workersAi = config.model.startsWith("@cf/");
   const output = readChatOutput(await config.ai.run(config.model, {
     messages: [{ role: "user", content }],
-    max_completion_tokens: OBSERVE_MAX_TOKENS,
+    max_completion_tokens: workersAi ? OBSERVE_MAX_TOKENS : OBSERVE_MAX_TOKENS_EXTERNAL,
     // Gemma 4 は既定で思考し、上限に届くと本文が空のまま返る。思考なしで 1 ページ 15 秒前後
-    ...(config.model.startsWith("@cf/") ? { chat_template_kwargs: { enable_thinking: false } } : {})
+    ...(workersAi ? { chat_template_kwargs: { enable_thinking: false } } : {})
   }));
   return { text: output.content?.trim() || null, tokens: output.tokens };
 }

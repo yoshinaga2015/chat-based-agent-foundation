@@ -31,7 +31,7 @@ describe("画像観察", () => {
         sent = input;
         return { choices: [{ message: { content: "見積書。" } }] };
       })
-    }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }]);
+    }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }], undefined, { AGENT_VISION_MODEL: "@cf/google/gemma-4-26b-a4b-it" });
     expect(sent).toMatchObject({ max_completion_tokens: 2048, chat_template_kwargs: { enable_thinking: false } });
   });
 
@@ -118,5 +118,59 @@ describe("PDF に埋め込まれた文字", () => {
       })
     }, [{ name: "案内.pdf", media: "application/pdf", dataBase64: "AAAA", pages: [{ media: "image/jpeg", dataBase64: "qq==" }], pageCount: 1 }]);
     expect(prompts[0]).not.toContain("埋め込まれた文字");
+  });
+});
+
+describe("書き起こし用のモデル", () => {
+  it("対話で選んだモデルにかかわらず、書き起こし用のモデルで読む", async () => {
+    const used: string[] = [];
+    await describeSpeakAttachments({
+      model: "@cf/zai-org/glm-4.7-flash",
+      ai: ai(async (model) => {
+        used.push(model);
+        return { choices: [{ message: { content: "案内状。" } }] };
+      })
+    }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }], undefined, {});
+    expect(used).toEqual(["anthropic/claude-haiku-5.5"]);
+  });
+
+  it("AGENT_VISION_MODEL で替えられる", async () => {
+    const used: string[] = [];
+    await describeSpeakAttachments({
+      model: "@cf/google/gemma-4-26b-a4b-it",
+      ai: ai(async (model) => {
+        used.push(model);
+        return { choices: [{ message: { content: "案内状。" } }] };
+      })
+    }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }], undefined, { AGENT_VISION_MODEL: "google/gemini-3-flash" });
+    expect(used).toEqual(["google/gemini-3-flash"]);
+  });
+
+  it("書き起こし用のモデルが失敗したら、無料枠のモデルで読み直す", async () => {
+    const used: string[] = [];
+    const out = await describeSpeakAttachments({
+      model: "openai/gpt-6-luna",
+      ai: ai(async (model) => {
+        used.push(model);
+        if (model === "anthropic/claude-haiku-5.5") throw new Error("insufficient credits");
+        return { choices: [{ message: { content: "案内状。" } }] };
+      })
+    }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }], undefined, {});
+    expect(used).toEqual(["anthropic/claude-haiku-5.5", "@cf/google/gemma-4-26b-a4b-it"]);
+    expect(out.text).toContain("案内状。");
+  });
+
+  it("書き起こしは要約させず、原文の字のまま写させる", async () => {
+    let prompt = "";
+    await describeSpeakAttachments({
+      model: "@cf/google/gemma-4-26b-a4b-it",
+      ai: ai(async (_model, input) => {
+        prompt = JSON.stringify(input);
+        return { choices: [{ message: { content: "案内状。" } }] };
+      })
+    }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }], undefined, {});
+    expect(prompt).toContain("原文の字のまま一字も変えずに書き起こす");
+    expect(prompt).toContain("要約・言い換え・省略をしない");
+    expect(prompt).toContain("max_completion_tokens\":4096");
   });
 });

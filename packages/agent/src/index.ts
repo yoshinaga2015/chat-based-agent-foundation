@@ -286,6 +286,9 @@ export {
 export {
   CHAT_MODEL_CHOICES,
   DEFAULT_CHAT_MODEL,
+  DEFAULT_VISION_MODEL,
+  VISION_FALLBACK_MODEL,
+  visionModelFor,
   chatModelFor,
   deploymentChatModel,
   installAi,

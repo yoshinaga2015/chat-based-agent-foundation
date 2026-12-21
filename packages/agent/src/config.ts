@@ -17,7 +17,7 @@ export const DEFAULT_CHAT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 export interface ChatModelChoice {
   id: string;
   label: string;
-  /** 添付画像を同じモデルで読めるか。 */
+  /** モデル自身が画像を読めるか。添付は書き起こし用のモデル（visionModelFor）が読むので、画面では使わない。 */
   images: boolean;
   /** free_allocation: Workers AI の無料枠で動く。gateway: クレジットか AI Gateway に保存した自分のキーが要る。 */
   billing: "free_allocation" | "gateway";
@@ -56,6 +56,20 @@ export function isSelectableChatModel(env: Readonly<Record<string, string | unde
 export function chatModelFor(env: Readonly<Record<string, string | undefined>>, threadModel?: string | null): string {
   const chosen = threadModel?.trim();
   return chosen && isSelectableChatModel(env, chosen) ? chosen : deploymentChatModel(env);
+}
+
+/**
+ * 添付の画像を文字に起こすモデル。対話で選んだモデルとは別に決める。
+ * 小さな字の書類では、Gemma 4 26B は地名の字を形の似た字に読み違える（本庄市を本多市など）。
+ * 同じ図面 24 枚で比べ、所在地を全部正しく写せたもののうち最も速く安いのが Claude Haiku 5.5（1 ページ約 0.1 円、クレジット払い）。
+ * AGENT_VISION_MODEL で替えられる。読めなかったときは VISION_FALLBACK_MODEL で読み直す。
+ */
+export const DEFAULT_VISION_MODEL = "anthropic/claude-haiku-5.5";
+/** 起こすモデルが使えないとき（クレジット切れ、障害）の読み直し先。無料枠で画像を読める。 */
+export const VISION_FALLBACK_MODEL = DEFAULT_CHAT_MODEL;
+
+export function visionModelFor(env: Readonly<Record<string, string | undefined>>): string {
+  return env["AGENT_VISION_MODEL"]?.trim() || DEFAULT_VISION_MODEL;
 }
 
 export function loadChatConfig(
