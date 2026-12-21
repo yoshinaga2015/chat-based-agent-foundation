@@ -64,6 +64,8 @@ export interface SessionBlob {
   sendEnabled?: boolean;
   /** 送った記録。1日の上限に使う。旧 blob には無い。 */
   sends?: import("agent").MailRecord[];
+  /** 会話の外に残す文書。旧 blob には無い。 */
+  artifacts?: import("agent").Artifact[];
 }
 
 export function dumpSession(session: Session): SessionBlob {
@@ -97,7 +99,8 @@ export function dumpSession(session: Session): SessionBlob {
     domain: stored.dialogue,
     vault: session.desk.vault,
     sendEnabled: session.desk.sendEnabled,
-    sends: session.desk.sends
+    sends: session.desk.sends,
+    artifacts: session.desk.artifacts
   };
 }
 
@@ -142,6 +145,7 @@ export function loadSession(blob: SessionBlob): Session {
     vault: blob.vault ?? [],
     sendEnabled: blob.sendEnabled === true,
     sends: normalizeSends(blob.sends),
+    artifacts: Array.isArray(blob.artifacts) ? blob.artifacts : [],
     domain: domainPack().load({ dialogue: blob.domain, files: blob.files ?? [] }, blob)
   };
   // 旧 blob は承認待ちを desk 1枠で持っていた。保存時の表示中スレッドへ移す。
@@ -231,6 +235,7 @@ export function dialogueFromSession(session: Session): Pick<
   | "vault"
   | "sendEnabled"
   | "sends"
+  | "artifacts"
 > {
   const full = dumpSession(session);
   return {
@@ -256,7 +261,8 @@ export function dialogueFromSession(session: Session): Pick<
     mcpUserHosts: full.mcpUserHosts,
     domain: full.domain,
     sendEnabled: full.sendEnabled === true,
-    sends: full.sends ?? []
+    sends: full.sends ?? [],
+    artifacts: full.artifacts ?? []
   };
 }
 

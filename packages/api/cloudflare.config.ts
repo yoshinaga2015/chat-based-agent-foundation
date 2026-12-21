@@ -112,6 +112,8 @@ export default defineConfig({
       GITHUB_APP_INSTALLATION_ID: bindings.text(process.env.GITHUB_APP_INSTALLATION_ID ?? ""),
       AGENT_CHAT_MODEL: bindings.text(process.env.AGENT_CHAT_MODEL ?? ""),
       AGENT_VISION_MODEL: bindings.text(process.env.AGENT_VISION_MODEL ?? ""),
+      // Artifact の共有リンクの元（Access の外の fudo-share）。空なら開いている画面と同じ元。
+      FUDO_SHARE_ORIGIN: bindings.text(process.env.FUDO_SHARE_ORIGIN ?? ""),
       CF_ACCESS_TEAM_DOMAIN: bindings.text(process.env.CF_ACCESS_TEAM_DOMAIN ?? ""),
       CF_ACCESS_AUD: bindings.text(process.env.CF_ACCESS_AUD ?? ""),
       FUDO_OWNER_EMAIL: bindings.text(process.env.FUDO_OWNER_EMAIL ?? ""),

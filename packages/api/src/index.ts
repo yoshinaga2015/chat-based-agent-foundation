@@ -5,6 +5,7 @@ import { handleApi } from "./routes";
 import { tickClock } from "./clock";
 import { PACK_JOB_RESULT_PATH } from "./constants";
 import { withAssetCache } from "./assetCache";
+import { SHARE_PATH, readShare, sharePage } from "./share";
 export { BrowserAct } from "./browser-act-do";
 export { SessionDO } from "./session-do";
 export { UserSandbox } from "./user-sandbox";
@@ -40,6 +41,10 @@ export default {
     if (denied) return denied;
     if (url.pathname.startsWith("/api/")) {
       return handleApi(request, env, 40, ctx);
+    }
+    // 共有のページ。本番で人に渡すのは Access の外の fudo-share。ここは手元の開発と、持ち主の見え方の確かめ用。
+    if (request.method === "GET" && url.pathname.startsWith(SHARE_PATH)) {
+      return sharePage(await readShare(env.DB, url.pathname.slice(SHARE_PATH.length), Date.now()));
     }
     if (!env.ASSETS) return new Response("not found", { status: 404 });
     return withAssetCache(url.pathname, await env.ASSETS.fetch(request));
