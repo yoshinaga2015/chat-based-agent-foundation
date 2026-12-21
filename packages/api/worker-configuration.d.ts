@@ -145,6 +145,7 @@ declare namespace Cloudflare {
     DB: D1Database;
     AI: WorkerAi;
     AGENT_CHAT_MODEL?: string;
+    AGENT_VISION_MODEL?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
     FUDO_OWNER_EMAIL?: string;
