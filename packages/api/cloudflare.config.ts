@@ -111,6 +111,7 @@ export default defineConfig({
       GITHUB_APP_ID: bindings.text(process.env.GITHUB_APP_ID ?? ""),
       GITHUB_APP_INSTALLATION_ID: bindings.text(process.env.GITHUB_APP_INSTALLATION_ID ?? ""),
       AGENT_CHAT_MODEL: bindings.text(process.env.AGENT_CHAT_MODEL ?? ""),
+      AGENT_VISION_MODEL: bindings.text(process.env.AGENT_VISION_MODEL ?? ""),
       CF_ACCESS_TEAM_DOMAIN: bindings.text(process.env.CF_ACCESS_TEAM_DOMAIN ?? ""),
       CF_ACCESS_AUD: bindings.text(process.env.CF_ACCESS_AUD ?? ""),
       FUDO_OWNER_EMAIL: bindings.text(process.env.FUDO_OWNER_EMAIL ?? ""),
