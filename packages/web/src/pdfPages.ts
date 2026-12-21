@@ -1,5 +1,5 @@
 // PDF の先頭ページを JPEG にする。スキャンした図面も表組みの概要書も、同じ画像観察で読むため。
-import { SPEAK_PAGE_MAX_BYTES, SPEAK_PDF_MAX_PAGES, type SpeakPageImage } from "agent";
+import { SPEAK_PAGE_MAX_BYTES, SPEAK_PAGE_TEXT_MAX_CHARS, SPEAK_PDF_MAX_PAGES, type SpeakPageImage } from "agent";
 
 /** 長辺の画素数。図面の小さな注記が読める大きさ。 */
 const LONG_SIDE_PX = 1600;
@@ -33,9 +33,10 @@ export async function renderPdfPages(bytes: Uint8Array): Promise<PdfPages> {
       canvas.height = Math.ceil(viewport.height);
       await page.render({ canvas, viewport, background: "#ffffff" }).promise;
       const jpeg = await smallEnoughJpeg(canvas);
+      const text = await embeddedText(page).catch(() => null);
       page.cleanup();
       if (!jpeg) return { ok: false, reason: "page_too_large" };
-      pages.push({ media: "image/jpeg", dataBase64: jpeg });
+      pages.push({ media: "image/jpeg", dataBase64: jpeg, ...(text ? { text } : {}) });
     }
     return { ok: true, pages, pageCount: doc.numPages };
   } catch {
@@ -43,6 +44,43 @@ export async function renderPdfPages(bytes: Uint8Array): Promise<PdfPages> {
   } finally {
     await task.destroy();
   }
+}
+
+type TextItem = { str?: string; hasEOL?: boolean };
+
+/** 埋め込まれた文字に紛れる旧字のうち、資料の見出しや値で照らすもの。 */
+const VARIANTS: Record<string, string> = { 戶: "戸", 內: "内" };
+
+/** ページに埋め込まれた文字を、行の区切りを残して取り出す。使えない文字なら null。 */
+async function embeddedText(page: { getTextContent: () => Promise<{ items: unknown[] }> }): Promise<string | null> {
+  const content = await page.getTextContent();
+  return usableEmbeddedText(content.items as TextItem[]);
+}
+
+/**
+ * 取り出した文字が、観察に添えてよいものか。
+ * 字の対応表を持たない PDF は、文字化けした記号や私用領域の字になる。そうした字が多いページは添えない（添えると、正しい画像の読みを崩す）。
+ * 字が少なすぎるページ（スキャンにページ番号だけ載っているなど）も添えない。
+ */
+export function usableEmbeddedText(items: readonly TextItem[]): string | null {
+  const text = items
+    .map((item) => `${item.str ?? ""}${item.hasEOL ? "\n" : ""}`)
+    .join("")
+    // 部首の字（⾦ など）で埋め込む PDF がある。見た目は同じでも別の字なので、ふつうの漢字に直す。
+    .replace(/[\u2E80-\u2EFF\u2F00-\u2FDF]/gu, (char) => char.normalize("NFKC"))
+    // フォントによっては、戸や内を旧字（戶・內）で埋め込む。見た目はほぼ同じでも別の字で、見出しや値と照らせなくなる。
+    .replace(/[戶內]/gu, (char) => VARIANTS[char] ?? char)
+    .replace(/[ \t\u3000]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const chars = [...text.replace(/\s/g, "")];
+  if (chars.length < 20) return null;
+  const broken = chars.filter((char) => /[\uFFFD\uE000-\uF8FF\u0000-\u001F]/u.test(char)).length;
+  const readable = chars.filter((char) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{L}\p{N}\p{P}\p{S}ー]/u.test(char)).length;
+  // 対応表のない日本語のフォントは、Ã や Æ のような欧文の飾り字に化ける。
+  const latinExtended = chars.filter((char) => /[\u00C0-\u024F]/u.test(char)).length;
+  if (broken / chars.length > 0.02 || readable / chars.length < 0.9 || latinExtended / chars.length > 0.05) return null;
+  return [...text].slice(0, SPEAK_PAGE_TEXT_MAX_CHARS).join("");
 }
 
 async function smallEnoughJpeg(canvas: HTMLCanvasElement): Promise<string | null> {
