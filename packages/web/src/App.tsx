@@ -22,6 +22,7 @@ import {
 import {
   BrowserIcon,
   CaretDownIcon,
+  CheckIcon,
   CaretLeftIcon,
   CaretRightIcon,
   CircleDashedIcon,
@@ -188,6 +189,7 @@ import {
   type WorkflowView
 } from "./types";
 import { BrandLogo } from "./brand";
+import { livePick, skillUtterance } from "./skillPick";
 
 const ATTACH_HINT = `PDF / PNG / JPEG、${SPEAK_ATTACH_MAX_COUNT}件まで、1件3MB・合計12MBまで`;
 const CARD_DRAG = "application/x-fudo-card";
@@ -227,6 +229,9 @@ export function App() {
   const [draft, setDraft] = useState(() => restored.current?.draft ?? "");
   const [error, setError] = useState("");
   const [attachments, setAttachments] = useState<SpeakAttachPayload[]>([]);
+  /** チャット欄の下で選んだスキル。次に送る発言に添える。 */
+  const [skillPick, setSkillPick] = useState<string | null>(null);
+  const [abilityFilterAsk, setAbilityFilterAsk] = useState<{ value: AbilityFilter; nonce: number } | null>(null);
   /** 走っている返答。続けて送った指示は、それぞれ別の返答として並んで走る。 */
   const [runs, setRunsState] = useState<SpeakRun[]>([]);
   const runsRef = useRef<SpeakRun[]>([]);
@@ -572,12 +577,14 @@ export function App() {
   }
 
   function sendDraft() {
-    const utterance = draft.trim();
+    const picked = livePick(skillPick, viewRef.current?.skills ?? []);
+    const utterance = picked ? skillUtterance(picked, draft) : draft.trim();
     if (!utterance && attachments.length === 0) return;
     if (utterance.length > 20_000) {
       setError("メッセージは 20,000 文字以内で入力してください");
       return;
     }
+    setSkillPick(null);
     void send(utterance, attachments);
   }
 
@@ -871,6 +878,16 @@ export function App() {
               setAttachments((current) => [...current, ...read.payloads]);
             }}
             onRemoveAttach={(index) => setAttachments((current) => current.filter((_, at) => at !== index))}
+            skills={view.skills}
+            skillPick={livePick(skillPick, view.skills)}
+            onSkillPick={(name) => {
+              setSkillPick(name);
+              setComposerFocusNonce((n) => n + 1);
+            }}
+            onManageSkills={() => {
+              setAbilityFilterAsk((current) => ({ value: "skill", nonce: (current?.nonce ?? 0) + 1 }));
+              setPane("ability");
+            }}
           />
         ) : pane === "workspace" && registeredWorkspace() ? (
           <WorkspaceFrame target={workspaceTarget} />
@@ -917,6 +934,7 @@ export function App() {
             cliAllow={view.cliAllow ?? []}
             notice={view.abilityNotice}
             developerMode={developerMode}
+            filterAsk={abilityFilterAsk}
             onChange={setView}
           />
         )}
@@ -1401,6 +1419,10 @@ function ChatPane(props: {
   onBrowserHandoffType: (text: string) => Promise<void>;
   onAttach: (files: File[]) => void | Promise<void>;
   onRemoveAttach: (index: number) => void;
+  skills: SkillView[];
+  skillPick: string | null;
+  onSkillPick: (name: string | null) => void;
+  onManageSkills: () => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1644,12 +1666,18 @@ function ChatPane(props: {
             type="button"
             aria-label="送る"
             className="self-center"
-            disabled={!props.draft.trim() && props.attachments.length === 0}
+            disabled={!props.draft.trim() && props.attachments.length === 0 && props.skillPick === null}
             onClick={props.onSend}
           >
             <PaperPlaneTiltIcon size={16} aria-hidden />
           </Button>
         </div>
+        <SkillPicker
+          skills={props.skills}
+          pick={props.skillPick}
+          onPick={props.onSkillPick}
+          onManage={props.onManageSkills}
+        />
       </div>
     </FileDropZone>
   );
@@ -1930,9 +1958,14 @@ function AbilityPane(props: {
   cliAllow: string[];
   notice: string | null;
   developerMode: boolean;
+  /** 外から開いたときに絞る種類。nonce が変わるたびに合わせ直す。 */
+  filterAsk?: { value: AbilityFilter; nonce: number } | null;
   onChange: (view: ProductView) => void;
 }) {
-  const [filter, setFilter] = useState<AbilityFilter>("all");
+  const [filter, setFilter] = useState<AbilityFilter>(() => props.filterAsk?.value ?? "all");
+  useEffect(() => {
+    if (props.filterAsk) setFilter(props.filterAsk.value);
+  }, [props.filterAsk?.nonce]);
   const [createKind, setCreateKind] = useState<CreateKind | null>(null);
   const [editingSkill, setEditingSkill] = useState<SkillView | null>(null);
   const [mcpConnect, setMcpConnect] = useState<ProductView["mcpCatalog"][number] | null>(null);
@@ -3911,6 +3944,66 @@ const MODEL_GROUPS: { billing: ChatModelChoice["billing"]; label: string }[] = [
   { billing: "free_allocation", label: "無料枠" },
   { billing: "gateway", label: "クレジットか自分のキー" }
 ];
+
+/** チャット欄の下。スキルを選ぶと次の発言に添え、最後に管理の画面へ移る。 */
+function SkillPicker(props: {
+  skills: SkillView[];
+  pick: string | null;
+  onPick: (name: string | null) => void;
+  onManage: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-1 px-1">
+      <DropdownMenu>
+        <DropdownMenu.Trigger
+          render={
+            <Button size="sm" variant={props.pick ? "secondary" : "ghost"} type="button" aria-label="スキルを選ぶ">
+              <SparkleIcon size={14} weight={props.pick ? "fill" : "regular"} aria-hidden />
+              <span className="max-w-48 truncate">{props.pick ?? "スキル"}</span>
+              <CaretDownIcon size={12} aria-hidden />
+            </Button>
+          }
+        />
+        <DropdownMenu.Content align="start" className="max-h-80 max-w-80 overflow-y-auto">
+          {props.skills.length > 0 ? (
+            <>
+              <DropdownMenu.Group>
+                {props.skills.map((skill) => (
+                  <DropdownMenu.Item key={skill.name} onClick={() => props.onPick(skill.name)}>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex items-center gap-1.5">
+                        {skill.name}
+                        {skill.name === props.pick ? <CheckIcon size={12} aria-label="選択中" /> : null}
+                      </span>
+                      <span className="line-clamp-1 text-xs text-kumo-subtle">{skill.description}</span>
+                    </span>
+                  </DropdownMenu.Item>
+                ))}
+              </DropdownMenu.Group>
+              <DropdownMenu.Separator />
+            </>
+          ) : null}
+          <DropdownMenu.Item onClick={props.onManage}>
+            <GearSixIcon size={14} aria-hidden />
+            スキルを管理
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+      {props.pick ? (
+        <Button
+          size="sm"
+          shape="square"
+          variant="ghost"
+          type="button"
+          aria-label={`スキル「${props.pick}」を外す`}
+          onClick={() => props.onPick(null)}
+        >
+          <XIcon size={12} aria-hidden />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 function ModelPicker(props: {
   model: string;
