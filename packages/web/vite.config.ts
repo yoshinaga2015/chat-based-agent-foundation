@@ -60,6 +60,11 @@ export default defineConfig({
       "/oauth": {
         target: "http://127.0.0.1:4175",
         timeout: 0
+      },
+      // Artifact の共有のページ。本番は Access の外の別 Worker（fudo-share）が出す。
+      "/s/": {
+        target: "http://127.0.0.1:4175",
+        timeout: 0
       }
     }
   }

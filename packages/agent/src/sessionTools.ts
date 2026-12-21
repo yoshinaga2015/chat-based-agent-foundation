@@ -17,7 +17,9 @@ export type SessionOp =
   | { kind: "thread_select"; id: string }
   | { kind: "thread_rename"; id: string; title: string }
   | { kind: "thread_model"; id: string; model: string }
-  | { kind: "mail_sending"; enabled: boolean };
+  | { kind: "mail_sending"; enabled: boolean }
+  | { kind: "artifact_save"; id?: string; title: string; body: string; source?: string }
+  | { kind: "artifact_delete"; id: string };
 
 export const THREAD_TITLE_MAX = 80;
 

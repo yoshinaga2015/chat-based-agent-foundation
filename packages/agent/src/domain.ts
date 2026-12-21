@@ -256,6 +256,8 @@ export interface DomainPack {
   attach?(desk: Desk, attachment: DomainAttachment, now: number): Desk;
   /** 添付の本文を読み、パックの記録に写す。attach のあとに呼ぶ。 */
   readDocument?(state: unknown, document: DomainDocument, complete: DomainComplete, now: number): Promise<DomainDocumentRead>;
+  /** 記録を Artifact（題と Markdown の本文）に書き出す。書き出せない id なら null。共有のページにも載るので、利用者の連絡先などは入れない。 */
+  exportArtifact?(state: unknown, id: string): { title: string; body: string } | null;
   view?(desk: Desk): Record<string, unknown>;
   routes?: readonly DomainRoute[];
   /** パック独自のツール。ライブのターンだけで動く。 */

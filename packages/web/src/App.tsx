@@ -19,6 +19,7 @@ import {
   useSidebar
 } from "@cloudflare/kumo";
 import {
+  ArticleIcon,
   BrowserIcon,
   CaretDownIcon,
   CheckIcon,
@@ -188,6 +189,7 @@ import {
   type WorkflowView
 } from "./types";
 import { BrandLogo } from "./brand";
+import { ArtifactsPane } from "./ArtifactsPane";
 import { livePick, skillUtterance } from "./skillPick";
 
 const ATTACH_HINT = `PDF / PNG / JPEG、${SPEAK_ATTACH_MAX_COUNT}件まで、1件3MB・合計12MBまで`;
@@ -204,7 +206,8 @@ export function App() {
       fromQuery === "chat" ||
       fromQuery === "documents" ||
       fromQuery === "settings" ||
-      fromQuery === "workspace"
+      fromQuery === "workspace" ||
+      fromQuery === "artifacts"
     ) {
       const url = new URL(window.location.href);
       url.searchParams.delete("pane");
@@ -230,6 +233,7 @@ export function App() {
   const [attachments, setAttachments] = useState<SpeakAttachPayload[]>([]);
   /** チャット欄の下で選んだスキル。次に送る発言に添える。 */
   const [skillPick, setSkillPick] = useState<string | null>(null);
+  const [artifactSelect, setArtifactSelect] = useState<{ id: string | null; nonce: number } | null>(null);
   const [abilityFilterAsk, setAbilityFilterAsk] = useState<{ value: AbilityFilter; nonce: number } | null>(null);
   /** 走っている返答。続けて送った指示は、それぞれ別の返答として並んで走る。 */
   const [runs, setRunsState] = useState<SpeakRun[]>([]);
@@ -540,6 +544,21 @@ export function App() {
     };
     window.addEventListener("fudo-speak", onSpeak);
     return () => window.removeEventListener("fudo-speak", onSpeak);
+  }, []);
+  useEffect(() => {
+    // ワークスペース（パックの画面）が Artifact を書き出したら、一覧を読み直してその Artifact を開く。
+    const onArtifact = (event: Event) => {
+      const id = (event as CustomEvent<{ id?: string }>).detail?.id ?? null;
+      void getSession().then((next) => {
+        setView(next);
+        setArtifactSelect((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 }));
+        leaveGallery();
+        setPane("artifacts");
+      });
+    };
+    window.addEventListener("fudo-artifact", onArtifact);
+    return () => window.removeEventListener("fudo-artifact", onArtifact);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     // 返答の入口（workspace_link）から、ワークスペースの画面のその場所を開く。
@@ -893,6 +912,8 @@ export function App() {
           />
         ) : pane === "workspace" && registeredWorkspace() ? (
           <WorkspaceFrame target={workspaceTarget} />
+        ) : pane === "artifacts" ? (
+          <ArtifactsPane artifacts={view.artifacts ?? []} selectRequest={artifactSelect} onChange={setView} />
         ) : pane === "kanban" ? (
           <KanbanPane cards={view.cards} notice={view.notice} onChange={setView} />
         ) : pane === "documents" ? (
@@ -1101,6 +1122,17 @@ function SidebarPaneButtons(props: {
           <FileTextIcon size={16} aria-hidden />
         </Button>
       ) : null}
+      <Button
+        size="sm"
+        shape="square"
+        variant={props.pane === "artifacts" ? "secondary" : "ghost"}
+        type="button"
+        aria-label="Artifact"
+        aria-pressed={props.pane === "artifacts"}
+        onClick={() => openPane("artifacts")}
+      >
+        <ArticleIcon size={16} aria-hidden />
+      </Button>
       <Button
         size="sm"
         shape="square"

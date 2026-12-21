@@ -8,9 +8,13 @@ import {
   type SpeakAttachment,
   productBrowserSession,
   resolveDailyTokenCap,
+  SHARE_DAYS,
+  artifactInput,
   type DomainRoute
 } from "agent";
 import {
+  saveArtifact,
+  deleteArtifact,
   addCard,
   draftSkill,
   browserHandoffThreadId,
@@ -51,6 +55,7 @@ import {
 } from "session";
 import { resolveServerBuildId, staleBuildHttpResponse } from "./build-id";
 import { STUB_USER_ID } from "./constants";
+import { SHARE_PATH, createShare, listShares, revokeArtifactShares, revokeShare, shareOrigin, type ShareRow } from "./share";
 import { applyAi, applyProcessEnv } from "./env";
 import { corsHeadersFor, rejectBadOrigin } from "./security";
 import { speakLogSseResponse, sseFrame, tokenBatches } from "./speak-sse";
@@ -137,7 +142,50 @@ export async function handleApi(
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeadersFor(request, env) });
     }
+    if (request.method === "GET" && url.pathname === "/api/artifact/shares") {
+      const shares = await listShares(env.DB, STUB_USER_ID, url.searchParams.get("id") ?? "", Date.now());
+      return json(200, { shares: shares.map((row) => shareView(row, env, request)) });
+    }
     if (request.method !== "POST") return new Response(null, { status: 404 });
+    if (url.pathname === "/api/artifact") {
+      const body = await readJson(request);
+      const record = text(body, "record");
+      if (record) {
+        // 記録の書き出しはパックが作る（題と本文）。同じ記録からは同じ Artifact を書き直す。
+        const session = await loadFullSession(env);
+        const exported = domainPack().exportArtifact?.(session.desk.domain, record) ?? null;
+        if (!exported) return json(400, { reason: "record_not_found" });
+        return mutate(env, (s) => saveArtifact(s, { ...exported, source: `record:${record}` }, Date.now()));
+      }
+      const checked = artifactInput(body);
+      if (!checked.ok) return json(400, { reason: checked.reason, constraint: checked.detail.constraint });
+      return mutate(env, (s) => saveArtifact(s, checked.value, Date.now()));
+    }
+    if (url.pathname === "/api/artifact/delete") {
+      const id = text(await readJson(request), "id");
+      await revokeArtifactShares(env.DB, STUB_USER_ID, id, Date.now());
+      return mutate(env, (s) => deleteArtifact(s, id));
+    }
+    if (url.pathname === "/api/artifact/share") {
+      // 外へ公開するので、画面から人が押したときだけ作る（チャットのツールには無い）。
+      const body = await readJson(request);
+      const days = Number(body.days);
+      if (!(SHARE_DAYS as readonly number[]).includes(days)) return json(400, { reason: "invalid_value", constraint: `days は ${SHARE_DAYS.join(" | ")}` });
+      const session = await loadFullSession(env);
+      const artifact = session.desk.artifacts.find((row) => row.id === text(body, "id"));
+      if (!artifact) return json(404, { reason: "record_not_found" });
+      const now = Date.now();
+      const created = await createShare(env.DB, STUB_USER_ID, artifact, days, now);
+      const shares = await listShares(env.DB, STUB_USER_ID, artifact.id, now);
+      return json(200, { share: shareView(created, env, request), shares: shares.map((row) => shareView(row, env, request)) });
+    }
+    if (url.pathname === "/api/artifact/unshare") {
+      const body = await readJson(request);
+      const now = Date.now();
+      await revokeShare(env.DB, STUB_USER_ID, text(body, "token"), now);
+      const shares = await listShares(env.DB, STUB_USER_ID, text(body, "id"), now);
+      return json(200, { shares: shares.map((row) => shareView(row, env, request)) });
+    }
 
     if (url.pathname === "/api/thread") {
       const body = await readJson(request);
@@ -720,6 +768,10 @@ async function browserHandoff(
     corsHeadersFor(request, env),
     Math.max(20, gapMs)
   );
+}
+
+function shareView(row: ShareRow, env: Env, request: Request): { token: string; url: string; createdAt: number; expiresAt: number } {
+  return { token: row.token, url: `${shareOrigin(env, request)}${SHARE_PATH}${row.token}`, createdAt: row.createdAt, expiresAt: row.expiresAt };
 }
 
 function json(status: number, body: unknown): Response {

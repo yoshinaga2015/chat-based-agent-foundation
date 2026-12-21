@@ -539,4 +539,17 @@ export {
 export { UNATTENDED_MODEL, YEN_PER_USD, costYen, isPricedModel, unattendedCaps, type TokenUsage, type UnattendedCaps } from "./pricing";
 export { dayYen, labelPendingWorkflow, monthYen, scheduleLabel, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
 export { groundRecordLinks, RECORD_LINK_PROMPT, WORKSPACE_HREF_PREFIX, workspaceHref } from "./recordLinks";
+export {
+  ARTIFACT_BODY_MAX,
+  ARTIFACT_MAX,
+  ARTIFACT_TITLE_MAX,
+  SHARE_DAYS,
+  artifactInput,
+  removeArtifact,
+  saveArtifactTool,
+  upsertArtifact,
+  type Artifact,
+  type ArtifactInput,
+  type ShareDays
+} from "./artifacts";
 export { manageThreadTool, sessionBriefLines, setMailSendingTool, THREAD_TITLE_MAX, type SessionOp, type ThreadBrief } from "./sessionTools";

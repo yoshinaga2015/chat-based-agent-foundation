@@ -1,6 +1,9 @@
 // 製品の手元セッション。評価卓の画面は使わない。desk と runTurn は同じ関数を通す。
 import { merge3 } from "./merge3";
 import {
+  removeArtifact,
+  upsertArtifact,
+  type ArtifactInput,
   deleteVaultLogin,
   createDesk,
   deskAddCard,
@@ -364,6 +367,18 @@ export function addCard(session: Session, title: string, now: number, state?: st
   return { ...session, desk };
 }
 
+/** Artifact を作るか書き直す。書けなければ理由を notice に出す。 */
+export function saveArtifact(session: Session, input: ArtifactInput, now: number): Session {
+  const saved = upsertArtifact(session.desk.artifacts, input, now);
+  if (!saved.ok) return { ...session, desk: { ...session.desk, notice: saved.detail.constraint } };
+  return { ...session, desk: { ...session.desk, artifacts: saved.artifacts } };
+}
+
+/** Artifact を消す。共有リンクは api が D1 から消す。 */
+export function deleteArtifact(session: Session, id: string): Session {
+  return { ...session, desk: { ...session.desk, artifacts: removeArtifact(session.desk.artifacts, id) } };
+}
+
 export function moveCard(session: Session, id: string, state: string, now: number): Session {
   return { ...session, desk: deskMoveCard(session.desk, id, state, now) };
 }
@@ -707,7 +722,8 @@ async function draftSpeakMounted(
         ? { unattended: true, budget: { model: UNATTENDED_MODEL, yen: quota.unattendedBudgetYen } }
         : {
             threads: withFiles.threads.map((thread) => ({ id: thread.id, title: thread.title, model: thread.model ?? null, active: thread.id === withFiles.activeThreadId })),
-            mailSending: withFiles.desk.sendEnabled
+            mailSending: withFiles.desk.sendEnabled,
+            artifacts: withFiles.desk.artifacts.map((row) => ({ id: row.id, title: row.title, ...(row.source ? { source: row.source } : {}) }))
           }),
       onTool: (event) => {
         if (event.status !== "running") tools.push(event);
@@ -806,6 +822,11 @@ export function applySessionOps(session: Session, ops: readonly SessionOp[] | un
       next = setThreadModel(next, op.id, op.model) ?? next;
     } else if (op.kind === "mail_sending") {
       next = { ...next, desk: deskAllowSend(next.desk, op.enabled) };
+    } else if (op.kind === "artifact_save") {
+      const { kind: _kind, ...input } = op;
+      next = saveArtifact(next, input, now);
+    } else if (op.kind === "artifact_delete") {
+      next = deleteArtifact(next, op.id);
     }
   }
   return next;
@@ -1319,6 +1340,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     mcpCatalog: unknown;
     mcpUserHosts: string[];
     vaultSites?: { origin: string; account?: string }[];
+    artifacts?: unknown[];
     mcpHostAllow: string[];
     cliAllow: string[];
     notes: unknown;
@@ -1373,6 +1395,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     agentAllow: (snap as { agentAllow?: unknown }).agentAllow ?? [],
     mcpUserHosts: snap.mcpUserHosts ?? [],
     vaultSites: snap.vaultSites ?? [],
+    artifacts: snap.artifacts ?? [],
     mcpHostAllow: snap.mcpHostAllow ?? [],
     cliAllow: snap.cliAllow ?? [],
     notes: snap.notes,

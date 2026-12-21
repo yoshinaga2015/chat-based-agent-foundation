@@ -108,6 +108,7 @@ import {
 } from "./browser";
 import { extractWebFacts } from "./webFacts";
 import { manageThreadTool, sessionBriefLines, setMailSendingTool, type SessionOp, type ThreadBrief } from "./sessionTools";
+import { saveArtifactTool, type Artifact } from "./artifacts";
 import {
   browserClick,
   browserClose,
@@ -250,6 +251,8 @@ export interface TurnInput {
   threads?: readonly ThreadBrief[];
   /** メール送信の設定。渡したときだけ set_mail_sending が使える。 */
   mailSending?: boolean;
+  /** Artifact の一覧（題と id）。渡したときだけ save_artifact が使える。 */
+  artifacts?: readonly Pick<Artifact, "id" | "title" | "source">[];
 }
 
 export type LiveTurnInput = Omit<TurnInput, "steps"> & {
@@ -1159,6 +1162,14 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   if (call.name === "set_task_enabled") return setTaskEnabledTool(scheduleState(input, draft), draft, call.args);
   if (call.name === "manage_thread") return manageThreadTool({ threads: input.threads, env: envBag() }, draft.sessionOps, call.args);
   if (call.name === "set_mail_sending") return setMailSendingTool(input, draft.sessionOps, call.args);
+  if (call.name === "save_artifact") {
+    const exporter = domainPack().exportArtifact;
+    const state = draft.domainState ?? input.domain;
+    return saveArtifactTool({
+      ...(input.artifacts ? { artifacts: input.artifacts } : {}),
+      ...(exporter ? { exportRecord: (id: string) => exporter(state, id) } : {})
+    }, draft.sessionOps, call.args);
+  }
   if (domainPack().tools?.some((tool) => tool.name === call.name)) {
     return { ok: false, reason: "unavailable", detail: { constraint: "このツールはライブの対話でだけ動く" } };
   }

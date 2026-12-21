@@ -500,6 +500,24 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
       required: ["enabled"]
     }
   },
+  save_artifact: {
+    description: [
+      "Artifact（会話の外に残す、題と Markdown の本文の文書）を作る・書き直す・消す・一覧する。利用者が文書にまとめて残したい、人に渡したいと頼んだときに使う。",
+      "作るときは title と body（Markdown。表、見出し、箇条書き）。記録をそのまま書き出すときは record に記録の id を渡せば、本文は殻が作る。",
+      "id を渡すとその Artifact を書き直す。op: list で一覧、op: delete で消す。",
+      "共有リンク（期限付きの URL）はチャットからは作れない。利用者が Artifact の画面で作る。"
+    ].join(" "),
+    parameters: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["save", "list", "delete"], description: "既定は save" },
+        id: { type: "string", description: "書き直す、消す Artifact の id" },
+        title: { type: "string", description: "題（120字まで）" },
+        body: { type: "string", description: "Markdown の本文" },
+        record: { type: "string", description: "書き出す記録の id。渡すと title と body は省ける" }
+      }
+    }
+  },
   compare_rows: {
     description: [
       "揃った数値行を比較する画面を出す。どっちがよいか・列で並べて見たいときに使う。",

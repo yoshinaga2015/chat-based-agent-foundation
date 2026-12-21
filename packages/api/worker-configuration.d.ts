@@ -146,6 +146,7 @@ declare namespace Cloudflare {
     AI: WorkerAi;
     AGENT_CHAT_MODEL?: string;
     AGENT_VISION_MODEL?: string;
+    FUDO_SHARE_ORIGIN?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
     FUDO_OWNER_EMAIL?: string;

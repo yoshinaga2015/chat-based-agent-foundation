@@ -7,12 +7,19 @@
     "build": "export FUDO_BUILD_ID=\"${FUDO_BUILD_ID:-$(git rev-parse --short HEAD 2>/dev/null || printf 0000000)-$(date +%s)}\" && pnpm --filter web build && cf build",
     "deploy": "export FUDO_BUILD_ID=\"${FUDO_BUILD_ID:-$(git rev-parse --short HEAD 2>/dev/null || printf 0000000)-$(date +%s)}\" && pnpm --filter web build && cf deploy",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config vitest.config.ts",
+    "deploy:share": "cd share && ln -sfn ../node_modules node_modules && cf deploy"
   },
   "dependencies": {
     "@cloudflare/puppeteer": "^1.4.0",
     "agent": "workspace:*",
-    "session": "workspace:*"
+    "hast-util-to-html": "9.0.5",
+    "rehype-sanitize": "6.0.0",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "remark-rehype": "11.1.2",
+    "session": "workspace:*",
+    "unified": "11.0.5"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-beta.v.3",

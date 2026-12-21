@@ -33,6 +33,7 @@ import { runTurn, type TurnResult } from "./turn";
 import { applyPendingWorkflow, type PendingWorkflow } from "./scheduleTools";
 import { fireDue, saveWorkflow, type FlowWorld, type QueuedAgentTurn, type Workflow } from "./workflow";
 import type { SealedVaultLogin } from "./vault";
+import type { Artifact } from "./artifacts";
 
 export const DEMO_JOB = "demo.ping";
 export const LEDGER_SNAPSHOT_JOB = "ledger.snapshot";
@@ -65,6 +66,8 @@ export interface Desk {
   sends: MailRecord[];
   /** サイトごとのログイン。ユーザー名とパスワードは封じたまま。 */
   vault: SealedVaultLogin[];
+  /** 会話の外に残す文書。共有リンクは api が D1 に持つ。 */
+  artifacts: Artifact[];
 }
 
 export function createDesk(): Desk {
@@ -93,6 +96,7 @@ export function createDesk(): Desk {
     domain: pack.empty(),
     sends: [],
     vault: [],
+    artifacts: [],
     registries: registerJob(registerJob(withCalcs, DEMO_JOB), LEDGER_SNAPSHOT_JOB)
   };
 }
@@ -580,6 +584,9 @@ export function snapshot(desk: Desk): unknown {
         }
       : null,
     vaultSites: desk.vault.map((entry) => ({ origin: entry.origin, account: entry.account ?? "" })),
+    artifacts: [...desk.artifacts]
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+      .map((row) => ({ id: row.id, title: row.title, body: row.body, createdAt: row.createdAt, updatedAt: row.updatedAt, ...(row.source ? { source: row.source } : {}) })),
     sends: desk.sends.map((record) => ({
       kind: record.kind,
       subject: record.subject,

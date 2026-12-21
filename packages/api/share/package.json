@@ -1,0 +1,9 @@
+{
+  "name": "fudo-share",
+  "private": true,
+  "type": "module",
+  "description": "Artifact の共有のページだけを出す Worker。Access の外に置く。依存は親の packages/api のものを使う。",
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-beta.v.3"
+  }
+}

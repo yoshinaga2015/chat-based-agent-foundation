@@ -303,7 +303,25 @@ export type UiPart = UiPartBody & UiPartMeta;
 export type PickItem = Extract<UiPart, { kind: "picks" }>["items"][number];
 export type PlaceItem = Extract<UiPart, { kind: "place_list" }>["items"][number];
 
-export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings" | "workspace";
+export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings" | "workspace" | "artifacts";
+
+/** 会話の外に残す文書。本文は Markdown。 */
+export interface ArtifactView {
+  id: string;
+  title: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+  source?: string;
+}
+
+/** Artifact の共有リンク。期限を過ぎたもの、取り消したものは返らない。 */
+export interface ShareView {
+  token: string;
+  url: string;
+  createdAt: number;
+  expiresAt: number;
+}
 
 export interface ThreadLine {
   role: "user" | "assistant";
@@ -418,6 +436,8 @@ export interface ProductView {
   lines: ThreadLine[];
   cards: CardView[];
   skills: SkillView[];
+  /** 会話の外に残す文書。新しく直した順。 */
+  artifacts?: ArtifactView[];
   workflows: WorkflowView[];
   posts: string[];
   ran: string[];
