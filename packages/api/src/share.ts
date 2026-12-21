@@ -215,7 +215,7 @@ export function sharePage(share: ShareLookup): Response {
     "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   };
   if (share.status !== "ok") {
-    const body = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>開けないリンク</title><style>${PAGE_STYLE}</style></head><body><main><h1>このリンクは開けません</h1><p class="meta">有効期限が切れたか、共有が取り消されました。送った人に新しいリンクを頼んでください。</p></main></body></html>`;
+    const body = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>開けないリンク</title><style>${PAGE_STYLE}</style></head><body><main><h1>このリンクは開けません</h1><p class="meta">有効期限が切れたか、共有リンクが削除されました。送った人に新しいリンクを頼んでください。</p></main></body></html>`;
     return new Response(body, { status: 410, headers });
   }
   const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(share.title)}</title><style>${PAGE_STYLE}</style></head><body><main><h1>${escapeHtml(share.title)}</h1><p class="meta">${escapeHtml(dateText(share.createdAt))} に共有・${escapeHtml(dateText(share.expiresAt))} まで</p><article>${markdownToSafeHtml(share.body)}</article><footer>このページはリンクを知っている人だけが開けます。期限を過ぎると開けなくなります。</footer></main></body></html>`;
