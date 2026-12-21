@@ -3052,7 +3052,7 @@ function DocumentVersionsMenu(props: { doc: DocumentView; onOpen: (version: Docu
     >
       <DropdownMenu.Trigger
         render={
-          <Button size="sm" variant="ghost" type="button" aria-label={`${props.doc.name} の版`}>
+          <Button size="sm" variant="ghost" type="button" aria-label={`${props.doc.name} のバージョン`}>
             v{props.doc.version}
             <CaretDownIcon size={12} aria-hidden />
           </Button>
