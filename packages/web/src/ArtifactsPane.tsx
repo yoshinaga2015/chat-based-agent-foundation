@@ -2,8 +2,8 @@
  * Artifact の画面。会話の外に残した文書を読み、期限付きの共有リンクを作る。
  * 共有リンクは外へ公開するので、作るのはこの画面で人が押したときだけ（チャットからは作れない）。
  */
-import { Button, Dialog, Empty, Input, InputArea, Radio, Select, Text } from "@cloudflare/kumo";
-import { ArrowLeftIcon, CheckIcon, CopyIcon, PencilSimpleIcon, ShareNetworkIcon, TrashIcon } from "@phosphor-icons/react";
+import { Banner, Button, ClipboardText, Dialog, Empty, Input, InputArea, Radio, Select, Text } from "@cloudflare/kumo";
+import { ArrowLeftIcon, PencilSimpleIcon, ShareNetworkIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { apiFetch, postJson } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -100,13 +100,13 @@ export function ArtifactsPane(props: {
                 <div className="flex flex-wrap items-center gap-2">
                   <Select
                     size="sm"
-                    aria-label="版"
-                    items={[{ value: "latest", label: `最新（${dateText(current.updatedAt)}）` }, ...history.map((row, index) => ({ value: String(index), label: `${dateText(row.at)} の版` }))]}
+                    aria-label="バージョン"
+                    items={[{ value: "latest", label: `最新バージョン（${dateText(current.updatedAt)}）` }, ...history.map((row, index) => ({ value: String(index), label: `${dateText(row.at)} のバージョン` }))]}
                     value={version === null ? "latest" : String(version)}
                     onValueChange={(value) => setVersion(value === "latest" || typeof value !== "string" ? null : Number(value))}
                   >
-                    <Select.Option value="latest">最新（{dateText(current.updatedAt)}）</Select.Option>
-                    {history.map((row, index) => <Select.Option key={row.at} value={String(index)}>{dateText(row.at)} の版</Select.Option>)}
+                    <Select.Option value="latest">最新バージョン（{dateText(current.updatedAt)}）</Select.Option>
+                    {history.map((row, index) => <Select.Option key={row.at} value={String(index)}>{dateText(row.at)} のバージョン</Select.Option>)}
                   </Select>
                   {shown ? (
                     <Button
@@ -118,7 +118,7 @@ export function ArtifactsPane(props: {
                         props.onChange(view);
                       })}
                     >
-                      この版に戻す
+                      このバージョンに戻す
                     </Button>
                   ) : null}
                 </div>
@@ -150,12 +150,12 @@ function ShareDialog(props: { artifact: ArtifactView; open: boolean; onOpenChang
   const [shares, setShares] = useState<ShareView[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState<string | null>(null);
+  const [justCopied, setJustCopied] = useState(false);
 
   useEffect(() => {
     if (!props.open) return;
     setError("");
-    setCopied(null);
+    setJustCopied(false);
     void apiFetch(`/api/artifact/shares?id=${encodeURIComponent(props.artifact.id)}`)
       .then((response) => response.json() as Promise<{ shares?: ShareView[] }>)
       .then((body) => setShares(body.shares ?? []))
@@ -165,9 +165,10 @@ function ShareDialog(props: { artifact: ArtifactView; open: boolean; onOpenChang
   async function copy(url: string) {
     try {
       await navigator.clipboard.writeText(url);
-      setCopied(url);
+      setJustCopied(true);
+      window.setTimeout(() => setJustCopied(false), 2000);
     } catch {
-      setError("写せませんでした。リンクを選んで手で写してください");
+      setError("コピーできませんでした。下のリンクからコピーしてください");
     }
   }
 
@@ -212,10 +213,10 @@ function ShareDialog(props: { artifact: ArtifactView; open: boolean; onOpenChang
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog size="lg" className="flex flex-col gap-5 p-5 sm:p-6">
         <Dialog.Title className="m-0 text-base font-medium text-kumo-default">「{props.artifact.title}」を共有</Dialog.Title>
-        <Text size="sm" variant="secondary" as="p">リンクを知っている人は、ログインせずに読めます。</Text>
-        <Radio.Group legend="見せる版" value={mode} onValueChange={(value) => setMode(value === "latest" ? "latest" : "fixed")}>
-          <Radio.Item label="今の版（あとで書き直しても変わらない）" value="fixed" />
-          <Radio.Item label="いつも最新（書き直すと、渡したリンクの中身も変わる）" value="latest" />
+        <Dialog.Description className="m-0 text-sm text-kumo-subtle">リンクを知っている人は、ログインせずに読めます。</Dialog.Description>
+        <Radio.Group legend="共有するバージョン" appearance="card" value={mode} onValueChange={(value) => setMode(value === "latest" ? "latest" : "fixed")}>
+          <Radio.Item label="現在のバージョン" description="あとで編集しても、共有したリンクの中身は変わりません" value="fixed" />
+          <Radio.Item label="最新バージョン" description="編集すると、共有したリンクの中身も変わります" value="latest" />
         </Radio.Group>
         <div className="flex flex-wrap items-end gap-2">
           <Select
@@ -228,29 +229,17 @@ function ShareDialog(props: { artifact: ArtifactView; open: boolean; onOpenChang
             {SHARE_DAY_CHOICES.map((choice) => <Select.Option key={choice.value} value={choice.value}>{choice.label}</Select.Option>)}
           </Select>
           <Button size="sm" variant="primary" type="button" disabled={busy} onClick={() => void create()}>
-            {busy ? "作っています" : "リンクを作って写す"}
+            {busy ? "作っています" : justCopied ? "Copied!" : "リンクを作ってコピー"}
           </Button>
         </div>
-        {error ? <p role="alert" className="m-0 rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger">{error}</p> : null}
+        {error ? <Banner variant="error" size="sm" title={error} /> : null}
         {shares.length > 0 ? (
-          <ul aria-label="開けるリンク" className="m-0 flex list-none flex-col gap-2 p-0">
+          <ul aria-label="開けるリンク" className="m-0 flex list-none flex-col gap-3 p-0">
             {shares.map((share) => (
-              <li key={share.token} className="flex flex-col gap-1.5 rounded-md bg-kumo-tint p-3">
-                <div className="flex items-center gap-2">
-                  <input
-                    readOnly
-                    aria-label="共有リンク"
-                    value={share.url}
-                    onFocus={(event) => event.currentTarget.select()}
-                    className="min-w-0 flex-1 truncate rounded-md border border-kumo-line bg-kumo-base px-2 py-1 text-xs"
-                  />
-                  <Button size="sm" variant="secondary" type="button" onClick={() => void copy(share.url)}>
-                    {copied === share.url ? <CheckIcon size={14} aria-hidden /> : <CopyIcon size={14} aria-hidden />}
-                    {copied === share.url ? "写した" : "写す"}
-                  </Button>
-                </div>
+              <li key={share.token} className="flex flex-col gap-1.5">
+                <ClipboardText text={share.url} size="sm" tooltip={{ text: "コピー", copiedText: "Copied!", side: "top" }} labels={{ copyAction: "リンクをコピー" }} />
                 <div className="flex items-center justify-between gap-2">
-                  <Text size="xs" variant="secondary" as="span">{share.mode === "latest" ? "いつも最新・" : "共有した時点の版・"}{dateText(share.expiresAt)} まで</Text>
+                  <Text size="xs" variant="secondary" as="span">{share.mode === "latest" ? "最新バージョン" : "共有した時点のバージョン"}・{dateText(share.expiresAt)} まで</Text>
                   <Button size="sm" variant="ghost" type="button" onClick={() => void revoke(share.token)}>取り消す</Button>
                 </div>
               </li>
@@ -303,7 +292,7 @@ function EditDialog(props: { artifact: ArtifactView; open: boolean; onOpenChange
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog size="lg" className="flex max-h-[90dvh] flex-col gap-4 p-5 sm:p-6">
         <Dialog.Title className="m-0 text-base font-medium text-kumo-default">Artifact を編集</Dialog.Title>
-        {error ? <p role="alert" className="m-0 rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger">{error}</p> : null}
+        {error ? <Banner variant="error" size="sm" title={error} /> : null}
         <Input size="sm" label="題" value={title} onValueChange={setTitle} />
         <InputArea label="本文（Markdown）" value={body} onValueChange={setBody} rows={16} className="font-mono text-xs" />
         <div className="flex justify-end gap-2">
