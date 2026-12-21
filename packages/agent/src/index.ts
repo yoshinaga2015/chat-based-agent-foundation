@@ -542,14 +542,18 @@ export { groundRecordLinks, RECORD_LINK_PROMPT, WORKSPACE_HREF_PREFIX, workspace
 export {
   ARTIFACT_BODY_MAX,
   ARTIFACT_MAX,
+  ARTIFACT_HISTORY_MAX,
   ARTIFACT_TITLE_MAX,
   SHARE_DAYS,
+  SHARE_MODES,
   artifactInput,
   removeArtifact,
   saveArtifactTool,
   upsertArtifact,
   type Artifact,
   type ArtifactInput,
-  type ShareDays
+  type ArtifactVersion,
+  type ShareDays,
+  type ShareMode
 } from "./artifacts";
 export { manageThreadTool, sessionBriefLines, setMailSendingTool, THREAD_TITLE_MAX, type SessionOp, type ThreadBrief } from "./sessionTools";

@@ -13,7 +13,19 @@ export interface Artifact {
   updatedAt: number;
   /** パックの記録から書き出したときの、その記録の id。書き直すときに同じ Artifact を上書きする。 */
   source?: string;
+  /** 書き直す前の版（新しい順、ARTIFACT_HISTORY_MAX 件まで）。前の版を見たり、戻したりする。 */
+  history?: ArtifactVersion[];
 }
+
+export interface ArtifactVersion {
+  title: string;
+  body: string;
+  /** その版を保存した時刻。 */
+  at: number;
+}
+
+/** 残す前の版の数。本文は最大 5 万字なので、多く残すと画面に送る量が増える。 */
+export const ARTIFACT_HISTORY_MAX = 10;
 
 export const ARTIFACT_TITLE_MAX = 120;
 export const ARTIFACT_BODY_MAX = 50_000;
@@ -23,6 +35,9 @@ export const ARTIFACT_MAX = 200;
 /** 共有リンクの有効期限（日）。画面とチャットで同じ選択肢を使う。 */
 export const SHARE_DAYS = [1, 7, 30] as const;
 export type ShareDays = (typeof SHARE_DAYS)[number];
+/** fixed は共有した時点の版を見せる。latest は書き直すたびに最新を見せる。 */
+export const SHARE_MODES = ["fixed", "latest"] as const;
+export type ShareMode = (typeof SHARE_MODES)[number];
 
 export type ArtifactInput = { id?: string; title: string; body: string; source?: string };
 
@@ -57,7 +72,11 @@ export function upsertArtifact(
     : input.source ? list.find((row) => row.source === input.source) : undefined;
   if (input.id && !target) return { ok: false, reason: "record_not_found", detail: { constraint: "id は Artifact の一覧の id", id: input.id } };
   if (target) {
-    const next = { ...target, title: input.title, body: input.body, updatedAt: now };
+    // 中身が変わらなければ版を増やさない（同じ記録を書き出し直したときなど）。
+    if (target.title === input.title && target.body === input.body) return { ok: true, artifacts: [...list], id: target.id };
+    const previous: ArtifactVersion = { title: target.title, body: target.body, at: target.updatedAt };
+    const history = [previous, ...(target.history ?? [])].slice(0, ARTIFACT_HISTORY_MAX);
+    const next = { ...target, title: input.title, body: input.body, updatedAt: now, history };
     return { ok: true, artifacts: list.map((row) => (row.id === target.id ? next : row)), id: target.id };
   }
   if (list.length >= ARTIFACT_MAX) return { ok: false, reason: "unavailable", detail: { constraint: `Artifact は ${ARTIFACT_MAX} 件まで。使わないものを消す` } };
