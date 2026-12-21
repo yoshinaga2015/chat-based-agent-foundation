@@ -61,10 +61,11 @@ export function chatModelFor(env: Readonly<Record<string, string | undefined>>, 
 /**
  * 添付の画像を文字に起こすモデル。対話で選んだモデルとは別に決める。
  * 小さな字の書類では、Gemma 4 26B は地名の字を形の似た字に読み違える（本庄市を本多市など）。
- * 同じ図面 24 枚で比べ、所在地を全部正しく写せたもののうち最も速く安いのが Claude Haiku 5.5（1 ページ約 0.1 円、クレジット払い）。
- * AGENT_VISION_MODEL で替えられる。読めなかったときは VISION_FALLBACK_MODEL で読み直す。
+ * 同じ図面 24 枚で比べ、所在地は Claude の Haiku・Sonnet・Opus 5.5 とも全部正しく写せた。項目全体では Sonnet 5.5 が
+ * 小さな字でも 99%（Haiku は 97%）。読み違いの余地を減らすため Sonnet 5.5 にする（1 ページ約 2 円、クレジット払い）。
+ * AGENT_VISION_MODEL で替えられる（安くするなら anthropic/claude-haiku-5.5、約 0.15 円）。読めなかったときは VISION_FALLBACK_MODEL で読み直す。
  */
-export const DEFAULT_VISION_MODEL = "anthropic/claude-haiku-5.5";
+export const DEFAULT_VISION_MODEL = "anthropic/claude-sonnet-5.5";
 /** 起こすモデルが使えないとき（クレジット切れ、障害）の読み直し先。無料枠で画像を読める。 */
 export const VISION_FALLBACK_MODEL = DEFAULT_CHAT_MODEL;
 

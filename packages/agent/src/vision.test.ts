@@ -131,7 +131,7 @@ describe("書き起こし用のモデル", () => {
         return { choices: [{ message: { content: "案内状。" } }] };
       })
     }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }], undefined, {});
-    expect(used).toEqual(["anthropic/claude-haiku-5.5"]);
+    expect(used).toEqual(["anthropic/claude-sonnet-5.5"]);
   });
 
   it("AGENT_VISION_MODEL で替えられる", async () => {
@@ -152,11 +152,11 @@ describe("書き起こし用のモデル", () => {
       model: "openai/gpt-6-luna",
       ai: ai(async (model) => {
         used.push(model);
-        if (model === "anthropic/claude-haiku-5.5") throw new Error("insufficient credits");
+        if (model === "anthropic/claude-sonnet-5.5") throw new Error("insufficient credits");
         return { choices: [{ message: { content: "案内状。" } }] };
       })
     }, [{ name: "a.png", media: "image/png", dataBase64: "qq==" }], undefined, {});
-    expect(used).toEqual(["anthropic/claude-haiku-5.5", "@cf/google/gemma-4-26b-a4b-it"]);
+    expect(used).toEqual(["anthropic/claude-sonnet-5.5", "@cf/google/gemma-4-26b-a4b-it"]);
     expect(out.text).toContain("案内状。");
   });
 
