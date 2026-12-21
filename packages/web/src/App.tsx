@@ -701,8 +701,9 @@ export function App() {
         onFocusComposer={focusComposer}
       />
       <Sidebar>
-        <Sidebar.Header>
-          <div className="flex min-w-0 flex-1 items-center gap-2 px-2 group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:px-0">
+        {/* 閉じた細い帯では、ボタンを縦に積む。Kumo の見出しと足元は高さが決まっているので、閉じたときだけ中身の高さにする。 */}
+        <Sidebar.Header className="group-data-[state=collapsed]/sidebar:h-auto group-data-[state=collapsed]/sidebar:py-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 px-2 group-data-[state=collapsed]/sidebar:flex-col group-data-[state=collapsed]/sidebar:gap-1 group-data-[state=collapsed]/sidebar:px-0">
             <div className="min-w-0 flex-1 truncate group-data-[state=collapsed]/sidebar:hidden">
               <BrandLogo />
             </div>
@@ -733,7 +734,8 @@ export function App() {
             onOpenThread={openThread}
           />
         </Sidebar.Content>
-        <Sidebar.Footer>
+        <Sidebar.Footer className="group-data-[state=collapsed]/sidebar:h-auto group-data-[state=collapsed]/sidebar:py-2">
+          <div className="flex w-full items-center gap-1 group-data-[state=collapsed]/sidebar:flex-col">
           <SidebarPaneButtons
             pane={pane}
             documentsEnabled={view?.documentsEnabled === true}
@@ -745,6 +747,7 @@ export function App() {
             }}
           />
           <DesktopSidebarToggle />
+          </div>
         </Sidebar.Footer>
       </Sidebar>
       {/* relative で、中の位置を指定した要素（読み上げ用の隠し表など）の基準を main にする。基準が外にあると overflow で切れず、ページ全体が下へ伸びる。 */}
@@ -1008,7 +1011,7 @@ function DesktopSidebarToggle() {
   const { isMobile } = useSidebar();
   if (isMobile) return null;
   return (
-    <Sidebar.Trigger className="ml-auto" aria-label="サイドバー">
+    <Sidebar.Trigger className="ml-auto group-data-[state=collapsed]/sidebar:ml-0" aria-label="サイドバー">
       <SidebarSimpleIcon size={16} aria-hidden />
     </Sidebar.Trigger>
   );
@@ -1205,8 +1208,8 @@ function SidebarThreadList(props: {
   const running = new Set(props.runningThreadIds);
   return (
     <Sidebar.Group>
-      <div className="mt-4 mb-2 flex items-center gap-1 px-1 [[data-sidebar=group]:first-child_&]:mt-2">
-        <span className="min-w-0 flex-1 truncate px-2 text-sm font-medium text-kumo-subtle">会話</span>
+      <div className="mt-4 mb-2 flex items-center gap-1 px-1 group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:px-0 [[data-sidebar=group]:first-child_&]:mt-2">
+        <span className="min-w-0 flex-1 truncate px-2 text-sm font-medium text-kumo-subtle group-data-[state=collapsed]/sidebar:hidden">会話</span>
         <Button
           size="sm"
           shape="square"
@@ -1223,7 +1226,8 @@ function SidebarThreadList(props: {
           <PlusIcon size={14} aria-hidden />
         </Button>
       </div>
-      <Sidebar.Menu>
+      {/* 閉じた細い帯では題が1字に切れて読めないので、一覧は出さない。新しい会話のボタンだけ残す。 */}
+      <Sidebar.Menu className="group-data-[state=collapsed]/sidebar:hidden">
         {props.threads.map((thread) => (
           <Sidebar.MenuItem key={thread.id}>
             {props.editingThreadId === thread.id ? (
