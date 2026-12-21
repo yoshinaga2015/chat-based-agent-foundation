@@ -202,7 +202,7 @@ function ShareDialog(props: { artifact: ArtifactView; open: boolean; onOpenChang
       body: JSON.stringify({ id: props.artifact.id, token })
     }).catch(() => null);
     if (!response?.ok) {
-      setError("取り消せませんでした");
+      setError("削除できませんでした");
       return;
     }
     const body = (await response.json()) as { shares?: ShareView[] };
@@ -240,7 +240,7 @@ function ShareDialog(props: { artifact: ArtifactView; open: boolean; onOpenChang
                 <ClipboardText text={share.url} size="sm" tooltip={{ text: "コピー", copiedText: "Copied!", side: "top" }} labels={{ copyAction: "リンクをコピー" }} />
                 <div className="flex items-center justify-between gap-2">
                   <Text size="xs" variant="secondary" as="span">{share.mode === "latest" ? "最新バージョン" : "共有した時点のバージョン"}・{dateText(share.expiresAt)} まで</Text>
-                  <Button size="sm" variant="ghost" type="button" onClick={() => void revoke(share.token)}>取り消す</Button>
+                  <Button size="sm" variant="ghost" type="button" onClick={() => void revoke(share.token)}>削除</Button>
                 </div>
               </li>
             ))}
