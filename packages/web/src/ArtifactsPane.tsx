@@ -73,7 +73,7 @@ export function ArtifactsPane(props: {
                 <Text variant="heading" as="h2" id="artifact-title" DANGEROUS_className="min-w-0 flex-1 truncate">{current.title}</Text>
                 <Button size="sm" variant="secondary" type="button" onClick={() => setEditing(true)}>
                   <PencilSimpleIcon size={14} aria-hidden />
-                  直す
+                  編集
                 </Button>
                 <Button size="sm" variant="primary" type="button" onClick={() => setSharing(true)}>
                   <ShareNetworkIcon size={14} aria-hidden />
@@ -302,7 +302,7 @@ function EditDialog(props: { artifact: ArtifactView; open: boolean; onOpenChange
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog size="lg" className="flex max-h-[90dvh] flex-col gap-4 p-5 sm:p-6">
-        <Dialog.Title className="m-0 text-base font-medium text-kumo-default">Artifact を直す</Dialog.Title>
+        <Dialog.Title className="m-0 text-base font-medium text-kumo-default">Artifact を編集</Dialog.Title>
         {error ? <p role="alert" className="m-0 rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger">{error}</p> : null}
         <Input size="sm" label="題" value={title} onValueChange={setTitle} />
         <InputArea label="本文（Markdown）" value={body} onValueChange={setBody} rows={16} className="font-mono text-xs" />
