@@ -10,6 +10,7 @@ export function applyProcessEnv(env: Env): void {
   const bag = root.process.env;
   const keys = [
     "AGENT_CHAT_MODEL",
+    "AGENT_VISION_MODEL",
     "FUDO_DAILY_TOKEN_CAP",
     "FUDO_UNATTENDED_YEN_PER_RUN",
     "FUDO_UNATTENDED_YEN_PER_DAY",

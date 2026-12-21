@@ -1,6 +1,5 @@
 import {
   Banner,
-  Badge,
   Button,
   Popover,
   Checkbox,
@@ -1589,13 +1588,6 @@ function ChatPane(props: {
                 <Button size="sm" variant="ghost" type="button" aria-label={`${item.name} を外す`} onClick={() => props.onRemoveAttach(index)}>外す</Button>
               </li>
             ))}
-            {props.modelChoices.find((choice) => choice.id === props.model)?.images === false ? (
-              <li>
-                <Text variant="secondary" size="sm" as="span" role="status">
-                  Vision 非対応
-                </Text>
-              </li>
-            ) : null}
           </ul>
         ) : null}
         <input
@@ -4038,10 +4030,7 @@ function ModelPicker(props: {
             <Select.GroupLabel>{group.label}</Select.GroupLabel>
             {items.map((choice) => (
               <Select.Option key={choice.id} value={choice.id}>
-                <span className="flex items-center gap-2">
-                  {choice.label}
-                  {choice.images ? <Badge variant="neutral">Vision</Badge> : null}
-                </span>
+                {choice.label}
               </Select.Option>
             ))}
           </Select.Group>
