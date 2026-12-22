@@ -9,7 +9,8 @@ export type WorkspaceSlot = {
   label: string;
   icon: Icon;
   /** target は返答の入口（workspace_link）が渡す、画面の中の場所。中身は殻が知らない。nonce は同じ場所を続けて開くときの区別。 */
-  Panel: ComponentType<{ fetch: WorkspaceFetch; target?: { value: string; nonce: number } | null }>;
+  /** active は、画面が見えているか。殻は一度開いた画面を作り直さずに隠すので、見えたときに読み直す合図に使う。 */
+  Panel: ComponentType<{ fetch: WorkspaceFetch; target?: { value: string; nonce: number } | null; active?: boolean }>;
   /** 画面の部品（候補カードのボタン、フォーム）が直接呼んでよいパックの経路か。無ければ直接は呼ばない。 */
   allowAction?: (request: { path: string; body: Record<string, unknown> }) => boolean;
 };

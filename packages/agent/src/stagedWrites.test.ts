@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { installDomainPack, resetDomainPack, type DomainPack } from "./domain";
+import { emptyLedger } from "./ledger";
+import { runLiveTurn } from "./turn";
+
+const now = Date.parse("2026-11-27T00:00:00Z");
+afterEach(() => resetDomainPack());
+
+/** fields.bad を含む書き込みだけを弾き、確定した書き込みを rows に並べる。 */
+function rowsPack(): DomainPack {
+  return {
+    id: "rows",
+    empty: () => ({ rows: [] }),
+    dump: () => ({ dialogue: {}, files: [] }),
+    load: () => ({ rows: [] }),
+    calcNames: [],
+    calcs: () => new Map(),
+    records: {
+      kinds: ["sample"],
+      commit(state, ops) {
+        if (ops.some((op) => op.fields.bad)) return { ok: false, reason: "invalid_value", detail: { constraint: "bad は書けない" } };
+        return { ok: true, state: { rows: [...(state as { rows: unknown[] }).rows, ...ops.map((op) => op.fields)] } };
+      }
+    }
+  };
+}
+
+function write(fields: object, n: number) {
+  return { content: null, toolCalls: [{ id: String(n), type: "function" as const, function: { name: "write_records", arguments: JSON.stringify({ ops: [{ kind: "sample", id: "p1", fields }] }) } }], tokens: 1 };
+}
+
+async function turnWith(calls: object[], answer: string) {
+  installDomainPack(rowsPack());
+  let round = 0;
+  return runLiveTurn({
+    ledger: emptyLedger(),
+    domain: { rows: [] },
+    now,
+    userText: "調べて書いて",
+    browserHostAllow: [],
+    complete: async () => {
+      const fields = calls[round];
+      round += 1;
+      return fields ? write(fields, round) : { content: answer, toolCalls: [], tokens: 1 };
+    }
+  });
+}
+
+describe("1件ずつ書く途中で弾かれたとき", () => {
+  it("弾かれた書き込みだけを捨て、先に受け付けた書き込みは確定する", async () => {
+    const turn = await turnWith([{ a: 1 }, { a: 2 }, { bad: true }], "2件を書きました。");
+    expect(turn.operation.ok).toBe(true);
+    expect(turn.domain).toEqual({ rows: [{ a: 1 }, { a: 2 }] });
+    expect(turn.text).toBe("2件を書きました。");
+  });
+
+  it("弾かれたあとに書き直した分も、先の分と一緒に確定する", async () => {
+    const turn = await turnWith([{ a: 1 }, { bad: true }, { a: 3 }], "書きました。");
+    expect(turn.domain).toEqual({ rows: [{ a: 1 }, { a: 3 }] });
+  });
+
+  it("何も確定しなかったら、返答に保存されていないことを添える", async () => {
+    const turn = await turnWith([{ bad: true }], "書きました。");
+    expect(turn.operation.ok).toBe(false);
+    expect(turn.text).toBe("書きました。\n\n書き込みは保存されていません（bad は書けない）。");
+  });
+});
