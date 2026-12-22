@@ -912,12 +912,17 @@ function closeTurn(
     : { ok: false, reason: committed.reason, detail: committed.detail };
   const handoff = draft.pendingBrowserHandoff;
   const planPending = committed.ok && Boolean(draft.planText) && !handoff;
-  const finalDomain = rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft);
+  const committedDomain = rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft);
+  // 承認待ちのまま次の発話をすると承認カードは消える。パックが抱えた承認待ち（基準の変更など）も一緒に取りやめる。
+  // 残すと、カードが無いのに承認待ちのままになり、二度と承認も却下もできない。
+  const dropped = committed.ok && input.ledger.planPending && !planPending ? dropHeld(committedDomain) : { domain: committedDomain, notice: null };
+  const finalDomain = dropped.domain;
+  const replyText = committed.ok
+    ? withUnbackedSaveNote(linkRecords(reviewed.text, finalDomain), draft)
+    : withUnsavedNote(linkRecords(reviewed.text, finalDomain), explainRejection(committed).detail);
   return {
     ledger: planPending ? ledger : committed.ok ? { ...ledger, planPending: false } : ledger,
-    text: committed.ok
-      ? withUnbackedSaveNote(linkRecords(reviewed.text, finalDomain), draft)
-      : withUnsavedNote(linkRecords(reviewed.text, finalDomain), explainRejection(committed).detail),
+    text: dropped.notice ? `${replyText ? `${replyText}\n\n` : ""}${dropped.notice}（承認されないまま次の発話に進んだため）` : replyText,
     unconfirmed: reviewed.unconfirmed.map((token) => ({ value: token.value })),
     links: linked.links,
     operation,
@@ -952,6 +957,18 @@ export function withUnsavedNote(text: string, detail: unknown): string {
   const constraint = detail && typeof detail === "object" && "constraint" in detail && typeof detail.constraint === "string" ? detail.constraint : "";
   const note = constraint ? `書き込みは保存されていません（${constraint}）。` : "書き込みは保存されていません。";
   return text ? `${text}\n\n${note}` : note;
+}
+
+/** パックの承認待ちを取りやめる。承認待ちが無ければ何もしない。 */
+function dropHeld(state: unknown): { domain: unknown; notice: string | null } {
+  const pack = domainPack();
+  if (!pack.held?.(state) || !pack.rejectHeld) return { domain: state, notice: null };
+  const raw = pack.rejectHeld(state);
+  if (raw && typeof raw === "object" && "state" in raw && "notice" in raw) {
+    const wrapped = raw as { state: unknown; notice: unknown };
+    return { domain: wrapped.state, notice: typeof wrapped.notice === "string" ? wrapped.notice : null };
+  }
+  return { domain: raw, notice: null };
 }
 
 /** 読むだけのツール。これだけを使ったターンでは、何も保存していない。 */
