@@ -1,0 +1,39 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { installDomainPack, resetDomainPack, type DomainPack } from "./domain";
+import { emptyLedger } from "./ledger";
+import { runLiveTurn } from "./turn";
+
+const now = Date.parse("2026-12-23T00:00:00Z");
+afterEach(() => resetDomainPack());
+
+type Held = { pending: string | null };
+
+function heldPack(): DomainPack {
+  return {
+    id: "held",
+    empty: () => ({ pending: null }),
+    dump: () => ({ dialogue: {}, files: [] }),
+    load: () => ({ pending: null }),
+    calcNames: [],
+    calcs: () => new Map(),
+    held: (state) => Boolean((state as Held).pending),
+    rejectHeld: (state) => ({ state: { pending: null }, notice: `「${(state as Held).pending}」を取りやめました。` })
+  };
+}
+
+describe("承認待ちのまま次の発話をしたとき", () => {
+  it("承認カードが消えるなら、パックの承認待ちも取りやめ、そのことを返答に添える", async () => {
+    installDomainPack(heldPack());
+    const turn = await runLiveTurn({
+      ledger: { ...emptyLedger(), planPending: true },
+      domain: { pending: "基準の変更" },
+      now,
+      userText: "こんにちは",
+      browserHostAllow: [],
+      complete: async () => ({ content: "こんにちは。", toolCalls: [], tokens: 1 })
+    });
+    expect(turn.ledger.planPending).toBe(false);
+    expect(turn.domain).toEqual({ pending: null });
+    expect(turn.text).toBe("こんにちは。\n\n「基準の変更」を取りやめました。（承認されないまま次の発話に進んだため）");
+  });
+});
