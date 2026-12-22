@@ -74,6 +74,7 @@ pnpm --filter web dev
 | `FUDO_SERVICE_CLIENT_IDS` | 手元の PC の定期実行などから、Access のサービストークンで入口を呼ばせるとき。Access の3つと一緒に置く |
 | `FUDO_GMAIL_CLIENT_ID` `FUDO_GMAIL_CLIENT_SECRET` `FUDO_GMAIL_REFRESH_TOKEN` | 画面からメールを送るとき（Gmail） |
 | `FUDO_ALLOWED_ORIGINS` | 画面を別のオリジンから開くとき |
+| `FUDO_ISSUE_REPO` | 返答の「問題を報告」から GitHub の起票画面を開くとき（`owner/name`）。空なら題と本文をコピーする |
 
 値がある資格情報だけ Secret として宣言します。空のままなら配備は通り、その能力は出ません。
 

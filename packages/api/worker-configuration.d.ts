@@ -147,6 +147,7 @@ declare namespace Cloudflare {
     AGENT_CHAT_MODEL?: string;
     AGENT_VISION_MODEL?: string;
     FUDO_SHARE_ORIGIN?: string;
+    FUDO_ISSUE_REPO?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
     FUDO_OWNER_EMAIL?: string;

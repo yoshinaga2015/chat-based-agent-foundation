@@ -53,6 +53,7 @@ import {
   GearSixIcon,
   GithubLogoIcon,
   KeyIcon,
+  FlagIcon,
   ListChecksIcon,
   XIcon
 } from "@phosphor-icons/react";
@@ -112,6 +113,7 @@ import {
   writeDismissedCapabilityGaps
 } from "./capabilityGapNotice";
 import { BrowserHandoffBar, formatBytes, isHandoffTaskEcho, PlanHitlBanner } from "./ui/hitl";
+import { ReportDialog } from "./ReportDialog";
 import { DismissibleNoticeBanner } from "./ui/noticeBanner";
 import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
 import { ActionConfirmDialog, readActionConfirm, type ActionConfirm } from "./ui/ActionConfirmDialog";
@@ -801,6 +803,7 @@ export function App() {
           </div>
         ) : pane === "chat" ? (
           <ChatPane
+            threadId={view.activeThreadId}
             lines={view.lines}
             cards={view.cards}
             runs={runsInThread(runs, view.activeThreadId)}
@@ -1422,6 +1425,8 @@ function SpeakRunBlock(props: { run: SpeakRun; onStop?: () => void }) {
 }
 
 function ChatPane(props: {
+  /** 開いている会話。返答の報告で、どの会話のどの行かを送る。 */
+  threadId: string | null;
   lines: ThreadLine[];
   cards: CardView[];
   /** この会話で走っている返答（と、保存せずに終わった返答の跡）。送った順。 */
@@ -1515,6 +1520,8 @@ function ChatPane(props: {
     return () => cancelAnimationFrame(id);
   }, [props.focusNonce]);
 
+  /** 報告しようとしている返答の行。null なら閉じている。 */
+  const [reportIndex, setReportIndex] = useState<number | null>(null);
   const showFail = Boolean(props.last?.operation && !props.last.operation.ok);
   const failLabel = showFail
     ? [
@@ -1535,6 +1542,7 @@ function ChatPane(props: {
     >
       {/* 画面に見出しは出さないが、読み上げで今どの画面かが分かるようにする（ほかの画面は見出しを出している）。 */}
       <h1 className="sr-only">会話</h1>
+      <ReportDialog threadId={props.threadId} lineIndex={reportIndex} onOpenChange={(open) => { if (!open) setReportIndex(null); }} />
       <div ref={listRef} className="relative flex min-h-0 flex-1 flex-col overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pt-0.5 pb-1">
         {props.lines.length === 0 && props.runs.length === 0 ? (
@@ -1577,6 +1585,7 @@ function ChatPane(props: {
                 ? modelLabelOf(props.modelChoices, line.model)
                 : undefined
             }
+            onReport={line.role === "assistant" && props.threadId ? () => setReportIndex(index) : undefined}
           />
         ))}
         {props.runs.map((run) => (
@@ -3815,9 +3824,12 @@ function Message({
   onMailSend,
   speaking = false,
   modelLabel,
+  onReport,
   enter = false
 }: {
   enter?: boolean;
+  /** 返答の「問題を報告」。履歴の返答にだけ付ける（走っている返答には付けない）。 */
+  onReport?: () => void;
   line: ThreadLine;
   busy?: boolean;
   /** 「考えています」等の待機表示。ストリーミング本文には付けない。 */
@@ -3973,9 +3985,23 @@ function Message({
           ) : null}
         </div>
         ) : null}
-        {modelLabel ? (
-          <div className="px-3.5">
-            <Text variant="secondary" size="xs" as="p">{modelLabel}</Text>
+        {modelLabel || (onReport && !statusPending) ? (
+          <div className="flex items-center gap-2 px-3.5">
+            {modelLabel ? <Text variant="secondary" size="xs" as="p">{modelLabel}</Text> : null}
+            {onReport && !statusPending ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                shape="square"
+                aria-label="問題を報告"
+                title="問題を報告"
+                className="text-kumo-subtle"
+                onClick={onReport}
+              >
+                <FlagIcon size={14} aria-hidden />
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
