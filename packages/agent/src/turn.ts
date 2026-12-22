@@ -872,7 +872,7 @@ function closeTurn(
   if (domainCommit && !domainCommit.ok) {
     return {
       ledger: input.ledger,
-      text: withUnsavedNote(linkRecords(text, draft.domainState ?? input.domain), domainCommit.detail),
+      text: withUnsavedNote(linkRecords(text, draft.domainState ?? input.domain), explainRejection(domainCommit).detail),
       unconfirmed: [],
       links: linked.links,
       operation: { ok: false, reason: domainCommit.reason, detail: domainCommit.detail },
@@ -911,7 +911,7 @@ function closeTurn(
   const finalDomain = rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft);
   return {
     ledger: planPending ? ledger : committed.ok ? { ...ledger, planPending: false } : ledger,
-    text: committed.ok ? linkRecords(reviewed.text, finalDomain) : withUnsavedNote(linkRecords(reviewed.text, finalDomain), committed.detail),
+    text: committed.ok ? linkRecords(reviewed.text, finalDomain) : withUnsavedNote(linkRecords(reviewed.text, finalDomain), explainRejection(committed).detail),
     unconfirmed: reviewed.unconfirmed.map((token) => ({ value: token.value })),
     links: linked.links,
     operation,
@@ -1428,8 +1428,28 @@ function findInPage(markdown: string, args: unknown): { term: string; hits: stri
  * 受け付けたとモデルに返した分まで捨てると、返答は「保存した」のに何も残らない。
  */
 function rejectWrites(draft: Draft, rejected: Extract<CommitResult, { ok: false }>): Extract<CommitResult, { ok: false }> {
-  draft.rejected = rejected;
-  return rejected;
+  const explained = explainRejection(rejected);
+  draft.rejected = explained;
+  return explained;
+}
+
+/**
+ * 弾いた理由に、読める言葉（detail.constraint）がなければ足す。
+ * ないと、モデルは直し方が分からず同じ書き込みを繰り返し、画面の活動と問題の報告にも理由が残らない。
+ */
+export function explainRejection<T extends { ok: false; reason: string; detail?: unknown }>(rejected: T): T {
+  const detail = rejected.detail && typeof rejected.detail === "object" ? rejected.detail as Record<string, unknown> : {};
+  if (typeof detail.constraint === "string" && detail.constraint) return rejected;
+  const id = typeof detail.id === "string" && detail.id ? `「${detail.id}」` : "";
+  const unknown = Array.isArray(detail.unknown) ? detail.unknown.filter((key): key is string => typeof key === "string") : [];
+  const constraint = rejected.reason === "record_not_found"
+    ? `id${id} の記録がない。read_records（id を省く）で一覧の id を確かめてから書く`
+    : rejected.reason === "field_unknown"
+      ? `書けない項目${unknown.length > 0 ? `（${unknown.join(", ")}）` : ""}がある。read_records の editable にある項目だけを書く`
+      : rejected.reason === "plan_pending"
+        ? "承認待ちの変更がある。承認か却下が済むまで書けない"
+        : null;
+  return constraint ? { ...rejected, detail: { ...detail, constraint } } : rejected;
 }
 
 function writeOps(args: unknown): { notes: WriteOp[]; domainOps: DomainRecordOp[] } | null {

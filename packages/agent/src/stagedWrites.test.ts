@@ -65,3 +65,31 @@ describe("1件ずつ書く途中で弾かれたとき", () => {
     expect(turn.text).toBe("書きました。\n\n書き込みは保存されていません（bad は書けない）。");
   });
 });
+
+describe("弾いた理由の言葉", () => {
+  it("理由の言葉がない拒否には、直し方を足す", async () => {
+    const { explainRejection } = await import("./turn");
+    expect(explainRejection({ ok: false, reason: "record_not_found", detail: { id: "p9" } }).detail).toMatchObject({ constraint: "id「p9」 の記録がない。read_records（id を省く）で一覧の id を確かめてから書く" });
+    expect(explainRejection({ ok: false, reason: "field_unknown", detail: { unknown: ["x", "y"] } }).detail).toMatchObject({ constraint: "書けない項目（x, y）がある。read_records の editable にある項目だけを書く" });
+    const kept = { ok: false as const, reason: "invalid_value", detail: { constraint: "元の理由" } };
+    expect(explainRejection(kept)).toBe(kept);
+  });
+
+  it("理由の言葉がない拒否で何も残らなかったら、返答の注記にも直し方が載る", async () => {
+    installDomainPack({ ...rowsPack(), records: { kinds: ["sample"], commit: () => ({ ok: false, reason: "record_not_found", detail: { id: "p9" } }) } });
+    let round = 0;
+    const turn = await runLiveTurn({
+      ledger: emptyLedger(),
+      domain: { rows: [] },
+      now,
+      userText: "書いて",
+      browserHostAllow: [],
+      complete: async () => {
+        round += 1;
+        return round === 1 ? write({ a: 1 }, 1) : { content: "書きました。", toolCalls: [], tokens: 1 };
+      }
+    });
+    expect(turn.text).toContain("書き込みは保存されていません（id「p9」 の記録がない。");
+    expect(JSON.stringify(turn.toolLog)).toContain("id「p9」 の記録がない");
+  });
+});
