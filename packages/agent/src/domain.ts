@@ -125,7 +125,17 @@ export interface DomainRouteRequest {
 }
 
 export type DomainRouteResult =
-  | { kind: "desk"; desk: Desk; lines?: DomainLine[]; extra?: Record<string, unknown> }
+  | {
+      kind: "desk";
+      desk: Desk;
+      lines?: DomainLine[];
+      extra?: Record<string, unknown>;
+      /**
+       * 応答を返したあとで続ける仕事（遅い問い合わせなど）。殻はそのときの最新の机に当て、変わったら保存する。
+       * 応答はこれを待たない。結果は次の読み込みで見える。
+       */
+      after?: (desk: Desk) => Promise<Desk>;
+    }
   | { kind: "file"; bytes: Uint8Array; contentType: string; filename: string }
   | { kind: "error"; status: number; reason: string };
 

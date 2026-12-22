@@ -10,6 +10,7 @@ import {
   resolveDailyTokenCap,
   SHARE_DAYS,
   artifactInput,
+  type Desk,
   type DomainRoute
 } from "agent";
 import {
@@ -107,8 +108,14 @@ export async function handleApi(
   try {
     if (request.method === "GET" && url.pathname === "/api/session") {
       // 3つの読み込みは互いに待つ必要がないので並べる（順に待つと、それぞれの往復が積み重なる）。
-      const [session, tokensToday, activeSpeaks] = await Promise.all([loadFullSession(env), loadTokensToday(env.DB, STUB_USER_ID), runningSpeakRuns(env)]);
-      return json(200, await productView(env, session, tokensToday, activeSpeaks));
+      const timing = serverTiming();
+      const [session, tokensToday, activeSpeaks] = await Promise.all([
+        timing.step("load", () => loadFullSession(env)),
+        timing.step("usage", () => loadTokensToday(env.DB, STUB_USER_ID)),
+        timing.step("runs", () => runningSpeakRuns(env))
+      ]);
+      const body = JSON.stringify(await productView(env, session, tokensToday, activeSpeaks));
+      return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "server-timing": timing.header() } });
     }
     if (request.method === "GET" && url.pathname === "/api/speak/stream") {
       const runId = url.searchParams.get("runId") ?? "";
@@ -127,7 +134,7 @@ export async function handleApi(
       return domainDocumentResponse(env, decodeURIComponent(url.pathname.slice("/api/domain-documents/".length)));
     }
     const route = domainRoute(request.method, url.pathname);
-    if (route) return apiDomainRoute(route, request, url, env);
+    if (route) return apiDomainRoute(route, request, url, env, ctx);
     if (request.method === "GET" && url.pathname === "/api/mcp/oauth/callback") {
       const session = await loadFullSession(env);
       const finished = await completeMcpOAuth(session, {
@@ -419,7 +426,7 @@ export async function handleApi(
   }
 }
 
-async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, env: Env): Promise<Response> {
+async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, env: Env, ctx?: ExecutionContext): Promise<Response> {
   // 段ごとの時間を Server-Timing で返す（ブラウザの開発者ツールで見られる）。
   const timing = serverTiming();
   const session = await timing.step("load", () => loadFullSession(env));
@@ -454,11 +461,27 @@ async function apiDomainRoute(route: DomainRoute, request: Request, url: URL, en
   // 待っている時間のかかる仕事を、走らせ先に頼むか次へ回す。何も変わらなければ保存しない（見るだけの読み込みを速くする）。
   const advanced = await advanceJobs(env, outcome.session);
   if (advanced !== session) outcome.session = await timing.step("commit", () => commitSession(env, advanced, session));
+  if (outcome.after) {
+    const work = runAfter(env, outcome.after);
+    if (ctx) ctx.waitUntil(work);
+    else await work;
+  }
   // サービス用の入口と、パックの部品だけを読み込む入口には、画面の状態を返さない。パックが返した値だけにする。
   if (route.service) return json(200, outcome.extra ?? {});
   const view = route.bare ? {} : await timing.step("view", () => productView(env, outcome.session));
   const body = JSON.stringify({ ...(view as object), ...(outcome.extra ?? {}) });
   return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "server-timing": timing.header() } });
+}
+
+/** 経路が応答のあとに残した仕事を、そのときの最新のセッションに当てて保存する。失敗しても応答には響かせない。 */
+async function runAfter(env: Env, after: (desk: Desk) => Promise<Desk>): Promise<void> {
+  try {
+    const latest = await loadFullSession(env);
+    const desk = await after(latest.desk);
+    if (desk !== latest.desk) await commitSession(env, { ...latest, desk }, latest);
+  } catch (error) {
+    console.warn(`after-route work failed: ${error instanceof Error ? error.message : "error"}`);
+  }
 }
 
 /** 段ごとの時間を測り、Server-Timing の値にする。 */
