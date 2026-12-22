@@ -301,6 +301,8 @@ interface Draft {
   urls: string[];
   sources: number[];
   toolLog: unknown[];
+  /** このターンで成功したツールの名前。書き込みをしていないのに「保存した」と書いた返答を見分ける。 */
+  okTools: string[];
   uiParts: UiPart[];
   searches: number;
   browserFetches: number;
@@ -469,6 +471,7 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
           input.onTool?.(progress);
           const result = await runToolMaybeAsync(withEmptySteps(input), draft, parsed);
           draft.toolLog.push(result);
+          if (!(result && typeof result === "object" && (result as { ok?: unknown }).ok === false)) draft.okTools.push(parsed.name);
           draft.uiParts.push(...mapToolToUiParts(parsed.name, parsed.args, result));
           const preview = await browserPreviewAfter(parsed.name, result, input.browserSession);
           const liveViewUrl = await browserLiveViewAfter(parsed.name, result, input.browserSession);
@@ -625,6 +628,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     urls: [],
     sources: numberTokens(input.userText).map((token) => token.value),
     toolLog: [],
+    okTools: [],
     uiParts: [],
     searches: 0,
     browserFetches: 0,
@@ -911,7 +915,9 @@ function closeTurn(
   const finalDomain = rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft);
   return {
     ledger: planPending ? ledger : committed.ok ? { ...ledger, planPending: false } : ledger,
-    text: committed.ok ? linkRecords(reviewed.text, finalDomain) : withUnsavedNote(linkRecords(reviewed.text, finalDomain), explainRejection(committed).detail),
+    text: committed.ok
+      ? withUnbackedSaveNote(linkRecords(reviewed.text, finalDomain), draft)
+      : withUnsavedNote(linkRecords(reviewed.text, finalDomain), explainRejection(committed).detail),
     unconfirmed: reviewed.unconfirmed.map((token) => ({ value: token.value })),
     links: linked.links,
     operation,
@@ -946,6 +952,26 @@ export function withUnsavedNote(text: string, detail: unknown): string {
   const constraint = detail && typeof detail === "object" && "constraint" in detail && typeof detail.constraint === "string" ? detail.constraint : "";
   const note = constraint ? `書き込みは保存されていません（${constraint}）。` : "書き込みは保存されていません。";
   return text ? `${text}\n\n${note}` : note;
+}
+
+/** 読むだけのツール。これだけを使ったターンでは、何も保存していない。 */
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "web_search", "browser_fetch", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_scroll",
+  "browser_select", "browser_close", "read_records", "activate_skill", "resolve_route", "resolve_places", "mcp_list_tools"
+]);
+
+/** 「保存しました」「登録しました」など、書き込んだと言い切る言い方。 */
+const SAVE_CLAIM = /(保存|登録|記録|書き込|反映|追加)(し|を)?(ました|済み|完了)|(台帳|記録|一覧)に(入れ|書き|載せ|加え)ました/;
+
+/**
+ * 書き込みのツールを使っていないのに、書き込んだと言い切った返答に注記を添える（モデルの言い切りを鵜呑みにさせない）。
+ * 使ったツールが読むだけのものに限られ、確定する書き込みが無いときだけ。
+ */
+export function withUnbackedSaveNote(text: string, draft: Pick<Draft, "okTools" | "ops" | "domainOps" | "sessionOps">): string {
+  if (!SAVE_CLAIM.test(text)) return text;
+  if (draft.ops.length > 0 || draft.domainOps.length > 0 || draft.sessionOps.length > 0) return text;
+  if (draft.okTools.some((name) => !READ_ONLY_TOOLS.has(name))) return text;
+  return `${text}\n\nこの返答では何も保存していません（書き込みをしていないため）。`;
 }
 
 /** 本文の記録のリンクを、その時点の状態で確かめる。 */

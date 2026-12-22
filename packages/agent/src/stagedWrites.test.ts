@@ -93,3 +93,33 @@ describe("弾いた理由の言葉", () => {
     expect(JSON.stringify(turn.toolLog)).toContain("id「p9」 の記録がない");
   });
 });
+
+describe("書き込みをしていないのに書き込んだと言い切る返答", () => {
+  it("読むツールだけのターンで「登録しました」と書いたら、保存していないことを添える（#201）", async () => {
+    const { withUnbackedSaveNote } = await import("./turn");
+    const empty = { ops: [], domainOps: [], sessionOps: [] };
+    expect(withUnbackedSaveNote("事例を台帳に登録しました。", { ...empty, okTools: ["web_search", "browser_navigate"] }))
+      .toBe("事例を台帳に登録しました。\n\nこの返答では何も保存していません（書き込みをしていないため）。");
+    expect(withUnbackedSaveNote("事例を台帳に登録しました。", { ...empty, okTools: ["kanban_add"] })).toBe("事例を台帳に登録しました。");
+    expect(withUnbackedSaveNote("近所の傘の値段を調べました。", { ...empty, okTools: ["web_search"] })).toBe("近所の傘の値段を調べました。");
+  });
+
+  it("確定する書き込みがあれば添えない", async () => {
+    let round = 0;
+    const turn = await (async () => {
+      installDomainPack(rowsPack());
+      return runLiveTurn({
+        ledger: emptyLedger(),
+        domain: { rows: [] },
+        now,
+        userText: "書いて",
+        browserHostAllow: [],
+        complete: async () => {
+          round += 1;
+          return round === 1 ? write({ a: 1 }, 1) : { content: "1件を登録しました。", toolCalls: [], tokens: 1 };
+        }
+      });
+    })();
+    expect(turn.text).toBe("1件を登録しました。");
+  });
+});
