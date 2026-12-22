@@ -1,3 +1,4 @@
+import { REPORT_NOTE_MAX, createReport, issueRepo, newReportId, readReport, reportDetail } from "./report";
 import {
   capabilityGapsFromEnv,
   deskAllowSend,
@@ -154,6 +155,10 @@ export async function handleApi(
       const shares = await listShares(env.DB, STUB_USER_ID, url.searchParams.get("id") ?? "", Date.now());
       return json(200, { shares: shares.map((row) => shareView(row, env, request)) });
     }
+    if (request.method === "GET" && url.pathname === "/api/report") {
+      const report = await readReport(env.DB, STUB_USER_ID, url.searchParams.get("id") ?? "");
+      return report ? json(200, { report }) : json(404, { reason: "record_not_found" });
+    }
     if (request.method !== "POST") return new Response(null, { status: 404 });
     if (url.pathname === "/api/artifact") {
       const body = await readJson(request);
@@ -187,6 +192,20 @@ export async function handleApi(
       const created = await createShare(env.DB, STUB_USER_ID, artifact, days, now, mode);
       const shares = await listShares(env.DB, STUB_USER_ID, artifact.id, now);
       return json(200, { share: shareView(created, env, request), shares: shares.map((row) => shareView(row, env, request)) });
+    }
+    if (url.pathname === "/api/report") {
+      // 問題の報告。全文は製品に残し、Issue の下書き（要約と報告 ID）を返す。起票は利用者が GitHub で中身を確かめて送る。
+      const body = await readJson(request);
+      const note = text(body, "note").trim();
+      const index = Number(body.index);
+      if (!note) return json(400, { reason: "invalid_value", constraint: "何が起きたかを書く" });
+      if ([...note].length > REPORT_NOTE_MAX) return json(400, { reason: "invalid_value", constraint: `${REPORT_NOTE_MAX} 字まで` });
+      const session = await loadFullSession(env);
+      const detail = Number.isInteger(index)
+        ? reportDetail(session, text(body, "threadId"), index, note, Date.now(), env.FUDO_BUILD_ID?.trim() || null, newReportId())
+        : null;
+      if (!detail) return json(404, { reason: "record_not_found" });
+      return json(200, { draft: await createReport(env.DB, STUB_USER_ID, detail, issueRepo(env.FUDO_ISSUE_REPO)) });
     }
     if (url.pathname === "/api/artifact/unshare") {
       const body = await readJson(request);
