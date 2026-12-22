@@ -211,7 +211,7 @@ export function createSession(): Session {
 }
 
 export type DomainRouteOutcome =
-  | { kind: "session"; session: Session; extra?: Record<string, unknown> }
+  | { kind: "session"; session: Session; extra?: Record<string, unknown>; after?: (desk: Desk) => Promise<Desk> }
   | { kind: "file"; bytes: Uint8Array; contentType: string; filename: string }
   | { kind: "error"; status: number; reason: string };
 
@@ -225,14 +225,15 @@ export async function runDomainRoute(
   const result = await route.handle(request, session.desk, now);
   if (result.kind !== "desk") return result;
   // 机を変えず、会話にも何も足さないなら、同じセッションを返す（呼び手は保存を省ける）。
+  const after = result.after ? { after: result.after } : {};
   if (result.desk === session.desk && (result.lines ?? []).length === 0) {
-    return { kind: "session", session, ...(result.extra ? { extra: result.extra } : {}) };
+    return { kind: "session", session, ...(result.extra ? { extra: result.extra } : {}), ...after };
   }
   let next: Session = { ...session, desk: result.desk };
   for (const line of result.lines ?? []) {
     next = appendAssistantWithUi(next, line.text, now, line.activities ?? [], line.ui ?? []);
   }
-  return { kind: "session", session: next, ...(result.extra ? { extra: result.extra } : {}) };
+  return { kind: "session", session: next, ...(result.extra ? { extra: result.extra } : {}), ...after };
 }
 
 export function renameThread(session: Session, id: string, title: string): Session {

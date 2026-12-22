@@ -37,10 +37,18 @@ export default {
     }
     const service = url.pathname.startsWith("/api/")
       && (domainRoute(request.method, url.pathname)?.service === true || (request.method === "POST" && url.pathname === PACK_JOB_RESULT_PATH));
+    const accessStarted = Date.now();
     const denied = await requireOwner(request, env, { service });
     if (denied) return denied;
     if (url.pathname.startsWith("/api/")) {
-      return handleApi(request, env, 40, ctx);
+      const accessMs = Date.now() - accessStarted;
+      const response = withAccessTiming(await handleApi(request, env, 40, ctx), accessMs);
+      // 遅かった読み込みは段ごとの時間をログに残す（本番のログで原因の段を見る）。
+      const totalMs = Date.now() - accessStarted;
+      if (request.method === "GET" && totalMs >= 1000 && !url.pathname.endsWith("/stream")) {
+        console.log(`[fudo] slow ${url.pathname} ${totalMs}ms ${response.headers.get("server-timing") ?? ""}`);
+      }
+      return response;
     }
     // 共有のページ。本番で人に渡すのは Access の外の fudo-share。ここは手元の開発と、持ち主の見え方の確かめ用。
     if (request.method === "GET" && url.pathname.startsWith(SHARE_PATH)) {
@@ -53,3 +61,11 @@ export default {
     ctx.waitUntil(tickClock(env, controller.scheduledTime).then(() => undefined));
   }
 } satisfies ExportedHandler<Env>;
+
+/** 持ち主の確かめにかかった時間を Server-Timing に足す（遅いときに、どの段かを開発者ツールで見られるように）。 */
+function withAccessTiming(response: Response, ms: number): Response {
+  if (response.status === 101 || (response as { webSocket?: unknown }).webSocket) return response;
+  const headers = new Headers(response.headers);
+  headers.append("server-timing", `access;dur=${ms}`);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}

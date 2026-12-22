@@ -51,7 +51,8 @@ export function accessToken(request: Request): string | null {
 }
 
 const defaultFetcher: JwksFetcher = async (url) => {
-  const response = await fetch(url);
+  // 実行環境（isolate）が入れ替わるたびに取りに行くと、最初の要求が遅れる。拠点のキャッシュに10分置く。
+  const response = await fetch(url, { cf: { cacheTtl: 600, cacheEverything: true } } as RequestInit);
   if (!response.ok) throw new Error(`jwks_${response.status}`);
   return (await response.json()) as { keys: Jwk[] };
 };
