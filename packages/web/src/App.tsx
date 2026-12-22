@@ -58,6 +58,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import {
+  Suspense,
   useEffect,
   useRef,
   useState,
@@ -242,10 +243,13 @@ export function App() {
   const reconnecting = useRef(new Set<string>());
   const runSeq = useRef(0);
   const [workspaceTarget, setWorkspaceTarget] = useState<{ value: string; nonce: number } | null>(null);
+  /** ワークスペースを一度でも開いたか。開くまでは作らない。 */
+  const workspaceOpened = useRef(false);
   const [actionAsk, setActionAsk] = useState<{ request: { path: string; body: Record<string, unknown> }; confirm: ActionConfirm } | null>(null);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [buildPhase, setBuildPhase] = useState<ReloadPhase>(() => reloadPhase());
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
+  if (pane === "workspace") workspaceOpened.current = true;
   /** サーバー view 反映前でも「今見ているスレッド」を先に切る。 */
   const viewingThreadIdRef = useRef<string | null>(null);
   const viewRef = useRef<ProductView | null>(null);
@@ -910,9 +914,7 @@ export function App() {
               setPane("ability");
             }}
           />
-        ) : pane === "workspace" && registeredWorkspace() ? (
-          <WorkspaceFrame target={workspaceTarget} />
-        ) : pane === "artifacts" ? (
+        ) : pane === "workspace" && registeredWorkspace() ? null : pane === "artifacts" ? (
           <ArtifactsPane artifacts={view.artifacts ?? []} selectRequest={artifactSelect} onChange={setView} />
         ) : pane === "kanban" ? (
           <KanbanPane cards={view.cards} notice={view.notice} onChange={setView} />
@@ -961,6 +963,12 @@ export function App() {
             onChange={setView}
           />
         )}
+        {/* ワークスペースは一度開いたら作り直さず隠す。戻ったときに手元の内容をすぐ出し、裏で読み直す。 */}
+        {view && !dashboardGallery && !formsGallery && workspaceOpened.current && registeredWorkspace() ? (
+          <div className={pane === "workspace" ? "contents" : "hidden"}>
+            <WorkspaceFrame target={workspaceTarget} active={pane === "workspace"} />
+          </div>
+        ) : null}
       </main>
     </Sidebar.Provider>
     </>
@@ -1065,9 +1073,14 @@ function SidebarSettings(props: { active: boolean; onOpen: () => void }) {
   );
 }
 
-function WorkspaceFrame(props: { target: { value: string; nonce: number } | null }) {
+function WorkspaceFrame(props: { target: { value: string; nonce: number } | null; active: boolean }) {
   const Panel = registeredWorkspace()?.Panel;
-  return Panel ? <Panel fetch={apiFetch} target={props.target} /> : null;
+  // 画面の部品は初めて開いたときに読み込む（最初の表示の JS を軽くする）。
+  return Panel ? (
+    <Suspense fallback={<div role="status" className="flex min-h-0 flex-1 items-center justify-center"><Loader /><span className="sr-only">読み込み中</span></div>}>
+      <Panel fetch={apiFetch} target={props.target} active={props.active} />
+    </Suspense>
+  ) : null;
 }
 
 function SidebarPaneButtons(props: {
@@ -1505,7 +1518,7 @@ function ChatPane(props: {
   const showFail = Boolean(props.last?.operation && !props.last.operation.ok);
   const failLabel = showFail
     ? [
-        props.last!.operation.reason,
+        failReasonLabel(props.last!.operation.reason),
         props.last!.unconfirmed.length > 0
           ? `未確認 ${props.last!.unconfirmed.map((item) => item.value).join(", ")}`
           : null
@@ -4108,4 +4121,12 @@ async function runCardAction(request: { path: string; body: Record<string, unkno
   } catch {
     return failed;
   }
+}
+
+/** 確定できなかった理由を、利用者が読める言葉にする。コードのままでは保存されなかったことに気づけない。 */
+function failReasonLabel(reason: string): string {
+  if (reason === "interrupted") return "中断したため、変更は保存していません";
+  if (reason === "token_cap") return "利用の上限に達したため、変更は保存していません";
+  if (reason === "plan_pending") return "承認待ちの変更があるため、保存していません";
+  return "書き込みは保存されていません";
 }

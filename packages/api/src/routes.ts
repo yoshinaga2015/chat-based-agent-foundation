@@ -106,8 +106,9 @@ export async function handleApi(
 
   try {
     if (request.method === "GET" && url.pathname === "/api/session") {
-      const session = await loadFullSession(env);
-      return json(200, await productView(env, session));
+      // 3つの読み込みは互いに待つ必要がないので並べる（順に待つと、それぞれの往復が積み重なる）。
+      const [session, tokensToday, activeSpeaks] = await Promise.all([loadFullSession(env), loadTokensToday(env.DB, STUB_USER_ID), runningSpeakRuns(env)]);
+      return json(200, await productView(env, session, tokensToday, activeSpeaks));
     }
     if (request.method === "GET" && url.pathname === "/api/speak/stream") {
       const runId = url.searchParams.get("runId") ?? "";
@@ -482,10 +483,10 @@ async function mutate(env: Env, fn: (session: Session) => Session | Promise<Sess
   return json(200, await productView(env, next));
 }
 
-async function productView(env: Env, session: Session, tokensToday?: number): Promise<unknown> {
+async function productView(env: Env, session: Session, tokensToday?: number, running?: Awaited<ReturnType<typeof runningSpeakRuns>>): Promise<unknown> {
   const tokenCap = resolveDailyTokenCap(process.env);
   const today = tokensToday ?? await loadTokensToday(env.DB, STUB_USER_ID);
-  const activeSpeaks = await runningSpeakRuns(env);
+  const activeSpeaks = running ?? await runningSpeakRuns(env);
   return {
     ...(viewOf(session, { tokensToday: today, tokenCap }) as object),
     activeSpeak: activeSpeaks.at(-1) ?? null,
@@ -838,7 +839,8 @@ async function domainDocumentResponse(env: Env, docId: string): Promise<Response
       "content-type": original.media,
       "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(original.name)}`,
       "x-content-type-options": "nosniff",
-      "cache-control": "private, no-store"
+      // docId は預けるたびに振り直すので、同じ id の中身は変わらない。端末にだけ置き、開き直すたびに取りに行かない。
+      "cache-control": "private, max-age=31536000, immutable"
     }
   });
 }

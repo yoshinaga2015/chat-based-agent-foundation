@@ -848,7 +848,7 @@ function closeTurn(
   if (draft.rejected && draft.ops.length === 0 && draft.domainOps.length === 0) {
     return {
       ledger: input.ledger,
-      text: linkRecords(text, draft.domainState ?? input.domain),
+      text: withUnsavedNote(linkRecords(text, draft.domainState ?? input.domain), draft.rejected.detail),
       unconfirmed: [],
       links: linked.links,
       operation: { ok: false, reason: draft.rejected.reason, detail: draft.rejected.detail },
@@ -872,7 +872,7 @@ function closeTurn(
   if (domainCommit && !domainCommit.ok) {
     return {
       ledger: input.ledger,
-      text: linkRecords(text, draft.domainState ?? input.domain),
+      text: withUnsavedNote(linkRecords(text, draft.domainState ?? input.domain), domainCommit.detail),
       unconfirmed: [],
       links: linked.links,
       operation: { ok: false, reason: domainCommit.reason, detail: domainCommit.detail },
@@ -911,7 +911,7 @@ function closeTurn(
   const finalDomain = rememberPackTools(draft.domainState ?? (committed.ok && domainCommit?.ok ? domainCommit.state : input.domain), draft);
   return {
     ledger: planPending ? ledger : committed.ok ? { ...ledger, planPending: false } : ledger,
-    text: linkRecords(reviewed.text, finalDomain),
+    text: committed.ok ? linkRecords(reviewed.text, finalDomain) : withUnsavedNote(linkRecords(reviewed.text, finalDomain), committed.detail),
     unconfirmed: reviewed.unconfirmed.map((token) => ({ value: token.value })),
     links: linked.links,
     operation,
@@ -936,6 +936,16 @@ function closeTurn(
     budgetStopped: draft.budgetStopped,
     timeStopped: draft.timeStopped
   };
+}
+
+/**
+ * 書き込みを確定できなかったときに、返答の末尾へ添える。モデルが「保存した」と書いていても、残っていないことが読める。
+ * 会話の履歴にも残るので、あとから見ても分かる。
+ */
+export function withUnsavedNote(text: string, detail: unknown): string {
+  const constraint = detail && typeof detail === "object" && "constraint" in detail && typeof detail.constraint === "string" ? detail.constraint : "";
+  const note = constraint ? `書き込みは保存されていません（${constraint}）。` : "書き込みは保存されていません。";
+  return text ? `${text}\n\n${note}` : note;
 }
 
 /** 本文の記録のリンクを、その時点の状態で確かめる。 */
@@ -1413,9 +1423,11 @@ function findInPage(markdown: string, args: unknown): { term: string; hits: stri
   });
 }
 
+/**
+ * 弾くのはこの呼び出しの書き込みだけ。前の呼び出しで受け付けた分は残す。
+ * 受け付けたとモデルに返した分まで捨てると、返答は「保存した」のに何も残らない。
+ */
 function rejectWrites(draft: Draft, rejected: Extract<CommitResult, { ok: false }>): Extract<CommitResult, { ok: false }> {
-  draft.ops = [];
-  draft.domainOps = [];
   draft.rejected = rejected;
   return rejected;
 }
