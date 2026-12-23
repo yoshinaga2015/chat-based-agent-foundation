@@ -2,7 +2,7 @@ import { installAi } from "agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { applySessionOps, createSession, createThread, draftSpeak, type Session } from "./session";
 
-const NEMOTRON = "@cf/nvidia/nemotron-3-120b-a12b";
+const CHOSEN = "@cf/zai-org/glm-4.7-flash";
 
 function withThread(): Session {
   return createThread(createSession(), 1);
@@ -28,7 +28,7 @@ describe("チャットからの会話とメール送信の操作", () => {
                 content: null,
                 tool_calls: [
                   toolCall("1", "manage_thread", { op: "rename", title: "週末の相談" }),
-                  toolCall("2", "manage_thread", { op: "model", model: NEMOTRON }),
+                  toolCall("2", "manage_thread", { op: "model", model: CHOSEN }),
                   toolCall("3", "set_mail_sending", { enabled: true })
                 ]
               }
@@ -43,12 +43,12 @@ describe("チャットからの会話とメール送信の操作", () => {
     const draft = await draftSpeak(session, "この会話の名前を変えて、モデルも変えて、メール送信を有効にして", 2);
     expect(draft.sessionOps).toEqual([
       { kind: "thread_rename", id: "t1", title: "週末の相談" },
-      { kind: "thread_model", id: "t1", model: NEMOTRON },
+      { kind: "thread_model", id: "t1", model: CHOSEN },
       { kind: "mail_sending", enabled: true }
     ]);
     const next = applySessionOps(draft.next, draft.sessionOps, 3);
     const thread = next.threads.find((row) => row.id === "t1")!;
-    expect(thread).toMatchObject({ title: "週末の相談", titleLocked: true, model: NEMOTRON });
+    expect(thread).toMatchObject({ title: "週末の相談", titleLocked: true, model: CHOSEN });
     expect(thread.lines.at(-1)).toMatchObject({ role: "assistant", text: "変えました" });
     expect(next.desk.sendEnabled).toBe(true);
   });

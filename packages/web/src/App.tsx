@@ -3975,13 +3975,15 @@ function Message({
           !statusPending &&
           !(line.ui && line.ui.length > 0) &&
           activities?.some((row) => row.status === "running") ? (
-            <UiSurfacePending label="面を準備しています" />
+            <UiSurfacePending label="結果を準備しています" />
           ) : null}
           {!mine &&
           !statusPending &&
           !(line.ui && line.ui.length > 0) &&
-          activities?.some((row) => row.status === "fail" && row.kind === "calc") ? (
-            <UiSurfaceError message="計算の面を出せませんでした" />
+          // 1度目の計算が失敗しても、AI が直して2度目が通っていれば返答は計算に基づいている。どれも通らなかったときだけ出す。
+          activities?.some((row) => row.status === "fail" && row.kind === "calc") &&
+          !activities.some((row) => row.status === "ok" && row.kind === "calc") ? (
+            <UiSurfaceError message="計算できませんでした" />
           ) : null}
         </div>
         ) : null}

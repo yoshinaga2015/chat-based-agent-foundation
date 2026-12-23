@@ -71,3 +71,45 @@ describe("パックが確定した変更の知らせ", () => {
     expect(turn.text).toBe("変えました。\n\n値を変えました。1 → 2。");
   });
 });
+
+describe("断られた書き込みのあとで、パックのツールが書き込みを通したとき", () => {
+  it("「保存されていません」を添えない", async () => {
+    installDomainPack({
+      id: "saved",
+      empty: () => ({ notes: [] as string[] }),
+      dump: () => ({ dialogue: {}, files: [] }),
+      load: () => ({ notes: [] }),
+      calcNames: [],
+      calcs: () => new Map(),
+      records: {
+        kinds: ["setting"],
+        commit: () => ({ ok: false, reason: "invalid_value", detail: { constraint: "ここでは書けない" } }),
+        read: () => ({ ok: true })
+      },
+      tools: [{
+        name: "add_note",
+        description: "書き留める",
+        parameters: { type: "object", properties: {} },
+        activity: { kind: "ui", running: "書いています", ok: "書いた", fail: "書けなかった" },
+        async run() {
+          return { ok: true, saved: true };
+        }
+      }]
+    } as DomainPack);
+    let call = 0;
+    const turn = await runLiveTurn({
+      ledger: emptyLedger(),
+      domain: { notes: [] },
+      now,
+      userText: "書き留めて",
+      browserHostAllow: [],
+      complete: async () => {
+        call += 1;
+        if (call === 1) return { content: "", toolCalls: [{ id: "w1", type: "function", function: { name: "write_records", arguments: JSON.stringify({ ops: [{ kind: "setting", id: "a", fields: { note: "x" } }] }) } }], tokens: 1 };
+        if (call === 2) return { content: "", toolCalls: [{ id: "n1", type: "function", function: { name: "add_note", arguments: "{}" } }], tokens: 1 };
+        return { content: "書き留めました。", toolCalls: [], tokens: 1 };
+      }
+    });
+    expect(turn.text).toBe("書き留めました。");
+  });
+});
