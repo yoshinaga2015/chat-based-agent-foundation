@@ -472,6 +472,8 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
           const result = await runToolMaybeAsync(withEmptySteps(input), draft, parsed);
           draft.toolLog.push(result);
           if (!(result && typeof result === "object" && (result as { ok?: unknown }).ok === false)) draft.okTools.push(parsed.name);
+          // パックのツールが saved: true を返したら、書き込みが通っている。前に断られた書き込みの注記は、もう当たらない。
+          if (result && typeof result === "object" && (result as { saved?: unknown }).saved === true) draft.rejected = null;
           draft.uiParts.push(...mapToolToUiParts(parsed.name, parsed.args, result));
           const preview = await browserPreviewAfter(parsed.name, result, input.browserSession);
           const liveViewUrl = await browserLiveViewAfter(parsed.name, result, input.browserSession);
@@ -984,7 +986,7 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** 「保存しました」「登録しました」など、書き込んだと言い切る言い方。 */
-const SAVE_CLAIM = /(保存|登録|記録|書き込|反映|追加)(し|を)?(ました|済み|完了)|(台帳|記録|一覧)に(入れ|書き|載せ|加え)ました/;
+const SAVE_CLAIM = /(保存|登録|記録|書き込|反映|追加|修正|変更|更新|削除)(し|を)?(ました|済み|完了)|(台帳|記録|一覧)に(入れ|書き|載せ|加え)ました/;
 
 /**
  * 書き込みのツールを使っていないのに、書き込んだと言い切った返答に注記を添える（モデルの言い切りを鵜呑みにさせない）。

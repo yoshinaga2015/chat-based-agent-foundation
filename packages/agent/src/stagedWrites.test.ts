@@ -102,6 +102,9 @@ describe("書き込みをしていないのに書き込んだと言い切る返�
       .toBe("事例を台帳に登録しました。\n\nこの返答では何も保存していません（書き込みをしていないため）。");
     expect(withUnbackedSaveNote("事例を台帳に登録しました。", { ...empty, okTools: ["kanban_add"] })).toBe("事例を台帳に登録しました。");
     expect(withUnbackedSaveNote("近所の傘の値段を調べました。", { ...empty, okTools: ["web_search"] })).toBe("近所の傘の値段を調べました。");
+    // 直した・消したと言い切ったときも同じ。
+    expect(withUnbackedSaveNote("メモを修正しました。", { ...empty, okTools: ["read_records"] })).toContain("この返答では何も保存していません");
+    expect(withUnbackedSaveNote("メモを削除しました。", { ...empty, okTools: ["read_records"] })).toContain("この返答では何も保存していません");
   });
 
   it("確定する書き込みがあれば添えない", async () => {
