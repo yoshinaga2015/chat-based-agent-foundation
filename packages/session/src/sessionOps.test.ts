@@ -2,7 +2,7 @@ import { installAi } from "agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { applySessionOps, createSession, createThread, draftSpeak, type Session } from "./session";
 
-const CHOSEN = "@cf/zai-org/glm-4.7-flash";
+const CHOSEN = "openai/gpt-6-luna";
 
 function withThread(): Session {
   return createThread(createSession(), 1);

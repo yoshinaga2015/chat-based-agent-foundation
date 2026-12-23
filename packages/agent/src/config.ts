@@ -26,7 +26,6 @@ export interface ChatModelChoice {
 /** 画面で選べるモデル。評価卓（session の eval:models）で道具の使い方を確かめたものだけ載せる。 */
 export const CHAT_MODEL_CHOICES: readonly ChatModelChoice[] = [
   { id: "@cf/google/gemma-4-26b-a4b-it", label: "Gemma 4 26B", images: true, billing: "free_allocation" },
-  { id: "@cf/zai-org/glm-4.7-flash", label: "GLM-4.7 Flash", images: false, billing: "free_allocation" },
   // 道具の使い方は評価卓で通過。Vision は /ai/v1 経由で image パラメータを拒むため false。
   { id: "openai/gpt-6-luna", label: "GPT-6 Luna", images: false, billing: "gateway" }
 ];
