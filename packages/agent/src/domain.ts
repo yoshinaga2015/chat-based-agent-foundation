@@ -45,7 +45,8 @@ export interface DomainCommitContext {
 }
 
 export type DomainCommit =
-  | { ok: true; state: unknown; held?: string }
+  /** held は承認カードに出す文。notice は確定した変更を、返答の末尾に添える文（変更前と変更後など）。 */
+  | { ok: true; state: unknown; held?: string; notice?: string }
   | { ok: false; reason: "invalid_value" | "record_not_found" | "field_unknown" | "plan_pending"; detail: unknown };
 
 /** 保存は2つに分かれる。dialogue は対話と同じ場所、files は資料の表。 */
