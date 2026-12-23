@@ -12,7 +12,7 @@ describe("loadChatConfig", () => {
 
   it("スレッドで選んだモデルを使い、無ければ配備の既定", () => {
     installAi(ai);
-    expect(loadChatConfig({}, "@cf/zai-org/glm-4.7-flash")?.model).toBe("@cf/zai-org/glm-4.7-flash");
+    expect(loadChatConfig({}, "openai/gpt-6-luna")?.model).toBe("openai/gpt-6-luna");
     expect(loadChatConfig({})?.model).toBe(DEFAULT_CHAT_MODEL);
     expect(loadChatConfig({ AGENT_CHAT_MODEL: "openai/gpt-6-luna" })?.model).toBe("openai/gpt-6-luna");
   });
@@ -25,10 +25,12 @@ describe("loadChatConfig", () => {
 
 describe("isSelectableChatModel", () => {
   it("一覧と配備の既定だけ選べる", () => {
-    expect(isSelectableChatModel({}, "@cf/zai-org/glm-4.7-flash")).toBe(true);
+    expect(isSelectableChatModel({}, "openai/gpt-6-luna")).toBe(true);
     expect(isSelectableChatModel({ AGENT_CHAT_MODEL: "@cf/meta/llama-9" }, "@cf/meta/llama-9")).toBe(true);
     expect(isSelectableChatModel({}, "@cf/meta/llama-9")).toBe(false);
     // 提供が終わったモデルは一覧から外す。保存済みの会話は配備の既定に戻る。
     expect(isSelectableChatModel({}, "@cf/nvidia/nemotron-3-120b-a12b")).toBe(false);
+    // 書き込みの取り違えが多く、一覧から外した。
+    expect(isSelectableChatModel({}, "@cf/zai-org/glm-4.7-flash")).toBe(false);
   });
 });

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { dumpSession, loadSession } from "./blob";
 import { createSession, createThread, draftSpeak, setThreadModel, viewOf, type Session } from "./session";
 
-const CHOSEN = "@cf/zai-org/glm-4.7-flash";
+const CHOSEN = "openai/gpt-6-luna";
 
 function withThread(): Session {
   return createThread(createSession(), 1);
