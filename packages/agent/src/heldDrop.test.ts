@@ -37,3 +37,37 @@ describe("承認待ちのまま次の発話をしたとき", () => {
     expect(turn.text).toBe("こんにちは。\n\n「基準の変更」を取りやめました。（承認されないまま次の発話に進んだため）");
   });
 });
+
+describe("パックが確定した変更の知らせ", () => {
+  it("返答の末尾に添える", async () => {
+    installDomainPack({
+      id: "notice",
+      empty: () => ({ value: 1 }),
+      dump: () => ({ dialogue: {}, files: [] }),
+      load: () => ({ value: 1 }),
+      calcNames: [],
+      calcs: () => new Map(),
+      records: {
+        kinds: ["setting"],
+        commit: (_state, ops) => ({ ok: true, state: { value: ops[0]!.fields.value }, notice: "値を変えました。1 → 2。" }),
+        read: () => ({ ok: true })
+      }
+    } as DomainPack);
+    let call = 0;
+    const turn = await runLiveTurn({
+      ledger: emptyLedger(),
+      domain: { value: 1 },
+      now,
+      userText: "値を2に",
+      browserHostAllow: [],
+      complete: async () => {
+        call += 1;
+        return call === 1
+          ? { content: "", toolCalls: [{ id: "w1", type: "function", function: { name: "write_records", arguments: JSON.stringify({ ops: [{ kind: "setting", id: "a", fields: { value: 2 } }] }) } }], tokens: 1 }
+          : { content: "変えました。", toolCalls: [], tokens: 1 };
+      }
+    });
+    expect(turn.domain).toEqual({ value: 2 });
+    expect(turn.text).toBe("変えました。\n\n値を変えました。1 → 2。");
+  });
+});

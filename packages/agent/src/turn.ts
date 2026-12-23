@@ -918,7 +918,7 @@ function closeTurn(
   const dropped = committed.ok && input.ledger.planPending && !planPending ? dropHeld(committedDomain) : { domain: committedDomain, notice: null };
   const finalDomain = dropped.domain;
   const replyText = committed.ok
-    ? withUnbackedSaveNote(linkRecords(reviewed.text, finalDomain), draft)
+    ? withCommitNotice(withUnbackedSaveNote(linkRecords(reviewed.text, finalDomain), draft), domainCommit?.ok ? domainCommit.notice : undefined)
     : withUnsavedNote(linkRecords(reviewed.text, finalDomain), explainRejection(committed).detail);
   return {
     ledger: planPending ? ledger : committed.ok ? { ...ledger, planPending: false } : ledger,
@@ -960,6 +960,12 @@ export function withUnsavedNote(text: string, detail: unknown): string {
 }
 
 /** パックの承認待ちを取りやめる。承認待ちが無ければ何もしない。 */
+/** パックが確定した変更の知らせを、返答の末尾に添える。モデルの言い換えに頼らず、確定した値をそのまま見せる。 */
+function withCommitNotice(text: string, notice: string | undefined): string {
+  if (!notice || text.includes(notice)) return text;
+  return text ? `${text}\n\n${notice}` : notice;
+}
+
 function dropHeld(state: unknown): { domain: unknown; notice: string | null } {
   const pack = domainPack();
   if (!pack.held?.(state) || !pack.rejectHeld) return { domain: state, notice: null };
