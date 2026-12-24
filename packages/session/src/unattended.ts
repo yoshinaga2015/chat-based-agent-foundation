@@ -13,7 +13,7 @@ import {
   type Workflow,
   type WorkflowRun
 } from "agent";
-import { draftSpeak, withClockDesk, type Session, type SpeakAdapters, type SpeakQuota, type Thread } from "./session";
+import { draftSpeak, withClockDesk, type Session, type SpeakAdapters, type SpeakQuota, type Thread, type ThreadLine } from "./session";
 
 export interface ClockRun {
   workflowId: string;
@@ -23,6 +23,8 @@ export interface ClockRun {
   stopped?: WorkflowRun["stopped"];
   /** その回にスレッドへ書いた最後の本文。 */
   reply: string;
+  /** その回の調査結果の要約。作れなかった回は無い。費用は yen に含む。 */
+  summary?: string;
 }
 
 export interface ClockDeps {
@@ -64,6 +66,7 @@ export async function runClock(
       continue;
     }
     const viewing = next.activeThreadId;
+    const before = next.threads.find((thread) => thread.id === mounted.threadId)?.lines.length ?? 0;
     const drafted = await draftSpeak(
       { ...next, activeThreadId: mounted.threadId },
       turnText(workflow, queued),
@@ -81,10 +84,78 @@ export async function runClock(
       yen,
       ...(stopped ? { stopped } : {})
     });
-    const reply = drafted.next.threads.find((thread) => thread.id === mounted.threadId)?.lines.at(-1)?.text ?? "";
-    runs.push({ workflowId: workflow.id, threadId: mounted.threadId, at: now, yen, ...(stopped ? { stopped } : {}), reply });
+    const lines = drafted.next.threads.find((thread) => thread.id === mounted.threadId)?.lines ?? [];
+    const reply = lines.at(-1)?.text ?? "";
+    const summarized = stopped === "budget" || stopped === "failed" ? null : await summarizeRun(deps.complete, workflow, lines.slice(before), remaining - yen);
+    if (summarized) {
+      next = withRunYen(next, workflow.id, now, yen + summarized.yen);
+      tokensUsed += summarized.tokens;
+    }
+    runs.push({
+      workflowId: workflow.id,
+      threadId: mounted.threadId,
+      at: now,
+      yen: yen + (summarized?.yen ?? 0),
+      ...(stopped ? { stopped } : {}),
+      reply,
+      ...(summarized ? { summary: summarized.text } : {})
+    });
   }
   return { session: next, tokensUsed, runs };
+}
+
+const SUMMARY_INPUT_MAX = 8000;
+const SUMMARY_OUTPUT_MAX = 600;
+const SUMMARY_SYSTEM =
+  "定期実行の1回分の記録から、持ち主に届く報告メール用の要約を書く。調べて分かった中身（数値、結論、見つけたもの）を3〜5行の日本語で書く。「調べ終えました」のような経過ではなく結果を書く。記録にないことは足さない。結果が記録から読み取れなければ、その旨を1行で書く。前置き、見出し、Markdown 記号は付けない。";
+
+/**
+ * その回の記録を UNATTENDED_MODEL に渡して要約を作る。報告メールのための補助で、失敗しても回は落とさない（null）。
+ * 費用は呼び出し側で回の費用に足す。残りの予算が尽きていれば呼ばない。
+ */
+async function summarizeRun(
+  complete: ChatComplete,
+  workflow: Workflow,
+  lines: readonly ThreadLine[],
+  remainingYen: number
+): Promise<{ text: string; yen: number; tokens: number } | null> {
+  if (remainingYen <= 0) return null;
+  const record = lines
+    .filter((line) => line.role === "assistant")
+    .map((line) => [line.text, ...(line.ui ?? []).map((part) => JSON.stringify(part))].filter(Boolean).join("\n"))
+    .filter(Boolean)
+    .join("\n\n");
+  if (!record.trim()) return null;
+  try {
+    const out = await complete({
+      messages: [
+        { role: "system", content: SUMMARY_SYSTEM },
+        { role: "user", content: `定期実行「${workflow.name}」の記録:\n\n${[...record].slice(-SUMMARY_INPUT_MAX).join("")}` }
+      ],
+      tools: []
+    });
+    const text = out.content?.trim();
+    if (!text) return null;
+    return {
+      text: [...text].slice(0, SUMMARY_OUTPUT_MAX).join(""),
+      yen: out.usage ? costYen(UNATTENDED_MODEL, out.usage) ?? 0 : 0,
+      tokens: out.tokens
+    };
+  } catch {
+    return null;
+  }
+}
+
+function withRunYen(session: Session, workflowId: string, at: number, yen: number): Session {
+  return {
+    ...session,
+    desk: {
+      ...session.desk,
+      workflows: session.desk.workflows.map((item) =>
+        item.id === workflowId ? { ...item, runs: (item.runs ?? []).map((run) => (run.at === at ? { ...run, yen } : run)) } : item
+      )
+    }
+  };
 }
 
 const REPORT_STATUS: Record<NonNullable<WorkflowRun["stopped"]> | "done", string> = {
@@ -107,9 +178,10 @@ export function clockReportMail(session: Session, run: ClockRun): { subject: str
     text: [
       `定期実行「${name}」の ${jstText(run.at)} の回`,
       "",
+      ...(run.summary ? ["調査の要約", run.summary, "", "最後の返答"] : []),
       run.reply,
       "",
-      `費用: ${yenText(run.yen)}円（今日 ${yenText(dayYen(flows, run.at))}円／今月 ${yenText(monthYen(flows, run.at))}円）`,
+      `費用: ${yenText(run.yen)}円（${run.summary ? "要約を含む。" : ""}今日 ${yenText(dayYen(flows, run.at))}円／今月 ${yenText(monthYen(flows, run.at))}円）`,
       next
     ].join("\n")
   };

@@ -28,6 +28,7 @@ describe("runClock", () => {
     const viewing = start.activeThreadId;
     let userText = "";
     const complete: ChatComplete = async ({ messages }) => {
+      if (String(messages[0]?.content).includes("報告メール用の要約")) return { content: "要約", toolCalls: [], tokens: 0 };
       userText = String(messages.at(-1)?.content ?? "");
       return { content: "相場は月9.2万円でした。", toolCalls: [], tokens: 30_000, usage: { input: 20_000, output: 10_000 } };
     };
@@ -94,7 +95,10 @@ describe("runClock", () => {
   });
 
   it("報告メールに、その回の本文、費用、次の実行を書き、送った結果を記録に足す", async () => {
-    const complete: ChatComplete = async () => ({ content: "相場は月9.2万円でした。", toolCalls: [], tokens: 1, usage: { input: 500_000, output: 0 } });
+    const complete: ChatComplete = async ({ messages }) => {
+      if (String(messages[0]?.content).includes("報告メール用の要約")) throw new Error("ai down");
+      return { content: "相場は月9.2万円でした。", toolCalls: [], tokens: 1, usage: { input: 500_000, output: 0 } };
+    };
     const out = await runClock(withFlow(flow()), now, { complete, env: {} });
     const run = out.runs[0]!;
     expect(run.reply).toBe("相場は月9.2万円でした。");
@@ -108,6 +112,43 @@ describe("runClock", () => {
     expect(marked.desk.workflows[0]?.runs?.[0]?.mail).toBe("sent");
     const merged = mergeSpeakCommit(out.session, marked, run.threadId);
     expect(merged.desk.workflows[0]?.runs?.[0]?.mail).toBe("sent");
+  });
+
+  it("報告メールに、その回の要約を別に作って入れる。費用は回に含める", async () => {
+    const inputs: string[] = [];
+    const complete: ChatComplete = async ({ messages }) => {
+      if (String(messages[0]?.content).includes("報告メール用の要約")) {
+        inputs.push(String(messages.at(-1)?.content));
+        return { content: "神南の1LDKは月9.2万円（3件）。", toolCalls: [], tokens: 100, usage: { input: 1_000, output: 100 } };
+      }
+      return { content: "調べ終えました。", toolCalls: [], tokens: 10, usage: { input: 1_000, output: 1_000 } };
+    };
+    const out = await runClock(withFlow(flow()), now, { complete, env: {} });
+    const run = out.runs[0]!;
+    expect(run.summary).toBe("神南の1LDKは月9.2万円（3件）。");
+    expect(inputs[0]).toContain("調べ終えました。");
+    const turnYen = ((1_000 * 0.1 + 1_000 * 0.3) / 1_000_000) * 150;
+    const summaryYen = ((1_000 * 0.1 + 100 * 0.3) / 1_000_000) * 150;
+    expect(run.yen).toBeCloseTo(turnYen + summaryYen, 8);
+    expect(out.session.desk.workflows[0]?.runs?.[0]?.yen).toBeCloseTo(turnYen + summaryYen, 8);
+    expect(out.tokensUsed).toBe(110);
+    const mail = clockReportMail(out.session, run);
+    expect(mail.text).toContain("調査の要約\n神南の1LDKは月9.2万円（3件）。");
+    expect(mail.text).toContain("調べ終えました。");
+    expect(mail.text).toContain("要約を含む");
+  });
+
+  it("要約に失敗しても回は落とさず、メールは今まで通りの本文になる", async () => {
+    const complete: ChatComplete = async ({ messages }) => {
+      if (String(messages[0]?.content).includes("報告メール用の要約")) throw new Error("ai down");
+      return { content: "相場は月9.2万円でした。", toolCalls: [], tokens: 10, usage: { input: 1_000, output: 1_000 } };
+    };
+    const out = await runClock(withFlow(flow()), now, { complete, env: {} });
+    const run = out.runs[0]!;
+    expect(run.summary).toBeUndefined();
+    const mail = clockReportMail(out.session, run);
+    expect(mail.text).toContain("相場は月9.2万円でした。");
+    expect(mail.text).not.toContain("調査の要約");
   });
 
   it("実行しなかった回は件名で分かる", async () => {
