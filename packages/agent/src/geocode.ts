@@ -207,6 +207,16 @@ async function fetchNominatimCandidates(
   return { ok: true, places };
 }
 
+/** 国土地理院の住所検索だけで引く（Nominatim は叩かない）。番地まで当たったかは、呼び出し側が label で見る。 */
+export async function geocodeGsi(
+  query: string,
+  options: { fetchImpl?: typeof fetch; url?: string } = {}
+): Promise<{ ok: true; places: GeocodedPlace[] } | GeocodeFail> {
+  const q = query.trim();
+  if (!q) return { ok: false, reason: "query_required" };
+  return fetchGsiCandidates(q, options);
+}
+
 function dedupePlaces(places: readonly GeocodedPlace[]): GeocodedPlace[] {
   const seen = new Set<string>();
   const out: GeocodedPlace[] = [];

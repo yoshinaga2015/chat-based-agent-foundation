@@ -129,6 +129,7 @@ export {
   geocodeAddress,
   geocodeBaseUrl,
   geocodeCandidates,
+  geocodeGsi,
   gsiGeocodeUrl,
   looksLikeJapaneseAddress,
   nominatimBaseUrl,
