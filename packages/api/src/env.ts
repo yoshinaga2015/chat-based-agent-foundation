@@ -43,6 +43,9 @@ export function applyProcessEnv(env: Env): void {
     const value = env[key];
     if (typeof value === "string" && value.length > 0) bag[key] = value;
   }
+  // 国土交通省の API の鍵。宣言は配備の設定にあり、置かれていないあいだは読まない（生成した Env の型にはまだ無い）。
+  const optional = (env as unknown as Record<string, unknown>)["REINFOLIB_API_KEY"];
+  if (typeof optional === "string" && optional.length > 0) bag["REINFOLIB_API_KEY"] = optional;
 }
 
 /** 対話・検索・判定はすべて env.AI を gateway "default" 経由で呼ぶ。キーは持たない。 */
