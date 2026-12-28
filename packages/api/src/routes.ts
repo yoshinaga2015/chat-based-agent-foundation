@@ -72,6 +72,8 @@ import {
   enqueueSpeakRun,
   finishSpeakRun,
   loadFullSession,
+  saveSeen,
+  seenOf,
   readSpeakRun,
   startSpeakRun
 } from "./store";
@@ -86,6 +88,11 @@ import { domainDocumentStore } from "./documents";
 import { jobResultOf, settlePackJob } from "session";
 import { advanceJobs } from "./jobRunners";
 import { SPEAK_HEARTBEAT_MS, PACK_JOB_RESULT_PATH } from "./constants";
+
+import { parseSeenHeader } from "./seen";
+
+const SEEN_UPLOAD_HEADER = "x-fudo-seen";
+const SEEN_WANT_HEADER = "x-fudo-seen-want";
 
 export { sseFrame };
 
@@ -107,15 +114,28 @@ export async function handleApi(
   if (stale) return stale;
 
   try {
+    // 試作（seen.ts）: 画面が要求に相乗りさせた「前に見た状態」を置く。返事は待たせない。
+    const seenUpload = parseSeenHeader(request.headers.get(SEEN_UPLOAD_HEADER));
+    if (seenUpload) {
+      const saving = saveSeen(env, seenUpload).catch(() => undefined);
+      if (ctx) ctx.waitUntil(saving);
+      else await saving;
+    }
+    if (request.method === "POST" && url.pathname === "/api/seen") {
+      // タブを離れるときに、まだ送っていない分だけを送る入口。中身は上の見出しで受け取り済み。
+      return new Response(null, { status: 204 });
+    }
     if (request.method === "GET" && url.pathname === "/api/session") {
       // 3つの読み込みは互いに待つ必要がないので並べる（順に待つと、それぞれの往復が積み重なる）。
       const timing = serverTiming();
+      const wantSeen = request.headers.get(SEEN_WANT_HEADER) === "1";
       const [session, tokensToday, activeSpeaks] = await Promise.all([
-        timing.step("load", () => loadFullSession(env)),
+        timing.step("load", () => loadFullSession(env, { seen: wantSeen })),
         timing.step("usage", () => loadTokensToday(env.DB, STUB_USER_ID)),
         timing.step("runs", () => runningSpeakRuns(env))
       ]);
-      const body = JSON.stringify(await productView(env, session, tokensToday, activeSpeaks));
+      const seen = wantSeen ? (seenOf(session) as object | undefined) : undefined;
+      const body = JSON.stringify({ ...((await productView(env, session, tokensToday, activeSpeaks)) as object), ...(seen ? { seen } : {}) });
       return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "server-timing": timing.header() } });
     }
     if (request.method === "GET" && url.pathname === "/api/speak/stream") {

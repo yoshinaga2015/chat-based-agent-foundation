@@ -10,6 +10,7 @@ import {
   type SpeakRunStatus,
   type SpeakStreamEvent
 } from "session";
+import { cleanSeen, mergeSeen, type SeenState } from "./seen";
 
 type DialogueBlob = ReturnType<typeof dialogueFromSession>;
 
@@ -58,6 +59,10 @@ export class SessionDO extends DurableObject {
           seq INTEGER NOT NULL,
           chunk TEXT NOT NULL,
           PRIMARY KEY (run_id, seq)
+        );
+        CREATE TABLE IF NOT EXISTS ui_seen (
+          store TEXT PRIMARY KEY,
+          data TEXT NOT NULL
         );
         INSERT OR IGNORE INTO turn (id, generation) VALUES (1, 0);
         INSERT OR IGNORE INTO revision (id, value) VALUES (1, 0);
@@ -196,6 +201,18 @@ export class SessionDO extends DurableObject {
     return this.ctx.storage.sql.exec<{ value: number }>("SELECT value FROM revision WHERE id = 1").one()?.value ?? 0;
   }
 
+  private readSeen(): SeenState {
+    const state: SeenState = {};
+    for (const row of this.ctx.storage.sql.exec<{ store: string; data: string }>("SELECT store, data FROM ui_seen").toArray()) {
+      try {
+        state[row.store] = JSON.parse(row.data) as SeenState[string];
+      } catch {
+        // 壊れた行は読み飛ばす。次に見たときに書き直される。
+      }
+    }
+    return state;
+  }
+
   async fetch(request: Request): Promise<Response> {
     await this.ready;
     const url = new URL(request.url);
@@ -214,8 +231,20 @@ export class SessionDO extends DurableObject {
       return this.serial(async () => {
         const ledger = this.ledgerCache ?? await loadLedger((this.env as Env).DB, STUB_USER_ID);
         this.ledgerCache = ledger;
-        return Response.json({ dialogue: this.readDialogue(), ledger, revision: this.revision() });
+        // 試作（seen.ts）: 頼まれたときだけ、画面の「前に見た状態」も同じ呼び出しで返す（呼び出しを増やさない）。
+        const seen = url.searchParams.get("seen") === "1" ? this.readSeen() : undefined;
+        return Response.json({ dialogue: this.readDialogue(), ledger, revision: this.revision(), ...(seen ? { seen } : {}) });
       });
+    }
+    if (request.method === "POST" && url.pathname === "/seen") {
+      // 試作（seen.ts）: 見た時刻が後のものだけ採り、変わった置き場の行だけ書く。
+      const incoming = cleanSeen(await request.json().catch(() => null));
+      if (!incoming) return Response.json({ ok: true, written: 0 });
+      const { state, changed } = mergeSeen(this.readSeen(), incoming);
+      for (const store of changed) {
+        this.ctx.storage.sql.exec("INSERT INTO ui_seen (store, data) VALUES (?, ?) ON CONFLICT(store) DO UPDATE SET data = excluded.data", store, JSON.stringify(state[store]));
+      }
+      return Response.json({ ok: true, written: changed.length });
     }
     if (request.method === "PUT" && url.pathname === "/state") {
       // 読んだときの版（if-revision）が今の版と違えば書かない。呼び手は読み直して併合し、やり直す。
