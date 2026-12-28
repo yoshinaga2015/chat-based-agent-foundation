@@ -4,21 +4,22 @@
  * ドメインのパックにも同じ仕組みの写しがある（殻はパックを import しないため）。外すときは両方を消す。
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { browserStorage, createSeenStore, hashRows } from "./seenStore";
 
 /** 利用者が自分で書いたあと、この間に変わった値は光らせない（その返事で変わる値を含む）。 */
 const OWN_WRITE_QUIET_MS = 6000;
 /** 光を待つ長さ。画面の外の欄は、この間にスクロールして見えたときに流す。 */
 const TRAIL_MS = 30_000;
 
-/** 一覧ごとに、最後に見た値。 */
-const lastSeen = new Map<string, Readonly<Record<string, string>>>();
+/** 一覧ごとに、最後に見た値（のハッシュ）。端末に残し、再読み込みしても前に見たときと比べる（seenStore.ts）。 */
+const lastSeen = createSeenStore("fudo-ai-seen:shell", browserStorage());
 
 /** 画面で直した時刻。api.ts の postJson が書く。 */
 export const ownWrite = { at: 0 };
 
 /**
  * 表示している値（見出し → 表示の文字）を前の描画と比べ、変わった見出しを返す。
- * 比べる相手は、その一覧を最後に見たときの値（ページを開いてから）。チャットで変えてから画面を開き直しても光る。
+ * 比べる相手は、その一覧を最後に見たときの値（端末に残る）。チャットで変えてから画面を開き直しても光る。
  * 初めて見る一覧では光らせない。
  * 返す値は、光らせ直すための回数つき（同じ欄が続けて変わっても、もう一度流す）。
  */
@@ -29,11 +30,12 @@ export function useAiTouched(scope: string, values: Readonly<Record<string, stri
     // 隠れている間に読み直した値は、見えたときに光らせる。隠れている間は覚えない。
     if (hidden) return;
     const before = lastSeen.get(scope);
-    lastSeen.set(scope, values);
+    const now = hashRows(values);
+    lastSeen.set(scope, now);
     if (!before) return;
     if (Date.now() - ownWrite.at < OWN_WRITE_QUIET_MS) return;
     // ignoreNew: 新しく現れたものは光らせない（会話は利用者が作るので、題が変わったときだけ光らせる）。
-    const changed = Object.keys(values).filter((key) => values[key] !== before[key] && !(ignoreNew && before[key] === undefined));
+    const changed = Object.keys(values).filter((key) => now[key] !== before[key] && !(ignoreNew && before[key] === undefined));
     if (changed.length === 0) return;
     const marks = new Map<string, number>();
     setTouched((current) => {
