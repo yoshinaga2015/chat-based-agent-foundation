@@ -4,12 +4,18 @@ import { BUILD_HEADER, BUILD_ID, STALE_BUILD_STATUS } from "./build-id";
 import { base64Of, renderPdfPages } from "./pdfPages";
 import { handleStaleBuildResponse } from "./stale-build";
 import { ownWrite } from "./aiTouched";
+import { applySeen, registerBuildHeaders, withSeenHeaders } from "./seenSync";
 
-function withBuildHeaders(init?: HeadersInit): Headers {
-  const headers = new Headers(init);
+/** 版の見出しを添える。試作（seenSync.ts）: 前に見た状態のまだ送っていない分も、ここで相乗りさせる。 */
+function withBuildHeaders(init?: HeadersInit, wantSeen = false): Headers {
+  const headers = withSeenHeaders(init, wantSeen);
   if (BUILD_ID) headers.set(BUILD_HEADER, BUILD_ID);
   return headers;
 }
+registerBuildHeaders((headers) => {
+  if (BUILD_ID) headers.set(BUILD_HEADER, BUILD_ID);
+  return headers;
+});
 
 async function guardStale(response: Response): Promise<Response> {
   if (response.status !== STALE_BUILD_STATUS) return response;
@@ -26,8 +32,11 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
 }
 
 export async function getSession(): Promise<ProductView> {
-  const response = await fetch("/api/session", { headers: withBuildHeaders() });
-  return response.json() as Promise<ProductView>;
+  const response = await fetch("/api/session", { headers: withBuildHeaders(undefined, true) });
+  const view = (await response.json()) as ProductView & { seen?: unknown };
+  // 試作（seenSync.ts）: ほかの端末で見た状態を受け取る。
+  if (view.seen) applySeen(view.seen);
+  return view;
 }
 
 export async function deleteVault(origin: string): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string }> {

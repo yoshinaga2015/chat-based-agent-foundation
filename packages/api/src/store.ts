@@ -20,17 +20,30 @@ export function sessionStub(env: Env): DurableObjectStub {
 /** 読んだセッションと、そのときの保存の版。保存のときに、間にほかが保存したかを見分ける。 */
 const revisions = new WeakMap<Session, number>();
 
-export async function loadFullSession(env: Env): Promise<Session> {
+export async function loadFullSession(env: Env, options: { seen?: boolean } = {}): Promise<Session> {
   const stub = sessionStub(env);
   // 会話（DO）と記録（D1）は、DO が同じ版で読んで返す。
-  const body = (await stub.fetch("https://do/state").then((r) => r.json())) as {
+  const body = (await stub.fetch(options.seen ? "https://do/state?seen=1" : "https://do/state").then((r) => r.json())) as {
     dialogue: ReturnType<typeof dialogueFromSession>;
     ledger: LedgerSlice;
     revision: number;
+    seen?: unknown;
   };
   const session = mergeStores(body.dialogue, body.ledger);
   revisions.set(session, body.revision);
+  if (body.seen !== undefined) seenStates.set(session, body.seen);
   return session;
+}
+
+/** 試作（seen.ts）: 読み込みと一緒に受け取った、画面の「前に見た状態」。 */
+const seenStates = new WeakMap<Session, unknown>();
+export function seenOf(session: Session): unknown {
+  return seenStates.get(session);
+}
+
+/** 試作（seen.ts）: 画面の「前に見た状態」を DO に渡す。変化があるときだけ呼ばれる。 */
+export async function saveSeen(env: Env, state: unknown): Promise<void> {
+  await sessionStub(env).fetch("https://do/seen", { method: "POST", body: JSON.stringify(state) });
 }
 
 function revisionOf(response: Response): number {
