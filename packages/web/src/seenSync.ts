@@ -1,11 +1,11 @@
 /**
- * 試作（ai-glow-trial.css）: 「前に見た状態」をサーバーに置き、別の端末やブラウザでも同じ状態と比べる。
+ * 「前に見た状態」をサーバーに置き、別の端末やブラウザでも同じ状態と比べる。
  *
  * - 送る: 見た状態が変わったら（seenStore の知らせ）ためておき、次にどこかへ出す要求の見出し（x-fudo-seen）に添える。
  *   新しい通信は増やさない。タブを離れるときにまだ送っていない分があるときだけ、1回送る。
  * - 受け取る: 画面を開いたときと戻ったときの読み込み（/api/session）で、サーバーの分をもらう（x-fudo-seen-want）。
  */
-import { SEEN_SAVED_EVENT, SEEN_SYNC_EVENT, browserStorage, mergeIntoStorage, type SeenEntry, type SeenScopes } from "./seenStore";
+import { SEEN_SAVED_EVENT, SEEN_SYNC_EVENT, browserStorage, mergeIntoStorage, type SeenEntry, type SeenScopes } from "ai-glow";
 
 export const SEEN_HEADER = "x-fudo-seen";
 export const SEEN_WANT_HEADER = "x-fudo-seen-want";

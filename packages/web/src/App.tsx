@@ -194,7 +194,7 @@ import {
 import { BrandLogo } from "./brand";
 import { ArtifactsPane } from "./ArtifactsPane";
 import { livePick, skillUtterance } from "./skillPick";
-import { AiTrail, ContextTrail, TouchedContext, useAiTouched } from "./aiTouched";
+import { AiTrail, ContextTrail, TouchedContext, useAiTouched } from "ai-glow";
 
 const ATTACH_HINT = `PDF / PNG / JPEG、${SPEAK_ATTACH_MAX_COUNT}件まで、1件3MB・合計12MBまで`;
 const CARD_DRAG = "application/x-fudo-card";
@@ -222,10 +222,6 @@ export function App() {
   });
   const [colorPreference, setColorPreference] = useState<ColorPreference>(() => readColorPreference());
   const [developerMode, setDeveloperMode] = useState(() => readDeveloperMode());
-  // 試作（ai-glow-trial.css）: AI の動きをグラデーションで見せる。開発者モードのときだけ効かせる。
-  useEffect(() => {
-    document.documentElement.toggleAttribute("data-fudo-ai-glow", developerMode);
-  }, [developerMode]);
   const [dashboardGallery, setDashboardGallery] = useState(
     () => readDeveloperMode() && readDashboardGalleryQuery()
   );
@@ -1259,8 +1255,8 @@ function SidebarThreadList(props: {
 }) {
   const closeDrawer = useCloseMobileDrawer();
   const running = new Set(props.runningThreadIds);
-  // 試作（aiTouched.tsx）: AI が会話の題を付けたり変えたりしたら、題に光を流す。新しく作った会話は光らせない。
-  const threadTouched = useAiTouched("threads", Object.fromEntries(props.threads.map((thread) => [thread.id, thread.title])), false, true);
+  // AI が会話の題を付けたり変えたりしたら、題に光を流す。新しく作った会話は光らせない。
+  const threadTouched = useAiTouched("threads", Object.fromEntries(props.threads.map((thread) => [thread.id, thread.title])), { ignoreNew: true });
   return (
     <Sidebar.Group>
       <div className="mt-4 mb-2 flex items-center gap-1 px-1 group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:px-0 [[data-sidebar=group]:first-child_&]:mt-2">
@@ -1765,7 +1761,7 @@ function KanbanPane(props: {
   const [title, setTitle] = useState("");
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  // 試作（aiTouched.tsx）: AI が足したり動かしたりしたカードに光を流す。
+  // AI が足したり動かしたりしたカードに光を流す。
   const cardTouched = useAiTouched("cards", Object.fromEntries(props.cards.map((card) => [card.id, JSON.stringify(card)])));
 
   function moveCard(id: string, state: string) {
@@ -2131,7 +2127,7 @@ function AbilityPane(props: {
     }
   }
 
-  // 試作（aiTouched.tsx）: AI が書いた記憶・メモ・スキル・ワークフローの行に光を流す。行は何か所かで描くので、context で配る。
+  // AI が書いた記憶・メモ・スキル・ワークフローの行に光を流す。行は何か所かで描くので、context で配る。
   const abilityTouched = useAiTouched("ability", Object.fromEntries([
     ...props.notes.map((note) => [`note:${note.id}`, JSON.stringify(note)]),
     ...props.memos.map((memo) => [`memo:${memo.id}`, JSON.stringify(memo)]),

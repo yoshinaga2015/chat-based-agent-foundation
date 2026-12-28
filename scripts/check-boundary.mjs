@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
-const CORE = ["agent", "session", "api", "web"];
+const CORE = ["agent", "session", "api", "web", "ai-glow"];
 const DOMAIN = ["realestate", "slice", "calc", "sheets", "refdata", "exit", "parity", "contracts"];
 const COMPOSITION_ROOTS = new Set(["packages/api/src/domain.ts", "packages/web/src/domain.ts"]);
 const SOURCE = /\.(ts|tsx|mts|js|mjs)$/;

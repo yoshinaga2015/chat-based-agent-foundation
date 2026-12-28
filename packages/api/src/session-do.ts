@@ -231,15 +231,17 @@ export class SessionDO extends DurableObject {
       return this.serial(async () => {
         const ledger = this.ledgerCache ?? await loadLedger((this.env as Env).DB, STUB_USER_ID);
         this.ledgerCache = ledger;
-        // 試作（seen.ts）: 頼まれたときだけ、画面の「前に見た状態」も同じ呼び出しで返す（呼び出しを増やさない）。
+        // 頼まれたときだけ、画面の「前に見た状態」も同じ呼び出しで返す（呼び出しを増やさない）。
         const seen = url.searchParams.get("seen") === "1" ? this.readSeen() : undefined;
         return Response.json({ dialogue: this.readDialogue(), ledger, revision: this.revision(), ...(seen ? { seen } : {}) });
       });
     }
     if (request.method === "POST" && url.pathname === "/seen") {
-      // 試作（seen.ts）: 見た時刻が後のものだけ採り、変わった置き場の行だけ書く。
+      // 見た時刻が後のものだけ採り、変わった置き場の行だけ書く。
       const incoming = cleanSeen(await request.json().catch(() => null));
       if (!incoming) return Response.json({ ok: true, written: 0 });
+      // 試していたときの置き場（殻とパックで分けていた）は消す。1度消せば、以後は行が無い。
+      this.ctx.storage.sql.exec("DELETE FROM ui_seen WHERE store IN ('fudo-ai-seen:shell', 'fudo-ai-seen:pack')");
       const { state, changed } = mergeSeen(this.readSeen(), incoming);
       for (const store of changed) {
         this.ctx.storage.sql.exec("INSERT INTO ui_seen (store, data) VALUES (?, ?) ON CONFLICT(store) DO UPDATE SET data = excluded.data", store, JSON.stringify(state[store]));

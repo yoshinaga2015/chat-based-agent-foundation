@@ -114,7 +114,7 @@ export async function handleApi(
   if (stale) return stale;
 
   try {
-    // 試作（seen.ts）: 画面が要求に相乗りさせた「前に見た状態」を置く。返事は待たせない。
+    // 画面が要求に相乗りさせた「前に見た状態」を置く。返事は待たせない。
     const seenUpload = parseSeenHeader(request.headers.get(SEEN_UPLOAD_HEADER));
     if (seenUpload) {
       const saving = saveSeen(env, seenUpload).catch(() => undefined);

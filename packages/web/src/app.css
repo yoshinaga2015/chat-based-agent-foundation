@@ -99,28 +99,7 @@ html:not([data-mode="dark"]) {
   --text-color-kumo-placeholder: var(--color-neutral-400, oklch(70.8% 0 0));
 }
 
-/* 進行中ステータスだけ。透明クリップは子 Text と相性が悪く消えるので不透明度パルス。 */
-@keyframes fudo-status-shimmer {
-  0%,
-  100% {
-    opacity: 0.4;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-.fudo-status-shimmer {
-  color: var(--color-kumo-default, inherit);
-  animation: fudo-status-shimmer 1.35s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fudo-status-shimmer {
-    animation: none;
-    opacity: 1;
-  }
-}
+/* 進行中ステータスの光（.fudo-status-shimmer）は ai-glow の ai-glow.css。中身は文字だけにする（子の Text は透明の切り抜きで消える）。 */
 
 /* Controlled dashboard GenUI — 入場のみ。装飾ループはしない。 */
 @keyframes fudo-dash-enter {
