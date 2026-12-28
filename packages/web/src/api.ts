@@ -3,10 +3,10 @@ import type { ProductView } from "./types";
 import { BUILD_HEADER, BUILD_ID, STALE_BUILD_STATUS } from "./build-id";
 import { base64Of, renderPdfPages } from "./pdfPages";
 import { handleStaleBuildResponse } from "./stale-build";
-import { ownWrite } from "./aiTouched";
+import { ownWrite } from "ai-glow";
 import { applySeen, registerBuildHeaders, withSeenHeaders } from "./seenSync";
 
-/** 版の見出しを添える。試作（seenSync.ts）: 前に見た状態のまだ送っていない分も、ここで相乗りさせる。 */
+/** 版の見出しを添える。前に見た状態のまだ送っていない分も、ここで相乗りさせる。 */
 function withBuildHeaders(init?: HeadersInit, wantSeen = false): Headers {
   const headers = withSeenHeaders(init, wantSeen);
   if (BUILD_ID) headers.set(BUILD_HEADER, BUILD_ID);
@@ -34,7 +34,7 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
 export async function getSession(): Promise<ProductView> {
   const response = await fetch("/api/session", { headers: withBuildHeaders(undefined, true) });
   const view = (await response.json()) as ProductView & { seen?: unknown };
-  // 試作（seenSync.ts）: ほかの端末で見た状態を受け取る。
+  // ほかの端末で見た状態を受け取る。
   if (view.seen) applySeen(view.seen);
   return view;
 }
@@ -108,7 +108,7 @@ async function postChecked(
 const NOT_OWN_WRITE = new Set(["/api/interrupt", "/api/plan", "/api/notice", "/api/clock"]);
 
 export async function postJson(path: string, body: unknown = {}): Promise<ProductView> {
-  // 試作（aiTouched.tsx）: 画面からの書き込みのあとに変わったものは光らせない。
+  // 画面からの書き込みのあとに変わったものは光らせない。
   if (!NOT_OWN_WRITE.has(path)) ownWrite.at = Date.now();
   const response = await guardStale(
     await fetch(path, {

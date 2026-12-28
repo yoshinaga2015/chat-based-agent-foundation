@@ -1,13 +1,11 @@
 /*
- * 試作: AI の動きをグラデーションで見せる（2026-12-28〜）。採るか決まるまで、開発者モードのときだけ効く。
- * <html data-fudo-ai-glow> が付いているときだけ効く。付けるのは App.tsx の useEffect（開発者モード）。
- * 外すときは、このファイル、aiTouched.tsx とその呼び出し（AiTrail、ContextTrail、TouchedContext、useAiTouched、api.ts の ownWrite）、main.tsx の import、App.tsx の data-fudo-ai-glow と data-ai-active、
- * ドメインのパックの aiTouched.tsx とその呼び出し（AiTrail、TouchedScope）を消す。
+ * AI の動きを光で見せる。色は紺 #1f2a44 と生成り #f4f1ea で、混ぜるのは OKLab。
  *
- * 1. 応答中の文言: 光の帯が文字の上を流れる（今の明滅の代わり）
- * 2. 入力欄の縁: エージェントが動いている間、紺と生成りの輪が回る。始めは強く、すぐ弱く落ち着く
- * 3. AI が変えた値: 先端がはっきりして尾がぼける光が、左から右へ1度だけ流れて消える。欄が画面に入ったときに流す
- * 色はブランドの紺 #1f2a44 と生成り #f4f1ea。混ぜるのは OKLab。
+ * 1. 応答中の文言（.fudo-status-shimmer）: 光の帯が文字の上を流れる
+ * 2. 入力欄の縁（[data-ai-active]）: エージェントが応答している間、輪が縁を回る。始めは強く、すぐ弱く落ち着く
+ * 3. AI が変えたもの（.fudo-ai-trail、aiTouched.tsx が置く）: 先端がはっきりして尾がぼける光が、左から右へ1度だけ流れて消える
+ *
+ * 動きを減らす設定では、流さない・回さない。
  */
 
 @property --fudo-glow-angle {
@@ -16,7 +14,7 @@
   initial-value: 0deg;
 }
 
-html[data-fudo-ai-glow] {
+:root {
   --fudo-glow-navy: #1f2a44;
   --fudo-glow-mid: #6f84bd;
   --fudo-glow-cream: #f4f1ea;
@@ -25,7 +23,7 @@ html[data-fudo-ai-glow] {
 }
 
 /* 1. 応答中の文言 */
-html[data-fudo-ai-glow] .fudo-status-shimmer {
+.fudo-status-shimmer {
   opacity: 1;
   color: transparent;
   background-image: linear-gradient(
@@ -52,11 +50,11 @@ html[data-fudo-ai-glow] .fudo-status-shimmer {
 }
 
 /* 2. 入力欄の縁 */
-html[data-fudo-ai-glow] [data-ai-active] {
+[data-ai-active] {
   position: relative;
 }
 
-html[data-fudo-ai-glow] [data-ai-active]::before {
+[data-ai-active]::before {
   content: "";
   position: absolute;
   inset: -2px;
@@ -76,7 +74,7 @@ html[data-fudo-ai-glow] [data-ai-active]::before {
 }
 
 /* 輪は縁の2pxだけ。中身は塗らない。 */
-html[data-fudo-ai-glow] [data-ai-active]::before {
+[data-ai-active]::before {
   padding: 2px;
   mask:
     linear-gradient(#000 0 0) content-box exclude,
@@ -104,12 +102,8 @@ html[data-fudo-ai-glow] [data-ai-active]::before {
 }
 
 
-/* 3. AI が変えた値。AiTrail が変わった欄の中に置く。 */
+/* 3. AI が変えたもの。AiTrail が変わった欄の中に置き、欄が画面に入ったら data-playing を付ける。 */
 .fudo-ai-trail {
-  display: none;
-}
-
-html[data-fudo-ai-glow] .fudo-ai-trail {
   display: block;
   position: absolute;
   inset: 0;
@@ -119,7 +113,7 @@ html[data-fudo-ai-glow] .fudo-ai-trail {
 }
 
 /* 先端がはっきりして、尾がぼける帯。 */
-html[data-fudo-ai-glow] .fudo-ai-trail[data-playing]::before {
+.fudo-ai-trail[data-playing]::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -137,7 +131,7 @@ html[data-fudo-ai-glow] .fudo-ai-trail[data-playing]::before {
 }
 
 /* 帯が過ぎたあとに残る下線。ゆっくり消える。 */
-html[data-fudo-ai-glow] .fudo-ai-trail[data-playing]::after {
+.fudo-ai-trail[data-playing]::after {
   content: "";
   position: absolute;
   left: 0;
@@ -173,22 +167,22 @@ html[data-fudo-ai-glow] .fudo-ai-trail[data-playing]::after {
 
 /* 動きを減らす設定では、流さずに下線を出して消すだけ。輪は回さない。文言は止める。 */
 @media (prefers-reduced-motion: reduce) {
-  html[data-fudo-ai-glow] .fudo-status-shimmer {
+  .fudo-status-shimmer {
     animation: none;
     color: var(--color-kumo-default, inherit);
     background: none;
   }
 
-  html[data-fudo-ai-glow] [data-ai-active]::before {
+  [data-ai-active]::before {
     animation: none;
     opacity: 0.6;
   }
 
-  html[data-fudo-ai-glow] .fudo-ai-trail[data-playing]::before {
+  .fudo-ai-trail[data-playing]::before {
     display: none;
   }
 
-  html[data-fudo-ai-glow] .fudo-ai-trail[data-playing]::after {
+  .fudo-ai-trail[data-playing]::after {
     animation: fudo-trail-fade 2.6s ease-out forwards;
     transform: scaleX(1);
   }

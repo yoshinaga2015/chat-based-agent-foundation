@@ -1,10 +1,11 @@
 {
-  "source": "04e99eab76b48a7b4797e251092a2dd28522206e",
+  "source": "7d5ac515e8f33500585e74d53ab651402168e236",
   "packages": [
     "agent",
     "session",
     "api",
     "web",
+    "ai-glow",
     "tsconfig"
   ]
 }

@@ -35,13 +35,13 @@ export async function loadFullSession(env: Env, options: { seen?: boolean } = {}
   return session;
 }
 
-/** 試作（seen.ts）: 読み込みと一緒に受け取った、画面の「前に見た状態」。 */
+/** 読み込みと一緒に受け取った、画面の「前に見た状態」。 */
 const seenStates = new WeakMap<Session, unknown>();
 export function seenOf(session: Session): unknown {
   return seenStates.get(session);
 }
 
-/** 試作（seen.ts）: 画面の「前に見た状態」を DO に渡す。変化があるときだけ呼ばれる。 */
+/** 画面の「前に見た状態」を DO に渡す。変化があるときだけ呼ばれる。 */
 export async function saveSeen(env: Env, state: unknown): Promise<void> {
   await sessionStub(env).fetch("https://do/seen", { method: "POST", body: JSON.stringify(state) });
 }

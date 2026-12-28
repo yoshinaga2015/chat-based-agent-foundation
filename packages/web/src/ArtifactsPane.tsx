@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { apiFetch, postJson } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { ArtifactView, ProductView, ShareView } from "./types";
-import { AiTrail, useAiTouched } from "./aiTouched";
+import { AiTrail, useAiTouched } from "ai-glow";
 
 const SHARE_DAY_CHOICES = [
   { value: "1", label: "1日" },
@@ -27,7 +27,7 @@ export function ArtifactsPane(props: {
   onChange: (view: ProductView) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(props.selectRequest?.id ?? null);
-  // 試作（aiTouched.tsx）: AI が作ったり直したりした Artifact の行に光を流す。
+  // AI が作ったり直したりした Artifact の行に光を流す。
   const touched = useAiTouched("artifacts", Object.fromEntries(props.artifacts.map((row) => [row.id, `${row.title}|${row.updatedAt}`])));
   const [sharing, setSharing] = useState(false);
   const [editing, setEditing] = useState(false);
