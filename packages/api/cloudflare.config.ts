@@ -22,6 +22,8 @@ const browserActOn =
 const plaintextSecrets = process.env.FUDO_PLAINTEXT_SECRETS === "1";
 // パックの時間のかかる仕事を外（GitHub Actions、Vercel）に頼む鍵。置いてから "1" にする。宣言した鍵が本番に無いと配備できないため。
 const jobsOn = process.env.FUDO_ENABLE_JOBS === "1";
+// 国土交通省の情報ライブラリの鍵。本番の秘密に置いてあるので、本番の配備の env では "1" にしてある。
+const hazardOn = process.env.FUDO_ENABLE_HAZARD === "1";
 
 function credential(name: string) {
   if (plaintextSecrets || !process.env[name]?.trim()) return bindings.text(process.env[name] ?? "");
@@ -166,6 +168,7 @@ export default defineConfig({
             FUDO_JOB_SECRET: credential("FUDO_JOB_SECRET")
           }
         : {}),
+      ...(hazardOn ? { REINFOLIB_API_KEY: credential("REINFOLIB_API_KEY") } : {}),
       FUDO_MCP_OAUTH_CLIENT_GITHUB: bindings.text(process.env.FUDO_MCP_OAUTH_CLIENT_GITHUB ?? ""),
       FUDO_MCP_OAUTH_SECRET_GITHUB: credential("FUDO_MCP_OAUTH_SECRET_GITHUB"),
       FUDO_MCP_OAUTH_CLIENT_SLACK: bindings.text(process.env.FUDO_MCP_OAUTH_CLIENT_SLACK ?? ""),

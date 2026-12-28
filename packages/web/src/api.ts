@@ -3,6 +3,7 @@ import type { ProductView } from "./types";
 import { BUILD_HEADER, BUILD_ID, STALE_BUILD_STATUS } from "./build-id";
 import { base64Of, renderPdfPages } from "./pdfPages";
 import { handleStaleBuildResponse } from "./stale-build";
+import { ownWrite } from "./aiTouched";
 
 function withBuildHeaders(init?: HeadersInit): Headers {
   const headers = new Headers(init);
@@ -94,7 +95,12 @@ async function postChecked(
   return { ok: true, view: payload };
 }
 
+/** 自分の操作でない POST（中断、計画の承認、お知らせ）。これらのあとに変わったものは AI の変更として光らせる。 */
+const NOT_OWN_WRITE = new Set(["/api/interrupt", "/api/plan", "/api/notice", "/api/clock"]);
+
 export async function postJson(path: string, body: unknown = {}): Promise<ProductView> {
+  // 試作（aiTouched.tsx）: 画面からの書き込みのあとに変わったものは光らせない。
+  if (!NOT_OWN_WRITE.has(path)) ownWrite.at = Date.now();
   const response = await guardStale(
     await fetch(path, {
       method: "POST",

@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { apiFetch, postJson } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { ArtifactView, ProductView, ShareView } from "./types";
+import { AiTrail, useAiTouched } from "./aiTouched";
 
 const SHARE_DAY_CHOICES = [
   { value: "1", label: "1日" },
@@ -26,6 +27,8 @@ export function ArtifactsPane(props: {
   onChange: (view: ProductView) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(props.selectRequest?.id ?? null);
+  // 試作（aiTouched.tsx）: AI が作ったり直したりした Artifact の行に光を流す。
+  const touched = useAiTouched("artifacts", Object.fromEntries(props.artifacts.map((row) => [row.id, `${row.title}|${row.updatedAt}`])));
   const [sharing, setSharing] = useState(false);
   const [editing, setEditing] = useState(false);
   /** 見ている版。null は最新。数字は前の版の並び（0 がひとつ前）。 */
@@ -51,7 +54,8 @@ export function ArtifactsPane(props: {
             className={`m-0 flex shrink-0 list-none flex-col gap-1 overflow-y-auto p-0.5 sm:w-64 ${current ? "hidden sm:flex" : "flex"}`}
           >
             {props.artifacts.map((row) => (
-              <li key={row.id}>
+              <li key={row.id} className="relative rounded-md">
+                <AiTrail count={touched.get(row.id)} />
                 <button
                   type="button"
                   aria-current={row.id === selected ? "true" : undefined}
