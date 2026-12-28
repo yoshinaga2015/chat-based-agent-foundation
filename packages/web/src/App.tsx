@@ -194,6 +194,7 @@ import {
 import { BrandLogo } from "./brand";
 import { ArtifactsPane } from "./ArtifactsPane";
 import { livePick, skillUtterance } from "./skillPick";
+import { AiTrail, ContextTrail, TouchedContext, useAiTouched } from "./aiTouched";
 
 const ATTACH_HINT = `PDF / PNG / JPEG、${SPEAK_ATTACH_MAX_COUNT}件まで、1件3MB・合計12MBまで`;
 const CARD_DRAG = "application/x-fudo-card";
@@ -221,6 +222,10 @@ export function App() {
   });
   const [colorPreference, setColorPreference] = useState<ColorPreference>(() => readColorPreference());
   const [developerMode, setDeveloperMode] = useState(() => readDeveloperMode());
+  // 試作（ai-glow-trial.css）: AI の動きをグラデーションで見せる。開発者モードのときだけ効かせる。
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-fudo-ai-glow", developerMode);
+  }, [developerMode]);
   const [dashboardGallery, setDashboardGallery] = useState(
     () => readDeveloperMode() && readDashboardGalleryQuery()
   );
@@ -1254,6 +1259,8 @@ function SidebarThreadList(props: {
 }) {
   const closeDrawer = useCloseMobileDrawer();
   const running = new Set(props.runningThreadIds);
+  // 試作（aiTouched.tsx）: AI が会話の題を付けたり変えたりしたら、題に光を流す。新しく作った会話は光らせない。
+  const threadTouched = useAiTouched("threads", Object.fromEntries(props.threads.map((thread) => [thread.id, thread.title])), false, true);
   return (
     <Sidebar.Group>
       <div className="mt-4 mb-2 flex items-center gap-1 px-1 group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:px-0 [[data-sidebar=group]:first-child_&]:mt-2">
@@ -1299,7 +1306,10 @@ function SidebarThreadList(props: {
                   props.onEditingThreadId(thread.id);
                 }}
               >
-                <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+                <span className="relative min-w-0 flex-1 truncate rounded-sm">
+                  <AiTrail count={threadTouched.get(thread.id)} />
+                  {thread.title}
+                </span>
                 {running.has(thread.id) ? null : thread.awaiting === "handoff" ? (
                   <BrowserIcon
                     size={14}
@@ -1666,6 +1676,7 @@ function ChatPane(props: {
         ) : null}
         <div
           ref={composerRef}
+          data-ai-active={speaking ? "" : undefined}
           className="flex items-center gap-1.5 rounded-[1.75rem] bg-kumo-tint p-1.5 ring ring-kumo-line"
         >
           <Button
@@ -1754,6 +1765,8 @@ function KanbanPane(props: {
   const [title, setTitle] = useState("");
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  // 試作（aiTouched.tsx）: AI が足したり動かしたりしたカードに光を流す。
+  const cardTouched = useAiTouched("cards", Object.fromEntries(props.cards.map((card) => [card.id, JSON.stringify(card)])));
 
   function moveCard(id: string, state: string) {
     void postJson("/api/move", { id, state }).then(props.onChange);
@@ -1861,7 +1874,7 @@ function KanbanPane(props: {
                 {props.cards.filter((card) => card.state === state).map((card) => (
                   <article
                     key={card.id}
-                    className={`fudo-kanban-card flex gap-2 rounded-lg bg-kumo-base p-3 ring ring-kumo-line ${
+                    className={`fudo-kanban-card relative flex gap-2 rounded-lg bg-kumo-base p-3 ring ring-kumo-line ${
                       draggingId === card.id ? "fudo-kanban-card-dragging" : ""
                     }`}
                     draggable
@@ -1880,6 +1893,7 @@ function KanbanPane(props: {
                       setDropTarget(null);
                     }}
                   >
+                    <AiTrail count={cardTouched.get(card.id)} />
                     <span
                       className="mt-0.5 shrink-0 cursor-grab text-kumo-subtle active:cursor-grabbing"
                       aria-hidden
@@ -2117,6 +2131,13 @@ function AbilityPane(props: {
     }
   }
 
+  // 試作（aiTouched.tsx）: AI が書いた記憶・メモ・スキル・ワークフローの行に光を流す。行は何か所かで描くので、context で配る。
+  const abilityTouched = useAiTouched("ability", Object.fromEntries([
+    ...props.notes.map((note) => [`note:${note.id}`, JSON.stringify(note)]),
+    ...props.memos.map((memo) => [`memo:${memo.id}`, JSON.stringify(memo)]),
+    ...props.skills.map((skill) => [`skill:${skill.name}`, JSON.stringify(skill)]),
+    ...props.workflows.map((flow) => [`flow:${flow.id}`, JSON.stringify(flow)])
+  ]));
   const items: AbilityItem[] = [
     ...props.notes.map((note) => ({
       id: `note:${note.id}`,
@@ -2375,6 +2396,7 @@ function AbilityPane(props: {
 
   // 接続テストは行内 feedback。上部 Banner は接続フロー等の abilityNotice だけ。
   return (
+    <TouchedContext.Provider value={abilityTouched}>
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
       {props.notice ? (
         <DismissibleNoticeBanner
@@ -2553,6 +2575,7 @@ function AbilityPane(props: {
         }}
       />
     </div>
+    </TouchedContext.Provider>
   );
 }
 
@@ -3148,9 +3171,10 @@ function AbilityRow(props: { item: AbilityItem }) {
   // 行全体を押せる行は、印と文を本物のボタンにする。li に role="button" を付けると一覧の構造が壊れ、右の操作ボタンも入れ子になる。
   return (
     <li
-      className={clickable ? "flex cursor-pointer items-center gap-3 rounded-md hover:bg-kumo-tint/60" : "flex items-center gap-3 py-3"}
+      className={clickable ? "relative flex cursor-pointer items-center gap-3 rounded-md hover:bg-kumo-tint/60" : "relative flex items-center gap-3 py-3"}
       onClick={clickable ? () => props.item.onActivate?.() : undefined}
     >
+      <ContextTrail id={props.item.id} />
       {clickable ? (
         <button
           type="button"
