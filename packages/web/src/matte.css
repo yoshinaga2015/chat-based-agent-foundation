@@ -1,0 +1,84 @@
+/*
+ * 面の質感: マット。ライトでもダークでも、つやに見えるものを外す。
+ * - 面: ライトは真っ白でなく生成りの紙、ダークは真っ黒でなく炭の色
+ * - 押す色・選んだ印・リンク: 彩度を落とした紺
+ * - ボタン: 上が明るいグラデーションと上端の光る線をなくし、1色で塗る
+ * - 影: 小さい影は外し、浮かぶもの（メニューや窓）は広くぼけた薄い影だけ
+ * - 画面全体に細かい粒子を薄く重ねる
+ *
+ * Kumo の色は @layer base にあるので、層の外のここが勝つ。
+ * 文字は WCAG の 4.5:1 を保つ。控えめな文字の色（app.css）は変えず、面の明るさも Kumo に近いところに置く。
+ */
+
+:root {
+  /* ライトは生成りの紙、ダークは真っ黒でない炭の色。 */
+  --color-kumo-canvas: light-dark(oklch(96.8% 0.006 85), oklch(18.5% 0.006 260));
+  --color-kumo-base: light-dark(oklch(98.4% 0.005 85), oklch(21.5% 0.006 260));
+  --color-kumo-elevated: light-dark(oklch(97.6% 0.006 85), oklch(20% 0.006 260));
+  --color-kumo-recessed: light-dark(oklch(95.6% 0.007 85), oklch(17% 0.006 260));
+  --color-kumo-control: light-dark(oklch(98.8% 0.004 85), oklch(23.5% 0.006 260));
+  --color-kumo-overlay: light-dark(oklch(97.6% 0.006 85), oklch(25% 0.006 260));
+  --color-kumo-tint: light-dark(oklch(96.2% 0.007 85), oklch(27% 0.006 260));
+  --color-kumo-fill: light-dark(oklch(91.5% 0.008 85), oklch(30% 0.006 260));
+  --color-kumo-hairline: light-dark(oklch(92.5% 0.008 85), oklch(28% 0.006 260));
+  --color-kumo-line: light-dark(oklch(30% 0.02 70 / 0.13), oklch(34% 0.006 260));
+  --text-color-kumo-default: light-dark(oklch(25% 0.012 70), oklch(91% 0.006 85));
+  --text-color-kumo-strong: light-dark(oklch(20% 0.012 70), oklch(94% 0.006 85));
+  /* 青は彩度を落とした紺寄りに（押す色、選んだ印、リンク）。 */
+  --color-kumo-brand: light-dark(oklch(47% 0.1 262), oklch(48% 0.1 262));
+  --color-kumo-brand-hover: light-dark(oklch(42% 0.1 262), oklch(44% 0.1 262));
+  --text-color-kumo-link: light-dark(oklch(42% 0.1 262), oklch(76% 0.07 255));
+}
+
+/* 細かい粒子。画面全体に薄く重ねる（押せる場所は変えない）。印刷と強制色では出さない。 */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1.2 -0.1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  opacity: 0.08;
+}
+
+[data-mode="dark"] body::after {
+  opacity: 0.11;
+}
+
+@media print, (forced-colors: active) {
+  body::after {
+    display: none;
+  }
+}
+
+/* 影を外す。浮かぶもの（メニューや窓）は、ぼかしの広い薄い影だけにする。 */
+:is(.shadow-xs, .shadow-sm) {
+  --tw-shadow: 0 0 #0000;
+}
+
+:is(.shadow-md, .shadow-lg) {
+  --tw-shadow: 0 6px 24px -8px oklch(20% 0.01 70 / 0.14);
+}
+
+/*
+ * ボタンの塗りを1色にする。上が明るいグラデーションと、上端の光る線をなくす。
+ * Kumo は塗りを白と混ぜて明るくするが、白い文字が WCAG AA に届かなくなるので混ぜない（マウスを乗せたときは少し暗くする）。
+ */
+[data-kumo-component="Button"],
+[data-kumo-component="LinkButton"] {
+  --color-kumo-danger: light-dark(oklch(52% 0.15 27), oklch(50% 0.15 27));
+  --kumo-button-emphasis-gradient-start: var(--kumo-button-emphasis-gradient-end) !important;
+  --kumo-button-emphasis-bg: color-mix(in oklch, var(--kumo-button-emphasis-gradient-end), black 10%) !important;
+}
+
+:is([data-kumo-component="Button"], [data-kumo-component="LinkButton"]) > span[aria-hidden].absolute {
+  box-shadow: none;
+}
+
+/* 切り替えのつまみの青も、押す色と同じ紺にする。 */
+[data-kumo-component="Switch"] {
+  --color-blue-300: light-dark(oklch(78% 0.05 262), oklch(40% 0.06 262));
+  --color-blue-500: var(--color-kumo-brand);
+  --color-blue-600: var(--color-kumo-brand-hover);
+}
