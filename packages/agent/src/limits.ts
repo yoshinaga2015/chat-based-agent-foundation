@@ -11,7 +11,7 @@ export const WEB_SEARCH_PER_TURN = 8;
 export const WEB_SEARCH_RESULTS = 5;
 export const WEB_SEARCH_SNIPPET_CHARS = 1_000;
 /** search 後の精読。snippet だけで数値断定しないための予算。 */
-export const BROWSER_FETCH_PER_TURN = 8;
+export const BROWSER_FETCH_PER_TURN = 15;
 /** 静的取得失敗時の動的レンダリング上限（URL あたり最大1・ターン合計）。 */
 export const BROWSER_RENDER_PER_TURN = 3;
 /** 同一ホストへの精読成功の上限（ドメイン分散）。 */

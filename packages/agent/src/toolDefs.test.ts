@@ -50,7 +50,7 @@ describe("run_calc tool contract", () => {
     expect(search?.function.description).toMatch(/1ターン8回/);
     expect(search?.function.description).toMatch(/browser_fetch/);
     expect(search?.function.description).toMatch(/同趣旨の連打/);
-    expect(fetch?.function.description).toMatch(/1ターン8回/);
+    expect(fetch?.function.description).toMatch(/1ターン15回/);
     expect(fetch?.function.description).toMatch(/数値・最新・推移・価格/);
     expect(fetch?.function.description).toMatch(/content_wall/);
     expect(fetch?.function.description).toMatch(/unusable_content/);
