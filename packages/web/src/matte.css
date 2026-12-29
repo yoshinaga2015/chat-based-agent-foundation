@@ -43,7 +43,7 @@ body::after {
 }
 
 [data-mode="dark"] body::after {
-  opacity: 0.11;
+  opacity: 0.09;
 }
 
 @media print, (forced-colors: active) {
