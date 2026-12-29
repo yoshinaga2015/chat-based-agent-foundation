@@ -4,6 +4,7 @@ import { App } from "./App";
 import "./domain";
 import "./app.css";
 import "ai-glow/ai-glow.css";
+import "./matte.css";
 
 const root = document.querySelector("#root");
 if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);

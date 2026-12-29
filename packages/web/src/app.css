@@ -4,7 +4,7 @@
 
 @theme {
   /* User chat bubble fill — elevated is too close to base in both modes for 1.4.11. */
-  --color-fudo-chat-mine: light-dark(oklch(0.94 0 0), oklch(0.32 0 0));
+  --color-fudo-chat-mine: light-dark(oklch(93.5% 0.008 85), oklch(30% 0.006 260));
 }
 
 /*
@@ -71,19 +71,7 @@
   }
 }
 
-/*
-  Kumo primary/destructive buttons mix the emphasis token with white 30%.
-  In dark mode that drops white-on-fill below WCAG AA.
-  Upstream patch: use unmixed gradient-end (brand / danger).
-*/
-[data-mode="dark"] [data-kumo-component="Button"] {
-  --kumo-button-emphasis-bg: var(--kumo-button-emphasis-gradient-end) !important;
-  --kumo-button-emphasis-gradient-start: color-mix(
-    in oklch,
-    var(--kumo-button-emphasis-gradient-end),
-    white 8%
-  ) !important;
-}
+/* ボタンの塗りと、面・影・粒子の質感は matte.css。 */
 
 /*
  * ライトの控えめな文字（neutral-500）は、薄いグレーの面（tint・#f3f3f3 前後）で 4.3:1 前後になり、WCAG 1.4.3 の 4.5:1 に届かない。

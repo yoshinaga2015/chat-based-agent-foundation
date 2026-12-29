@@ -3167,14 +3167,14 @@ function AbilityRow(props: { item: AbilityItem }) {
   // 行全体を押せる行は、印と文を本物のボタンにする。li に role="button" を付けると一覧の構造が壊れ、右の操作ボタンも入れ子になる。
   return (
     <li
-      className={clickable ? "relative flex cursor-pointer items-center gap-3 rounded-md hover:bg-kumo-tint/60" : "relative flex items-center gap-3 py-3"}
+      className={clickable ? "relative flex cursor-pointer items-center gap-3 hover:bg-kumo-tint/60" : "relative flex items-center gap-3 py-3"}
       onClick={clickable ? () => props.item.onActivate?.() : undefined}
     >
       <ContextTrail id={props.item.id} />
       {clickable ? (
         <button
           type="button"
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent p-0 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
           onClick={(event) => {
             event.stopPropagation();
             props.item.onActivate?.();
