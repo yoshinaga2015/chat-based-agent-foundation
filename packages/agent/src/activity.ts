@@ -100,13 +100,20 @@ export function describeToolActivity(
     case "read_records": {
       const id = str(args, "id");
       const kindArg = str(args, "kind");
-      const target = id || (kindArg === "thread_memo" ? "メモ" : kindArg === "note" ? "ノート" : "");
+      const memory = kindArg === "thread_memo" || kindArg === "note";
+      if (!memory) {
+        const name = domainPack().records?.readNames?.[kindArg] ?? "データ";
+        return {
+          kind,
+          label: status === "running" ? `${name}を読んでいます` : status === "ok" ? `${name}を読んだ` : `${name}を読めなかった`
+        };
+      }
+      const target = id || (kindArg === "thread_memo" ? "メモ" : "ノート");
+      const shown = id ? `記憶「${target}」` : "記憶";
       return {
         kind,
         target: target || undefined,
-        label: status === "running"
-          ? target ? `記憶「${target}」を読んでいます` : "記憶を読んでいます"
-          : target ? `記憶「${target}」を読んだ` : "記憶を読んだ"
+        label: status === "running" ? `${shown}を確認しています` : `${shown}を読んだ`
       };
     }
     case "write_records":
@@ -504,7 +511,18 @@ export function finishToolProgress(
   // パックのツールが拒んだ理由（detail.constraint）は、ツールの失敗の文言に続けて出す。
   const packTool = domainPack().tools?.find((tool) => tool.name === started.name);
   const packFailed = !ok && packTool && constraint ? `${packTool.activity.fail}。${constraint}` : null;
-  const label = reason === "unknown_tool"
+  const emptyMemory =
+    ok &&
+    started.name === "read_records" &&
+    (str(args, "kind") === "note" || str(args, "kind") === "thread_memo") &&
+    !str(args, "id") &&
+    !!result &&
+    typeof result === "object" &&
+    Array.isArray((result as { records?: unknown }).records) &&
+    (result as { records: unknown[] }).records.length === 0;
+  const label = emptyMemory
+    ? "参照できる記憶はありませんでした"
+    : reason === "unknown_tool"
     ? "できない操作でした"
     : writeFailed
     ? writeFailed

@@ -33,6 +33,20 @@ describe("activity ラベル", () => {
     expect(finished.status).toBe("fail");
   });
 
+  it("記憶の読み取りは、確認中から読んだ／無かったへ進む", () => {
+    const args = { kind: "note" };
+    expect(describeToolActivity("read_records", args, "running").label).toBe("記憶を確認しています");
+    const started = beginToolProgress("read_records", args, []);
+    expect(finishToolProgress(started, { ok: true, records: [{ id: "n1" }] }, args).label).toBe("記憶を読んだ");
+    expect(finishToolProgress(started, { ok: true, records: [] }, args).label).toBe("参照できる記憶はありませんでした");
+  });
+
+  it("記憶以外の読み取りは、記憶と呼ばない", () => {
+    const args = { kind: "other_kind" };
+    expect(describeToolActivity("read_records", args, "running").label).toBe("データを読んでいます");
+    expect(describeToolActivity("read_records", args, "ok").label).toBe("データを読んだ");
+  });
+
   it("run_agent は Claude Code 名でラベルする", () => {
     const running = describeToolActivity("run_agent", { agent: "claude-code", prompt: "要約" }, "running");
     expect(running.kind).toBe("cli");
