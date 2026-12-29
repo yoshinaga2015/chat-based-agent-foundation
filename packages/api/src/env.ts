@@ -1,4 +1,4 @@
-import { installAi } from "agent";
+import { installAi, installOriginals } from "agent";
 
 /** Worker の env を process.env へ写す（session / agent が process.env を読むため）。 */
 export function applyProcessEnv(env: Env): void {
@@ -55,4 +55,10 @@ export function applyAi(env: Env): void {
     run: (model, input) => ai.run(model, input, { gateway: { id: "default" } }),
     websearch: (request) => ai.websearch({ gatewayId: "default", ...request })
   });
+  const bucket = env.DOCS;
+  installOriginals(bucket ? async (key) => {
+    if (!key.startsWith("u/") || key.includes("..")) return null;
+    const object = await bucket.get(key);
+    return object ? new Uint8Array(await object.arrayBuffer()) : null;
+  } : null);
 }

@@ -222,7 +222,7 @@ export {
 } from "./attach";
 export type { ChatContentPart } from "./chat";
 export { aiJev, productJev, type JevFn, type JevVerdict } from "./jev";
-export { describeSpeakAttachments, type VisionDescribe } from "./vision";
+export { describeSpeakAttachments, describeStoredImage, type VisionDescribe } from "./vision";
 export {
   isDailyTokenCapReached,
   resolveDailyTokenCap,
@@ -294,9 +294,12 @@ export {
   deploymentChatModel,
   installAi,
   installedAi,
+  installOriginals,
+  installedOriginals,
   isSelectableChatModel,
   loadChatConfig,
   type AiBinding,
+  type OriginalReader,
   type ChatConfig,
   type ChatModelChoice
 } from "./config";

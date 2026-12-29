@@ -40,6 +40,19 @@ export function installedAi(): AiBinding | null {
   return installed;
 }
 
+/** 預けた原本（置き場のキー）のバイト列を読む口。置き場がない配備では null。api がリクエストごとに入れる。 */
+export type OriginalReader = (key: string) => Promise<Uint8Array | null>;
+
+let originals: OriginalReader | null = null;
+
+export function installOriginals(reader: OriginalReader | null): void {
+  originals = reader;
+}
+
+export function installedOriginals(): OriginalReader | null {
+  return originals;
+}
+
 /** 配備の既定。AGENT_CHAT_MODEL は持ち主が配備で決めるので、一覧の外でも使う。 */
 export function deploymentChatModel(env: Readonly<Record<string, string | undefined>>): string {
   return env["AGENT_CHAT_MODEL"]?.trim() || DEFAULT_CHAT_MODEL;
