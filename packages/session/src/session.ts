@@ -151,6 +151,8 @@ export interface ThreadLine {
   ui?: UiPart[];
   /** この応答を出した対話モデル。 */
   model?: string;
+  /** 発言の時刻（ミリ秒）。利用者は送った時刻、エージェントは返事を書き終えた時刻。古い保存には無い。 */
+  at?: number;
 }
 
 export interface Thread {
@@ -1418,7 +1420,8 @@ function appendAssistantWithUi(
     role: "assistant",
     text,
     ...(activities.length > 0 ? { activities } : {}),
-    ...(ui.length > 0 ? { ui } : {})
+    ...(ui.length > 0 ? { ui } : {}),
+    at: now
   };
   const updated = { ...thread, lines: [...thread.lines, assistantLine], updatedAt: now };
   return {
@@ -1490,14 +1493,16 @@ function appendExchange(
 ): Session {
   const thread = ensureThread(session, now);
   const userLine: ThreadLine = attachments.length > 0
-    ? { role: "user", text: user, attachments }
-    : { role: "user", text: user };
+    ? { role: "user", text: user, attachments, at: now }
+    : { role: "user", text: user, at: now };
+  // now は送った時刻。返事はターンのあとに書き終わるので、書き終えた時刻を付ける（now より前にはしない）。
   const assistantLine: ThreadLine = {
     role: "assistant",
     text: assistant,
     ...(activities.length > 0 ? { activities } : {}),
     ...(ui.length > 0 ? { ui } : {}),
-    ...(model ? { model } : {})
+    ...(model ? { model } : {}),
+    at: Math.max(now, Date.now())
   };
   const lines = [...thread.lines, userLine, assistantLine];
   const updated = { ...thread, lines, updatedAt: now };
@@ -1511,7 +1516,7 @@ function appendExchange(
 
 function appendAssistant(session: Session, text: string, now: number): Session {
   const thread = ensureThread(session, now);
-  const updated = { ...thread, lines: [...thread.lines, { role: "assistant" as const, text }], updatedAt: now };
+  const updated = { ...thread, lines: [...thread.lines, { role: "assistant" as const, text, at: now }], updatedAt: now };
   return { ...session, activeThreadId: updated.id, threads: upsert(session.threads, updated) };
 }
 

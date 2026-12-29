@@ -246,7 +246,7 @@ function appendLine(session: Session, threadId: string, text: string, now: numbe
   return {
     ...session,
     threads: session.threads.map((thread) =>
-      thread.id === threadId ? { ...thread, updatedAt: now, lines: [...thread.lines, { role: "assistant" as const, text }] } : thread
+      thread.id === threadId ? { ...thread, updatedAt: now, lines: [...thread.lines, { role: "assistant" as const, text, at: now }] } : thread
     )
   };
 }

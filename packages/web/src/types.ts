@@ -336,6 +336,8 @@ export interface ThreadLine {
   ui?: UiPart[];
   /** この応答を出した対話モデル。 */
   model?: string;
+  /** 発言の時刻（ミリ秒）。古い会話には無い。 */
+  at?: number;
 }
 
 export interface ChatModelChoice {

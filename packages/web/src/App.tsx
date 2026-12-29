@@ -59,6 +59,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import {
+  Fragment,
   Suspense,
   useEffect,
   useRef,
@@ -104,6 +105,7 @@ import {
   type SpeakAttachPayload
 } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { clockText, dayBreaks, dayKey, dayLabel, fullTimeText } from "./chatTime";
 import { abilityStatusBadge, mcpConnectionStatus, type AbilityStatus } from "./abilityStatus";
 import {
   capabilityGapCopy,
@@ -489,7 +491,8 @@ export function App() {
     const line: ThreadLine = {
       role: "user",
       text: utterance || "（添付のみ）",
-      ...(payloads.length > 0 ? { attachments: payloads.map((payload) => ({ name: payload.name, media: payload.media })) } : {})
+      ...(payloads.length > 0 ? { attachments: payloads.map((payload) => ({ name: payload.name, media: payload.media })) } : {}),
+      at: Date.now()
     };
     const { key, abort } = started ?? beginRun({ threadId: originThreadId, line });
     if (started) setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, line, status: "送っています…" })));
@@ -1526,6 +1529,8 @@ function ChatPane(props: {
     return () => cancelAnimationFrame(id);
   }, [props.focusNonce]);
 
+  // 日が変わるところに日付の区切りを置く（時刻のない古い発言は数えない）。
+  const breaks = dayBreaks(props.lines);
   /** 報告しようとしている返答の行。null なら閉じている。 */
   const [reportIndex, setReportIndex] = useState<number | null>(null);
   const showFail = Boolean(props.last?.operation && !props.last.operation.ok);
@@ -1555,8 +1560,9 @@ function ChatPane(props: {
           <Empty title="まだ発話はない。" />
         ) : null}
         {props.lines.map((line, index) => (
+          <Fragment key={index}>
+          {breaks.has(index) && typeof line.at === "number" ? <DayBreak at={line.at} /> : null}
           <Message
-            key={index}
             line={line}
             enter={index === enterIndex.current}
             handoff={
@@ -1593,6 +1599,7 @@ function ChatPane(props: {
             }
             onReport={line.role === "assistant" && props.threadId ? () => setReportIndex(index) : undefined}
           />
+          </Fragment>
         ))}
         {props.runs.map((run) => (
           <SpeakRunBlock
@@ -4007,8 +4014,14 @@ function Message({
           ) : null}
         </div>
         ) : null}
-        {modelLabel || (onReport && !statusPending) ? (
-          <div className="flex items-center gap-2 px-3.5">
+        {mine && typeof line.at === "number" ? (
+          <div className="-mt-1 flex justify-end px-3.5">
+            <MessageTime at={line.at} />
+          </div>
+        ) : null}
+        {!mine && (typeof line.at === "number" || modelLabel || (onReport && !statusPending)) ? (
+          <div className="flex min-h-6.5 items-center gap-2 px-3.5">
+            {typeof line.at === "number" ? <MessageTime at={line.at} /> : null}
             {modelLabel ? <Text variant="secondary" size="xs" as="p">{modelLabel}</Text> : null}
             {onReport && !statusPending ? (
               <Button
@@ -4028,6 +4041,24 @@ function Message({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** 発言の時刻。時と分だけを出し、触れると秒までの日時を出す。 */
+function MessageTime(props: { at: number }) {
+  return (
+    <time dateTime={new Date(props.at).toISOString()} title={fullTimeText(props.at)} className="text-xs tabular-nums text-kumo-subtle">
+      {clockText(props.at)}
+    </time>
+  );
+}
+
+/** 日が変わるところの区切り。 */
+function DayBreak(props: { at: number }) {
+  return (
+    <p className="m-0 pt-2 text-center text-xs text-kumo-subtle">
+      <time dateTime={dayKey(props.at)}>{dayLabel(props.at, Date.now())}</time>
+    </p>
   );
 }
 
