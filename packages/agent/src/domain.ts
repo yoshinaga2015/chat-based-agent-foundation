@@ -214,6 +214,8 @@ export interface DomainPack {
     /** delete_item と write_records の delete で消せる kind。承認待ちになる。 */
     deletable?: readonly string[];
     commit(state: unknown, ops: readonly DomainRecordOp[], planPending: boolean, context: DomainCommitContext): DomainCommit;
+    /** read_records の活動表示で、kind ごとに読む対象の名前（その分野の語）。無い kind は「データ」。 */
+    readNames?: Readonly<Record<string, string>>;
     /** id を省くと一覧。 */
     read?(state: unknown, kind: string, id: string | undefined): unknown;
     /**
