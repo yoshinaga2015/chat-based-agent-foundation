@@ -4,9 +4,9 @@ import { browserFetch } from "./browser";
 import { webSearch } from "./search";
 
 describe("web research budgets", () => {
-  it("search / fetch は調査用に8回まで", () => {
+  it("search は8回、fetch は15回まで", () => {
     expect(WEB_SEARCH_PER_TURN).toBe(8);
-    expect(BROWSER_FETCH_PER_TURN).toBe(8);
+    expect(BROWSER_FETCH_PER_TURN).toBe(15);
   });
 
   it("上限超過で limit を返す", () => {
@@ -17,7 +17,7 @@ describe("web research budgets", () => {
   });
 
   it("browser_fetch も上限で limit", async () => {
-    const outcome = await browserFetch(8, "https://example.com/", async () => ({
+    const outcome = await browserFetch(15, "https://example.com/", async () => ({
       url: "https://example.com/",
       markdown: "x",
       truncated: false

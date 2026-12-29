@@ -191,7 +191,7 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
   },
   browser_fetch: {
     description: [
-      "公開 https の URL 1件の本文を Markdown で返す（精読）。1ターン8回まで。静的取得が壁・エラー相当なら同一 URL を動的レンダリングへ最大1回エスカレーション。",
+      "公開 https の URL 1件の本文を Markdown で返す（精読）。1ターン15回まで。静的取得が壁・エラー相当なら同一 URL を動的レンダリングへ最大1回エスカレーション。",
       "URL がない・不明なら先に web_search。数値・最新・推移・価格・統計・レポートを答えるときは候補取得後に使う。同一失敗ホストの再試行や同一ホストの成功連打は避ける。",
       "ログイン・クリック・操作はできない。返った facts（日付付き数値）があればそこから引用し再タイプしない。無い項目は欠測。markdown 要約と url 出典は必須。",
       "content_wall（有料・ログイン壁）と unusable_content（空・エラーページ相当）は根拠にせず、未精読の別ホスト URL へ。すり抜け禁止。操作が要るときだけ browser_navigate 以降。"
