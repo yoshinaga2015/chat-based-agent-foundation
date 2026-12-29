@@ -1,6 +1,6 @@
 // 添付画像と PDF のページ画像は、対話の前に観察文へ落としてから載せる。
 import { readChatOutput, type ChatContentPart } from "./chat";
-import { VISION_FALLBACK_MODEL, visionModelFor, type ChatConfig } from "./config";
+import { VISION_FALLBACK_MODEL, installedAi, installedOriginals, visionModelFor, type ChatConfig } from "./config";
 import type { SpeakAttachment } from "./attach";
 
 export type VisionDescribe = {
@@ -122,4 +122,31 @@ async function observeWith(config: ChatConfig, url: string, embedded?: string): 
     ...(workersAi ? { chat_template_kwargs: { enable_thinking: false } } : {})
   }));
   return { text: output.content?.trim() || null, tokens: output.tokens };
+}
+
+export type StoredImageRead =
+  | { ok: true; text: string; tokens: number }
+  | { ok: false; reason: "ai_unavailable" | "storage_unavailable" | "not_found" | "unreadable" };
+
+/** 預けた画像を1枚、添付と同じ書き起こし用のモデル・同じ指示で読む。利用者が頼んだときだけ呼ぶ（1回ごとに費用がかかる）。 */
+export async function describeStoredImage(
+  key: string,
+  media: "image/png" | "image/jpeg",
+  env: Readonly<Record<string, string | undefined>> = processEnv()
+): Promise<StoredImageRead> {
+  const ai = installedAi();
+  if (!ai) return { ok: false, reason: "ai_unavailable" };
+  const read = installedOriginals();
+  if (!read) return { ok: false, reason: "storage_unavailable" };
+  const bytes = await read(key);
+  if (!bytes || bytes.byteLength === 0) return { ok: false, reason: "not_found" };
+  let binary = "";
+  for (let at = 0; at < bytes.byteLength; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  const config: ChatConfig = { model: visionModelFor(env), ai };
+  try {
+    const seen = await observe(config, `data:${media};base64,${btoa(binary)}`);
+    return seen.text ? { ok: true, text: seen.text, tokens: seen.tokens } : { ok: false, reason: "unreadable" };
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  }
 }
