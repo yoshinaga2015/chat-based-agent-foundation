@@ -1592,11 +1592,6 @@ function ChatPane(props: {
             sendEnabled={props.sendEnabled}
             onMailSend={props.onMailSend}
             speaking={speaking}
-            modelLabel={
-              line.role === "assistant" && line.model && line.model !== props.model
-                ? modelLabelOf(props.modelChoices, line.model)
-                : undefined
-            }
             onReport={line.role === "assistant" && props.threadId ? () => setReportIndex(index) : undefined}
           />
           </Fragment>
@@ -3850,7 +3845,6 @@ function Message({
   sendEnabled = false,
   onMailSend,
   speaking = false,
-  modelLabel,
   onReport,
   enter = false
 }: {
@@ -3880,7 +3874,6 @@ function Message({
     address: string
   ) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
   speaking?: boolean;
-  modelLabel?: string;
 }) {
   const mine = line.role === "user";
   const activities = liveTools ?? line.activities;
@@ -4019,10 +4012,9 @@ function Message({
             <MessageTime at={line.at} />
           </div>
         ) : null}
-        {!mine && (typeof line.at === "number" || modelLabel || (onReport && !statusPending)) ? (
+        {!mine && (typeof line.at === "number" || (onReport && !statusPending)) ? (
           <div className="flex min-h-6.5 items-center gap-2 px-3.5">
             {typeof line.at === "number" ? <MessageTime at={line.at} /> : null}
-            {modelLabel ? <Text variant="secondary" size="xs" as="p">{modelLabel}</Text> : null}
             {onReport && !statusPending ? (
               <Button
                 type="button"
