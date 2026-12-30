@@ -702,7 +702,7 @@ export function App() {
       }}
     />
     <Sidebar.Provider
-      className="h-lvh pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+      className="app-shell pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
       defaultOpen
       resizable
       minWidth={192}
@@ -780,7 +780,7 @@ export function App() {
         </Sidebar.Footer>
       </Sidebar>
       {/* relative で、中の位置を指定した要素（読み上げ用の隠し表など）の基準を main にする。基準が外にあると overflow で切れず、ページ全体が下へ伸びる。 */}
-      <main id="main" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base">
+      <main id="main" data-pane={pane} className="app-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base">
         <MobileSidebarOpen />
         {buildPhase === "failed" ? (
           <div className="px-5 py-3">
@@ -1036,7 +1036,7 @@ function MobileSidebarOpen() {
   const { isMobile } = useSidebar();
   if (!isMobile) return null;
   return (
-    <div className="flex h-12 shrink-0 items-center border-b border-kumo-line px-3">
+    <div className="sticky top-0 z-10 flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center border-b border-kumo-line bg-kumo-base px-3 pt-[env(safe-area-inset-top)]">
       <Sidebar.Trigger aria-label="メニューを開く" />
     </div>
   );
@@ -1619,7 +1619,7 @@ function ChatPane(props: {
         ) : null}
         </div>
       </div>
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-5 pb-[var(--safe-bottom)]">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-5 pb-[env(safe-area-inset-bottom)]">
         {props.planPending ? (
           <PlanHitlBanner
             pendingPlan={props.pendingPlan}
@@ -2486,7 +2486,7 @@ function AbilityPane(props: {
           setMcpConnect(null);
         }}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-[var(--safe-bottom)]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1">
         {sections.length === 0 ? (
           <Empty title="まだない。" />
         ) : (
@@ -2681,7 +2681,7 @@ function SettingsPane(props: {
           })}
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-[calc(0.25rem+var(--safe-bottom))]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-1">
         <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
           {directory.map((item) => (
             <AbilityRow key={item.id} item={item} />
@@ -2754,7 +2754,7 @@ function VaultSettingsPage(props: {
           追加
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-[calc(0.25rem+var(--safe-bottom))]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-1">
         {props.vaultSites.length > 0 ? (
           <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
             {props.vaultSites.map((site) => (
@@ -3048,7 +3048,7 @@ function DocumentsPane(props: { documentsEnabled: boolean }) {
           onDismiss={() => setDocumentError(null)}
         />
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto p-0.5 pb-[calc(0.125rem+var(--safe-bottom))]">
+      <div className="min-h-0 flex-1 overflow-y-auto p-0.5">
         {items.length === 0 ? (
           <Empty title="まだない。" />
         ) : (

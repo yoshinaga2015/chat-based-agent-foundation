@@ -43,7 +43,7 @@ export function ArtifactsPane(props: {
   const shown = current && version !== null && history[version] ? history[version] : null;
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 overflow-hidden p-5 pb-[calc(1.25rem+var(--safe-bottom))]">
+    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 overflow-hidden p-5">
       <Text variant="heading" size="lg" as="h1">Artifact</Text>
       {props.artifacts.length === 0 ? (
         <Empty title="Artifact はまだありません" description="チャットで「Artifact にまとめて」と頼むか、記録の画面から書き出すとここに残ります。" />
