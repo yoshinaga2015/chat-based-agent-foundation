@@ -22,6 +22,16 @@ body {
   background-color: var(--color-kumo-base);
 }
 
+/*
+ * iOS の Safari は、下のツールバーが出ているあいだ 100dvh がツールバーの上端までしかない。
+ * 画面の高さは 100lvh（ツールバーの裏まで）にして、内容を画面の下端まで届かせる。
+ * 下の余白は、ホームバー（safe-area）と、ツールバーに隠れる分（lvh と dvh の差）の合計。
+ * ツールバーが引っ込むと差は 0 になる。
+ */
+:root {
+  --safe-bottom: calc(env(safe-area-inset-bottom) + max(0px, 100lvh - 100dvh));
+}
+
 #root {
   isolation: isolate;
 }
