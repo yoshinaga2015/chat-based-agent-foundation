@@ -1037,7 +1037,7 @@ function MobileSidebarOpen() {
   const { isMobile } = useSidebar();
   if (!isMobile) return null;
   return (
-    <div className="sticky top-0 z-10 flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center border-b border-kumo-line bg-kumo-base px-3 pt-[env(safe-area-inset-top)]">
+    <div className="sticky top-0 z-20 flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center border-b border-kumo-line bg-kumo-base px-3 pt-[env(safe-area-inset-top)]">
       <Sidebar.Trigger aria-label="メニューを開く" />
     </div>
   );
