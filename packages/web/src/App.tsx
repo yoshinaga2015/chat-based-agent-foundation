@@ -702,7 +702,7 @@ export function App() {
       }}
     />
     <Sidebar.Provider
-      className="h-dvh pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+      className="h-dvh pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
       defaultOpen
       resizable
       minWidth={192}
@@ -1619,7 +1619,7 @@ function ChatPane(props: {
         ) : null}
         </div>
       </div>
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-5">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-5 pb-[env(safe-area-inset-bottom)]">
         {props.planPending ? (
           <PlanHitlBanner
             pendingPlan={props.pendingPlan}
@@ -2486,7 +2486,7 @@ function AbilityPane(props: {
           setMcpConnect(null);
         }}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto px-1">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-[env(safe-area-inset-bottom)]">
         {sections.length === 0 ? (
           <Empty title="まだない。" />
         ) : (
@@ -2681,7 +2681,7 @@ function SettingsPane(props: {
           })}
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-1">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]">
         <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
           {directory.map((item) => (
             <AbilityRow key={item.id} item={item} />
@@ -2754,7 +2754,7 @@ function VaultSettingsPage(props: {
           追加
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-1">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]">
         {props.vaultSites.length > 0 ? (
           <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
             {props.vaultSites.map((site) => (
@@ -3048,7 +3048,7 @@ function DocumentsPane(props: { documentsEnabled: boolean }) {
           onDismiss={() => setDocumentError(null)}
         />
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto p-0.5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-0.5 pb-[calc(0.125rem+env(safe-area-inset-bottom))]">
         {items.length === 0 ? (
           <Empty title="まだない。" />
         ) : (
