@@ -16,6 +16,12 @@
   --kumo-button-text-lift: 0px;
 }
 
+/* 画面をセーフエリアまで広げたとき、その外側が面と同じ色になるようにする（ライト／ダークとも）。 */
+html,
+body {
+  background-color: var(--color-kumo-base);
+}
+
 #root {
   isolation: isolate;
 }

@@ -3,6 +3,9 @@ export type ResolvedColorMode = "light" | "dark";
 
 const STORAGE_KEY = "color-mode";
 
+/** 画面の面の色（Kumo の base）。ブラウザの上下の帯の色に使う。index.html の初期スクリプトと同じ値。 */
+const THEME_COLOR: Record<ResolvedColorMode, string> = { light: "#fbfaf6", dark: "#181a1c" };
+
 const ORDER: ColorPreference[] = ["light", "dark", "system"];
 
 export function readColorPreference(): ColorPreference {
@@ -20,6 +23,7 @@ export function resolveColorMode(preference: ColorPreference): ResolvedColorMode
 export function applyColorPreference(preference: ColorPreference): ResolvedColorMode {
   const resolved = resolveColorMode(preference);
   document.documentElement.dataset.mode = resolved;
+  document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[resolved]);
   localStorage.setItem(STORAGE_KEY, preference);
   return resolved;
 }
