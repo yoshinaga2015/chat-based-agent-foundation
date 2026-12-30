@@ -31,10 +31,11 @@
 }
 
 /*
- * 細かい粒子。ページの面（背景、本文の枠、サイドバー、貼り付く上の帯と下の入力欄）の背景画像として敷く。
+ * 細かい粒子。body とサイドバーの背景画像として敷く。
  * 画面全体に重ねる fixed の層（body::after）にすると、iPhone の Safari が上端の当たり判定でその層を拾い、
  * 上の帯の色をステータスバーの裏へ延ばせず、内容が透ける。層にせず、面の背景にする。
- * 図や画像、カードなど、自分の背景を持つものの上には粒子が重ならない。印刷と強制色では出さない。
+ * 上の帯と本文の枠、下の入力欄には敷かない。Safari は帯の単色をステータスバーの裏へ延ばすので、
+ * 帯に粒子があると、時計の行とのあいだに色の境目ができる。印刷と強制色では出さない。
  */
 :root {
   --matte-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1.2 -0.1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.08'/%3E%3C/svg%3E");
@@ -45,26 +46,13 @@
 }
 
 body,
-.app-main,
-.app-main > .sticky,
 [data-sidebar-wrapper] nav {
   background-image: var(--matte-grain);
   background-size: 160px 160px;
 }
 
-/* 入力欄の枠は、スマホ幅でだけ自分の背景を持つ（app.css）。広い画面では透明なので、粒子を敷かない。 */
-@media (max-width: 759.98px) {
-  .chat-dock {
-    background-image: var(--matte-grain);
-    background-size: 160px 160px;
-  }
-}
-
 @media print, (forced-colors: active) {
   body,
-  .app-main,
-  .chat-dock,
-  .app-main > .sticky,
   [data-sidebar-wrapper] nav {
     background-image: none;
   }
