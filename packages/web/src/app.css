@@ -28,18 +28,38 @@ body {
  * 上の帯は sticky、端に貼り付く要素にだけ safe-area の余白を付ける。広い画面は外枠の中でスクロールする作りのまま。
  */
 .app-shell {
-  height: 100dvh;
+  min-height: 100dvh;
+}
+
+@media (min-width: 760px) {
+  .app-shell {
+    height: 100dvh;
+  }
 }
 
 @media (max-width: 759.98px) {
-  .app-shell:not(:has(.app-main[data-pane="chat"])) {
-    height: auto;
-    min-height: 100dvh;
+  /* sticky の上の帯と下の入力欄が効くよう、本文の枠は overflow を切らない。 */
+  .app-main,
+  .chat-pane,
+  .chat-list {
+    overflow: visible;
   }
 
-  /* sticky の上の帯が効くよう、本文の枠は overflow を切らない。 */
-  .app-shell:not(:has(.app-main[data-pane="chat"])) .app-main {
-    overflow: visible;
+  .chat-pane {
+    padding-bottom: 0;
+  }
+
+  /*
+   * 入力欄は画面の下端に貼り付ける。下の inset（ホームバー）はここにだけ付ける。
+   * --kb は、キーボードが見た目のビューポートを覆っている高さ（keyboardInset.ts）。
+   */
+  .chat-dock {
+    position: sticky;
+    bottom: var(--kb, 0px);
+    z-index: 10;
+    padding-top: 0.5rem;
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
+    background-color: var(--color-kumo-base);
   }
 }
 

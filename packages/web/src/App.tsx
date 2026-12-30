@@ -1,3 +1,4 @@
+import { useKeyboardInset } from "./keyboardInset";
 import {
   Banner,
   Button,
@@ -1486,6 +1487,7 @@ function ChatPane(props: {
   onSkillPick: (name: string | null) => void;
   onManageSkills: () => void;
 }) {
+  useKeyboardInset();
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -1498,7 +1500,13 @@ function ChatPane(props: {
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    list.scrollTop = list.scrollHeight;
+    // スマホ幅では会話の枠は伸びきり、文書がスクロールする。広い画面では枠の中でスクロールする。
+    if (getComputedStyle(list).overflowY === "visible") {
+      const page = document.scrollingElement;
+      if (page) page.scrollTop = page.scrollHeight;
+    } else {
+      list.scrollTop = list.scrollHeight;
+    }
   }, [
     props.lines.length,
     props.runs.map((run) => `${run.key}:${run.live.length}:${run.status}:${run.tools.length}:${run.ended ?? ""}`).join("|"),
@@ -1546,7 +1554,7 @@ function ChatPane(props: {
   return (
     <FileDropZone
       enabled={!props.tokenCapReached}
-      className="flex w-full flex-1 flex-col gap-3 overflow-hidden py-5"
+      className="chat-pane flex w-full flex-1 flex-col gap-3 overflow-hidden py-5"
       onFiles={(files) => {
         void props.onAttach([...files]);
       }}
@@ -1554,7 +1562,7 @@ function ChatPane(props: {
       {/* 画面に見出しは出さないが、読み上げで今どの画面かが分かるようにする（ほかの画面は見出しを出している）。 */}
       <h1 className="sr-only">会話</h1>
       <ReportDialog threadId={props.threadId} lineIndex={reportIndex} onOpenChange={(open) => { if (!open) setReportIndex(null); }} />
-      <div ref={listRef} className="relative flex min-h-0 flex-1 flex-col overflow-auto">
+      <div ref={listRef} className="chat-list relative flex min-h-0 flex-1 flex-col overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pt-0.5 pb-1">
         {props.lines.length === 0 && props.runs.length === 0 ? (
           <Empty title="まだ発話はない。" />
@@ -1619,7 +1627,7 @@ function ChatPane(props: {
         ) : null}
         </div>
       </div>
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-5 pb-[env(safe-area-inset-bottom)]">
+      <div className="chat-dock mx-auto flex w-full max-w-3xl flex-col gap-2 px-5">
         {props.planPending ? (
           <PlanHitlBanner
             pendingPlan={props.pendingPlan}
