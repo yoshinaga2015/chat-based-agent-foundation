@@ -30,25 +30,43 @@
   --text-color-kumo-link: light-dark(oklch(42% 0.1 262), oklch(76% 0.07 255));
 }
 
-/* 細かい粒子。画面全体に薄く重ねる（押せる場所は変えない）。印刷と強制色では出さない。 */
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 2147483647;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1.2 -0.1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
-  opacity: 0.08;
+/*
+ * 細かい粒子。ページの面（背景、本文の枠、サイドバー、貼り付く上の帯と下の入力欄）の背景画像として敷く。
+ * 画面全体に重ねる fixed の層（body::after）にすると、iPhone の Safari が上端の当たり判定でその層を拾い、
+ * 上の帯の色をステータスバーの裏へ延ばせず、内容が透ける。層にせず、面の背景にする。
+ * 図や画像、カードなど、自分の背景を持つものの上には粒子が重ならない。印刷と強制色では出さない。
+ */
+:root {
+  --matte-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1.2 -0.1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.08'/%3E%3C/svg%3E");
 }
 
-[data-mode="dark"] body::after {
-  opacity: 0.09;
+[data-mode="dark"] {
+  --matte-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1.2 -0.1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.09'/%3E%3C/svg%3E");
+}
+
+body,
+.app-main,
+.app-main > .sticky,
+[data-sidebar-wrapper] nav {
+  background-image: var(--matte-grain);
+  background-size: 160px 160px;
+}
+
+/* 入力欄の枠は、スマホ幅でだけ自分の背景を持つ（app.css）。広い画面では透明なので、粒子を敷かない。 */
+@media (max-width: 759.98px) {
+  .chat-dock {
+    background-image: var(--matte-grain);
+    background-size: 160px 160px;
+  }
 }
 
 @media print, (forced-colors: active) {
-  body::after {
-    display: none;
+  body,
+  .app-main,
+  .chat-dock,
+  .app-main > .sticky,
+  [data-sidebar-wrapper] nav {
+    background-image: none;
   }
 }
 
