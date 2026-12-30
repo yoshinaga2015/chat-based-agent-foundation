@@ -23,13 +23,24 @@ body {
 }
 
 /*
- * iOS の Safari は、下のツールバーが出ているあいだ 100dvh がツールバーの上端までしかない。
- * 画面の高さは 100lvh（ツールバーの裏まで）にして、内容を画面の下端まで届かせる。
- * 下の余白は、ホームバー（safe-area）と、ツールバーに隠れる分（lvh と dvh の差）の合計。
- * ツールバーが引っ込むと差は 0 になる。
+ * スマホ幅（Kumo のサイドバーがドロワーになる 760px 未満）では、高さ固定の外枠の中ではなく、文書（body）そのものをスクロールさせる。
+ * iPhone の Safari は、決まった高さの枠をツールバーの手前で終わらせ、文書の内容だけをツールバーの裏まで描く。
+ * 上の帯は sticky、端に貼り付く要素にだけ safe-area の余白を付ける。広い画面は外枠の中でスクロールする作りのまま。
  */
-:root {
-  --safe-bottom: calc(env(safe-area-inset-bottom) + max(0px, 100lvh - 100dvh));
+.app-shell {
+  height: 100dvh;
+}
+
+@media (max-width: 759.98px) {
+  .app-shell:not(:has(.app-main[data-pane="chat"])) {
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  /* sticky の上の帯が効くよう、本文の枠は overflow を切らない。 */
+  .app-shell:not(:has(.app-main[data-pane="chat"])) .app-main {
+    overflow: visible;
+  }
 }
 
 #root {
