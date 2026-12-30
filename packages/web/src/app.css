@@ -3,6 +3,16 @@
 @source "../node_modules/@cloudflare/kumo/dist";
 
 @theme {
+  /*
+   * 行間は全体で 1.7。text-xs〜text-xl は font-size と line-height を一緒に決めるので、body の指定だけでは効かない。
+   * 高さを固定したい部品（ボタン、バッジ、1 行のラベル）は leading-none / leading-tight を明示する。
+   */
+  --text-xs--line-height: 1.7;
+  --text-sm--line-height: 1.7;
+  --text-base--line-height: 1.7;
+  --text-lg--line-height: 1.7;
+  --text-xl--line-height: 1.7;
+  --leading-relaxed: 1.7;
   /* User chat bubble fill — elevated is too close to base in both modes for 1.4.11. */
   --color-fudo-chat-mine: light-dark(oklch(93.5% 0.008 85), oklch(30% 0.006 260));
 }
@@ -20,6 +30,10 @@
 html,
 body {
   background-color: var(--color-kumo-base);
+}
+
+body {
+  line-height: 1.7;
 }
 
 /*

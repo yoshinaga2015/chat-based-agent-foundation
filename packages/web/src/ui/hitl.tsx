@@ -60,7 +60,7 @@ export function PlanHitlBanner(props: {
         role="status"
       >
         <p className="min-w-0 font-medium">{title}</p>
-        <p className="min-w-0 leading-snug whitespace-pre-wrap break-words">{body}</p>
+        <p className="min-w-0 leading-relaxed whitespace-pre-wrap break-words">{body}</p>
         <div className="flex min-w-0 flex-wrap gap-2">
           <Button size="sm" type="button" onClick={() => props.onPlan("approve")}>
             承認
@@ -283,7 +283,7 @@ export function BrowserHandoffBar(props: {
             {expired ? "期限切れ" : handoffRemainingLabel(remainingMs)}
           </p>
         </div>
-        <p className="min-w-0 leading-snug whitespace-pre-wrap break-words">{task}</p>
+        <p className="min-w-0 leading-relaxed whitespace-pre-wrap break-words">{task}</p>
         <div className="flex min-w-0 flex-wrap gap-2">
           {canOpenLiveView ? (
             <Button
