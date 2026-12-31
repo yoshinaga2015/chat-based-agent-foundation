@@ -2,6 +2,7 @@
  * Bot。持ち主が決めた目的に沿って、自分で起きて一手ずつ進めるエージェントの設定。
  * 設定（目的、使ってよいもの、自律の段階）を変えられるのは持ち主だけ。Bot が書けるのは、やること一覧と作業メモ（botState.ts）。
  */
+import { BOT_COLORS, BOT_COLOR_LABEL, BOT_SHAPE_COUNT, DEFAULT_BOT_FACE, mergeBotFace, readBotFace, type BotFace } from "./botFace";
 import { saveSchedule, type Schedule } from "./clock";
 import { domainPack } from "./domain";
 import { scheduleLabel } from "./scheduleTools";
@@ -38,6 +39,8 @@ export function botWatches(): { id: BotWatch; label: string }[] {
 
 export interface BotConfig {
   name: string;
+  /** 見分けるための顔。動き方には関わらない。 */
+  face: BotFace;
   /** 何のために動くか。 */
   purpose: string;
   /** これを満たしたら終える。見張りのように続く目的では空にする。 */
@@ -144,6 +147,8 @@ export function botConfigInput(raw: unknown, now: number, base?: BotConfig): Bot
 
   const name = line("name", base?.name ?? "");
   if (!name || [...name].length > BOT_NAME_MAX) return refuse("name", `名前は1文字以上${BOT_NAME_MAX}文字まで`);
+  const face = mergeBotFace(input["face"], base?.face ?? DEFAULT_BOT_FACE);
+  if (!face) return refuse("face", `顔は shape が1〜${BOT_SHAPE_COUNT}、color が ${BOT_COLORS.join(" | ")}`);
   const purpose = line("purpose", base?.purpose ?? "");
   if (!purpose || [...purpose].length > BOT_PURPOSE_MAX) return refuse("purpose", `目的は1文字以上${BOT_PURPOSE_MAX}文字まで`);
   const doneWhen = line("doneWhen", base?.doneWhen ?? "");
@@ -201,7 +206,7 @@ export function botConfigInput(raw: unknown, now: number, base?: BotConfig): Bot
   if (typeof monthYen !== "number" || !Number.isInteger(monthYen) || monthYen < 0 || monthYen > BOT_MONTH_YEN_MAX) {
     return refuse("monthYen", `1か月の上限は0以上${BOT_MONTH_YEN_MAX}以下の整数`);
   }
-  return { ok: true, config: { name, purpose, doneWhen, notifyWhen, never, autonomy: autonomy as BotAutonomy, capabilities, schedule, selfWake, wakeOn, pages, mail, monthYen } };
+  return { ok: true, config: { name, face, purpose, doneWhen, notifyWhen, never, autonomy: autonomy as BotAutonomy, capabilities, schedule, selfWake, wakeOn, pages, mail, monthYen } };
 }
 
 function isPageUrl(url: string): boolean {
@@ -212,8 +217,8 @@ function isPageUrl(url: string): boolean {
   }
 }
 
-/** 保存から読んだ設定。形が崩れていれば null。 */
-export function readBotConfig(raw: unknown, now = 0): BotConfig | null {
+/** 保存から読んだ設定。形が崩れていれば null。id は、顔がまだ無い Bot の顔を決めるのに使う。 */
+export function readBotConfig(raw: unknown, id: string, now = 0): BotConfig | null {
   const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   if (!input) return null;
   const known = new Set(botCapabilities().map((item) => item.id));
@@ -221,7 +226,7 @@ export function readBotConfig(raw: unknown, now = 0): BotConfig | null {
   const capabilities = Array.isArray(input["capabilities"]) ? input["capabilities"].filter((id) => typeof id === "string" && known.has(id)) : [];
   const watchable = new Set<string>(botWatches().map((item) => item.id));
   const wakeOn = Array.isArray(input["wakeOn"]) ? input["wakeOn"].filter((id) => typeof id === "string" && watchable.has(id)) : [];
-  const checked = botConfigInput({ ...input, capabilities, wakeOn }, now);
+  const checked = botConfigInput({ ...input, face: readBotFace(input["face"], id), capabilities, wakeOn }, now);
   return checked.ok ? checked.config : null;
 }
 
@@ -242,6 +247,8 @@ export function botConfigChanges(before: BotConfig, after: BotConfig): { label: 
   const capability = (config: BotConfig) => botCapabilities().filter((item) => config.capabilities.includes(item.id)).map((item) => item.label).join("、") || "なし";
   const rows: { label: string; before: string; after: string }[] = [
     { label: "名前", before: before.name, after: after.name },
+    { label: "顔の色", before: BOT_COLOR_LABEL[before.face.color], after: BOT_COLOR_LABEL[after.face.color] },
+    { label: "顔の形", before: `${before.face.shape}番`, after: `${after.face.shape}番` },
     { label: "目的", before: before.purpose, after: after.purpose },
     { label: "完了の条件", before: before.doneWhen, after: after.doneWhen },
     { label: "知らせる条件", before: before.notifyWhen, after: after.notifyWhen },

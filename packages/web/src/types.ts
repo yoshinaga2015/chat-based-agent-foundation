@@ -1,3 +1,5 @@
+import type { BotFace } from "agent";
+
 export interface ThreadActivity {
   id: string;
   name: string;
@@ -303,6 +305,7 @@ type UiPartBody =
       id: string;
       name: string;
       purpose: string;
+      face: BotFace;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;

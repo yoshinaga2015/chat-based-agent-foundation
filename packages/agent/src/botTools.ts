@@ -16,6 +16,7 @@ import {
   type Bot,
   type BotConfig
 } from "./bots";
+import { BOT_COLORS, BOT_COLOR_LABEL, BOT_SHAPE_COUNT, nextBotFace, type BotFace } from "./botFace";
 import { botBriefLine } from "./botRun";
 
 export interface BotBrief {
@@ -46,6 +47,7 @@ const OPS = ["list", "create", "edit", "trial", "run", "pause", "tell"] as const
 /** モデルに見せる引数の名前と、設定の項目。 */
 const CONFIG_KEYS: Readonly<Record<string, keyof BotConfig>> = {
   name: "name",
+  face: "face",
   purpose: "purpose",
   done_when: "doneWhen",
   notify_when: "notifyWhen",
@@ -76,6 +78,11 @@ export function manageBotDef(): { description: string; parameters: Record<string
         op: { type: "string", enum: [...OPS] },
         id: { type: "string", description: "create と list のほかで要る。画面状態の Bot の id" },
         name: { type: "string", description: "Bot の名前。役割が分かる短い名前" },
+        face: {
+          type: "object",
+          description: `見分けるための顔。利用者が色や形を言ったときだけ書く。省くと、ほかの Bot と重ならない顔になる。shape は1〜${BOT_SHAPE_COUNT}。color は ${BOT_COLORS.map((item) => `${item}: ${BOT_COLOR_LABEL[item]}`).join("、")}`,
+          properties: { shape: { type: "integer" }, color: { type: "string", enum: [...BOT_COLORS] } }
+        },
         purpose: { type: "string", description: "何のために、何を対象に動くか" },
         done_when: { type: "string", description: "これを満たしたら終える、という条件。見張りのように続く目的では空にする" },
         notify_when: { type: "string", description: "これを見つけたら持ち主に知らせる、という条件" },
@@ -132,7 +139,8 @@ export function manageBotTool(
   }
   if (op === "create") {
     if (bots.length >= BOT_MAX) return { ok: false, reason: "unavailable", detail: { constraint: `Bot は${BOT_MAX}体まで。使わない Bot を画面で消す` } };
-    const checked = botConfigInput(configOf(record), input.now);
+    const given = record["face"] && typeof record["face"] === "object" ? record["face"] : {};
+    const checked = botConfigInput({ ...configOf(record), face: { ...nextBotFace(bots.map((row) => row.bot.config.face)), ...given } }, input.now);
     if (!checked.ok) return { ok: false, reason: "invalid_value", detail: { field: checked.field, constraint: checked.constraint } };
     const id = newId();
     push({ type: "create", id, config: checked.config });
@@ -168,8 +176,8 @@ export function manageBotTool(
   return { ok: true, accepted: true, ...cardOf(id, found.config), note };
 }
 
-function cardOf(id: string, config: BotConfig): { bot: { id: string; name: string; purpose: string } } {
-  return { bot: { id, name: config.name, purpose: config.purpose } };
+function cardOf(id: string, config: BotConfig): { bot: { id: string; name: string; purpose: string; face: BotFace } } {
+  return { bot: { id, name: config.name, purpose: config.purpose, face: config.face } };
 }
 
 function configOf(record: Record<string, unknown>): Record<string, unknown> {

@@ -489,6 +489,7 @@ export {
 } from "./turn";
 export { groundedUrls } from "./linkGrounding";
 export * from "./pageWatch";
+export * from "./botFace";
 export * from "./bots";
 export * from "./botState";
 export * from "./botProposals";

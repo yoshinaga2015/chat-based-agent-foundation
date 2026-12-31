@@ -342,3 +342,19 @@ html:not([data-mode="dark"]) {
     opacity: 0;
   }
 }
+
+/* 動いている Bot は、左右をゆっくり見る。 */
+.fudo-bot-eyes {
+  animation: fudo-bot-look 3.2s ease-in-out infinite;
+}
+@keyframes fudo-bot-look {
+  0%, 12% { transform: translateX(-12px); }
+  45%, 62% { transform: translateX(12px); }
+  95%, 100% { transform: translateX(-12px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fudo-bot-eyes {
+    animation: none;
+    transform: translateX(12px);
+  }
+}

@@ -1,9 +1,10 @@
 /** Bot の設定を書く。作るときも直すときも同じ画面。 */
 import { Banner, Button, Checkbox, Dialog, Radio, Select, Switch } from "@cloudflare/kumo";
-import { BOT_AUTONOMY_LABEL, type BotAutonomy } from "agent";
+import { BOT_AUTONOMY_LABEL, type BotAutonomy, type BotFace } from "agent";
 import { useEffect, useState } from "react";
 import { botActions, configOfForm, formOf, type BotForm, type BotsView, type BotView } from "./bots";
 import { FormInput, FormInputArea } from "./fields";
+import { BotFacePicker } from "./ui/BotFacePicker";
 
 const AUTONOMY_NOTE: Record<BotAutonomy, string> = {
   observe: "調べて報告する。記録や文書は書かない",
@@ -23,18 +24,20 @@ const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"].map((label, i
 export function BotDialog(props: {
   /** null は新しく作る。 */
   bot: BotView | null;
+  /** 新しく作るときの初めの顔。 */
+  newFace: BotFace;
   capabilities: BotsView["capabilities"];
   watches: BotsView["watches"];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (view: BotsView) => void;
 }) {
-  const [form, setForm] = useState<BotForm>(() => formOf(props.bot));
+  const [form, setForm] = useState<BotForm>(() => formOf(props.bot, props.newFace));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!props.open) return;
-    setForm(formOf(props.bot));
+    setForm(formOf(props.bot, props.newFace));
     setError("");
     // 開いている間に一覧が読み直されても、書きかけを消さない。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -66,6 +69,7 @@ export function BotDialog(props: {
           }}
         >
           <FormInput label="名前" value={form.name} onValueChange={set("name")} maxLength={40} required />
+          <BotFacePicker value={form.face} onChange={set("face")} />
           <FormInputArea label="目的" value={form.purpose} onValueChange={set("purpose")} rows={3} placeholder="何のために、何を対象に動くか" required />
           <FormInputArea label="完了の条件" value={form.doneWhen} onValueChange={set("doneWhen")} rows={2} placeholder="見張りのように続ける目的なら、空のまま" />
           <FormInputArea label="知らせる条件" value={form.notifyWhen} onValueChange={set("notifyWhen")} rows={2} />

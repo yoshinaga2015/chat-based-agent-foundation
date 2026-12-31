@@ -1,5 +1,5 @@
 /** Bot の画面が読む形と、/api/bots の呼び出し。 */
-import type { Bot, BotAutonomy, BotOutcome, BotTask, BotTrigger, BotWatch, DomainChange } from "agent";
+import type { Bot, BotAutonomy, BotFace, BotOutcome, BotTask, BotTrigger, BotWatch, DomainChange } from "agent";
 import { apiFetch } from "./api";
 
 export interface BotView extends Bot {
@@ -96,6 +96,7 @@ export const botActions = {
 /** 画面の入力。数や並びも、打っている途中の文字のまま持つ。 */
 export interface BotForm {
   name: string;
+  face: BotFace;
   purpose: string;
   doneWhen: string;
   notifyWhen: string;
@@ -118,11 +119,13 @@ export interface BotForm {
 const rows = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 const two = (value: number) => String(value).padStart(2, "0");
 
-export function formOf(bot: BotView | null): BotForm {
+/** face は、新しく作るときの初めの顔。 */
+export function formOf(bot: BotView | null, face: BotFace): BotForm {
   const config = bot?.config;
   const schedule = config?.schedule ?? null;
   return {
     name: config?.name ?? "",
+    face: config?.face ?? face,
     purpose: config?.purpose ?? "",
     doneWhen: config?.doneWhen ?? "",
     notifyWhen: config?.notifyWhen ?? "",
@@ -156,6 +159,7 @@ export function configOfForm(form: BotForm): { ok: true; config: Record<string, 
     ok: true,
     config: {
       name: form.name.trim(),
+      face: form.face,
       purpose: form.purpose.trim(),
       doneWhen: form.doneWhen.trim(),
       notifyWhen: form.notifyWhen.trim(),

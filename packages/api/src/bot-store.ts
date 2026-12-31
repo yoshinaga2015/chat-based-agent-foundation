@@ -93,7 +93,7 @@ type RawBot = { id: string; version: number; status: string; config: string; sum
 type RawReview = { id: string; bot_id: string; title: string; payload: string; created_at: number };
 
 function rowOf(raw: RawBot): BotRow[] {
-  const config = readBotConfig(JSON.parse(raw.config));
+  const config = readBotConfig(JSON.parse(raw.config), raw.id);
   if (!config) return [];
   return [{
     bot: { id: raw.id, version: raw.version, status: raw.status as BotStatus, config, createdAt: raw.created_at, updatedAt: raw.updated_at },
