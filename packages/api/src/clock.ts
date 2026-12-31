@@ -1,6 +1,6 @@
 // 壁時計。cron（5 分ごと）と /api/clock（試験の時刻送り）が同じ処理を通る。
 import { purgeShares } from "./share";
-import { UNATTENDED_MODEL, aiChat, domainPack, gmailCredentials, gmailSend, installedAi, mergeWorkflowBookkeeping, resolveDailyTokenCap } from "agent";
+import { UNATTENDED_MODEL, aiChat, domainPack, gmailCredentials, gmailSend, installedAi, mergeWorkflowBookkeeping } from "agent";
 import { clockReportMail, markRunMail, merge3, mergeSpeakCommit, runClock, type ClockRun, type Session } from "session";
 import { STUB_USER_ID } from "./constants";
 import { applyAi, applyProcessEnv } from "./env";
@@ -8,7 +8,6 @@ import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { domainDocumentStore } from "./documents";
 import { activeSpeakRun, commitSession, loadFullSession } from "./store";
 import { advanceJobs } from "./jobRunners";
-import { addTokens, loadTokensToday } from "./usage";
 
 export type ClockTick =
   | { kind: "ran"; session: Session; runs: ClockRun[] }
@@ -35,11 +34,9 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
     return { kind: "idle", session };
   }
   const ai = installedAi();
-  const tokensToday = await loadTokensToday(env.DB, STUB_USER_ID);
   const out = await runClock(session, now, {
     complete: ai ? aiChat({ model: UNATTENDED_MODEL, ai }) : null,
     env: process.env,
-    quota: { tokensToday, tokenCap: resolveDailyTokenCap(process.env) },
     adapters: {
       browserSession: productBrowserSessionFromWorker(env),
       documentStore: domainDocumentStore(env)
@@ -57,7 +54,6 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
     desk: { ...mergedDesk, workflows: mergeWorkflowBookkeeping(mergedDesk.workflows, latest.desk.workflows) }
   };
   const merged = await commitSession(env, threadIds.reduce((acc, threadId) => mergeSpeakCommit(acc, reported, threadId, committed), base), latest);
-  if (out.tokensUsed > 0) await addTokens(env.DB, STUB_USER_ID, out.tokensUsed);
   return { kind: "ran", session: merged, runs: out.runs };
 }
 

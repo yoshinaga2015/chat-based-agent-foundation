@@ -56,6 +56,19 @@ describe("無人の回の費用", () => {
     expect(loadSession(blob).desk.unattendedSpend).toEqual({ "2026-11-28": 3, "2026-11-27": 2 });
   });
 
+  it("利用者の会話のトークンの上限が 0 でも、無人の回は円の上限の内側で動く", async () => {
+    const saved = process.env.FUDO_DAILY_TOKEN_CAP;
+    process.env.FUDO_DAILY_TOKEN_CAP = "0";
+    try {
+      const out = await runClock(withFlow(flow()), now, { complete, env: {} });
+      expect(out.runs[0]?.stopped).toBeUndefined();
+      expect(out.runs[0]?.reply).toBe("済み");
+    } finally {
+      if (saved === undefined) delete process.env.FUDO_DAILY_TOKEN_CAP;
+      else process.env.FUDO_DAILY_TOKEN_CAP = saved;
+    }
+  });
+
   it("壊れた上限は読み捨てて、既定に戻す", () => {
     const blob = { ...dumpSession(withFlow(flow())), unattendedCaps: { perRunYen: 99, perDayYen: 1, perMonthYen: 1 } };
     expect(loadSession(blob).desk.unattendedCaps).toBeNull();
