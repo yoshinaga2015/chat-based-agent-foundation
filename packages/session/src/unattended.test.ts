@@ -42,6 +42,22 @@ describe("無人の回の費用", () => {
     expect(dialogueFromSession(deleted).unattendedSpend).toBeDefined();
   });
 
+  it("人のいない回でも Artifact に残せる。消すことはできない", async () => {
+    const calls = (args: object): ChatComplete => {
+      let sent = false;
+      return async ({ messages }) => {
+        if (sent || String(messages[0]?.content).includes("報告メール用の要約")) return { content: "済み", toolCalls: [], tokens: 1 };
+        sent = true;
+        return { content: null, tokens: 1, toolCalls: [{ id: "1", type: "function", function: { name: "save_artifact", arguments: JSON.stringify(args) } }] };
+      };
+    };
+    const saved = await runClock(withFlow(flow()), now, { complete: calls({ title: "今週のまとめ", body: "本文" }), env: {} });
+    expect(saved.session.desk.artifacts.map((row) => row.title)).toEqual(["今週のまとめ"]);
+    const again = { ...saved.session, desk: { ...saved.session.desk, workflows: [flow()] } };
+    const kept = await runClock(again, now, { complete: calls({ op: "delete", id: saved.session.desk.artifacts[0]!.id }), env: {} });
+    expect(kept.session.desk.artifacts).toHaveLength(1);
+  });
+
   it("画面で決めた上限で止める", async () => {
     const start = withSpend(withFlow(flow()), { "2026-11-27": 4 });
     const capped = { ...start, desk: { ...start.desk, unattendedCaps: { perRunYen: 1, perDayYen: 2, perMonthYen: 4 } } };

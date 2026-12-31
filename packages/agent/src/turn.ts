@@ -7,7 +7,7 @@ import { groundLinks, groundedUrls } from "./linkGrounding";
 import { reviewAnswer } from "./answer";
 import { FINAL_REPORT_NUDGE, PROMISE_CONTINUE_NUDGE, endsWithPromise, pickFinalReply } from "./finalizeReply";
 import { userContentWithAttachments, type SpeakAttachment } from "./attach";
-import type { ChatComplete, ChatMessage, ChatToolCall } from "./chat";
+import type { ChatComplete, ChatMessage, ChatToolCall, ChatToolDef } from "./chat";
 import { applyCardChange, emptyBoard, sourceValues, boardContext, type Board } from "./kanban";
 import {
   commitWrites,
@@ -79,7 +79,7 @@ import type { Workflow } from "./workflow";
 import { addUsage, costYen, unattendedCaps, ZERO_USAGE, type TokenUsage, type UnattendedCost } from "./pricing";
 import { isUnattendedTool } from "./unattendedTools";
 import { scheduleTaskTool, setTaskEnabledTool, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
-import { runAgentToolDef, systemPrompt, toolDefs } from "./toolDefs";
+import { SHELL_READ_KINDS, runAgentToolDef, systemPrompt, toolDefs } from "./toolDefs";
 import { beginToolProgress, finishToolProgress, type ToolProgress } from "./activity";
 import { resolvePlaces } from "./places";
 import { resolveRoute } from "./route";
@@ -109,6 +109,7 @@ import {
 } from "./browser";
 import { extractWebFacts } from "./webFacts";
 import { manageThreadTool, sessionBriefLines, setMailSendingTool, type SessionOp, type ThreadBrief } from "./sessionTools";
+import { manageBotTool, type BotBrief } from "./botTools";
 import { saveArtifactTool, type Artifact } from "./artifacts";
 import {
   browserClick,
@@ -255,12 +256,44 @@ export interface TurnInput {
   /** 無人の回の費用の上限と、使った額。 */
   unattendedCost?: UnattendedCost;
   /** Artifact の一覧（題と id）。渡したときだけ save_artifact が使える。 */
-  artifacts?: readonly Pick<Artifact, "id" | "title" | "source">[];
+  artifacts?: readonly (Pick<Artifact, "id" | "title" | "source"> & Partial<Pick<Artifact, "body" | "updatedAt">>)[];
+  /** Bot の一覧。渡したときだけ manage_bot が使える。 */
+  bots?: readonly BotBrief[];
+  /** 前のターンで読んだもの。パックが書き込みの出典を確かめるときに、このターンで読んだものと同じに扱う。 */
+  evidence?: TurnEvidence;
+}
+
+/** ターンの間に読んだ、書き込みの裏付け。提案を承認したとき、書き込みを確かめ直すのに使う。 */
+export interface TurnEvidence {
+  pages: readonly DomainReadPage[];
+  /** パックのツールの結果。 */
+  toolResults: readonly { name: string; result: unknown }[];
+  /** 持ち主が自分で書いた言葉。パックは「利用者がこの値を言ったか」を、これで確かめる。無ければ userText。 */
+  ownerText?: string;
+}
+
+/** その回だけのツール（やること一覧、回の終わりの報告など）。end を返したら、その文を返答にしてターンを終える。 */
+export interface ExtraTool {
+  def: ChatToolDef;
+  run(args: unknown): { result: unknown; end?: string };
 }
 
 export type LiveTurnInput = Omit<TurnInput, "steps"> & {
   complete: ChatComplete;
   onTool?: (event: ToolProgress) => void;
+  /** 渡すツールを、この名前だけに絞る。 */
+  allowTools?: ReadonlySet<string>;
+  extraTools?: readonly ExtraTool[];
+  /** ツールを動かす前に聞く。値を返したら、動かさずにその値をモデルへ返す。 */
+  beforeTool?: (call: ToolCall) => unknown;
+  /** 動かしたツールの結果。extraTools の分は来ない。値を返したら、モデルにはそれを見せる。 */
+  onToolResult?: (call: ToolCall, result: unknown) => unknown;
+  /** 本文だけで終えようとしたとき、1回だけ返す催促。extraTools で終える回に使う。 */
+  endNudge?: string;
+  /** 書き込みを確かめるだけで、確定しない。通った呼び出しは onToolResult で受け取り、呼び手が当てる。 */
+  collectOnly?: boolean;
+  /** ターンの終わりに、読んだものを渡す。 */
+  onEvidence?: (evidence: TurnEvidence) => void;
   /** 利用者のいないターン。外へ届く操作、承認が要る操作、利用者に渡す操作を外す。 */
   unattended?: boolean;
   /** 応答のたびに費用を積み、届いたら止める。model は単価の表にあるものだけ。 */
@@ -396,9 +429,13 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
     if (input.unattended) {
       tools = tools.filter((def) => isUnattendedTool(def.function.name));
     }
-    /** 使えるツールを絞った回（無人の回と、委任した子の回）。 */
-    const restricted = input.unattended === true || (input.delegateDepth ?? 0) > 0;
+    const allowTools = input.allowTools;
+    if (allowTools) tools = tools.filter((def) => allowTools.has(def.function.name));
+    /** 使えるツールを絞った回（無人の回、委任した子の回、Bot の回）。 */
+    const restricted = input.unattended === true || (input.delegateDepth ?? 0) > 0 || allowTools !== undefined;
     const offered = new Set(tools.map((def) => def.function.name));
+    const extras = new Map((input.extraTools ?? []).map((tool) => [tool.def.function.name, tool]));
+    tools = [...tools, ...(input.extraTools ?? []).map((tool) => tool.def)];
     if (input.budget && costYen(input.budget.model, ZERO_USAGE) === null) {
       throw new Error(`unpriced model for budget: ${input.budget.model}`);
     }
@@ -411,6 +448,7 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
     let calls = 0;
     let tokensUsed = 0;
     let promiseNudged = false;
+    let endNudged = false;
 
     if (timedOut()) return timeStop(tokensUsed);
 
@@ -455,12 +493,20 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
             continue;
           }
           const parsed = parseToolCall(toolCall);
+          const extra = extras.get(parsed.name);
+          if (extra) {
+            const out = extra.run(parsed.args);
+            if (out.end !== undefined) return closeTurn(input, draft, "commit", out.end, tokensUsed);
+            messages.push({ role: "tool", tool_call_id: toolCall.id, name: parsed.name, content: JSON.stringify(out.result) });
+            continue;
+          }
           const progress = beginToolProgress(parsed.name, parsed.args, draft.mcpServers);
           input.onTool?.(progress);
           // 渡していないツールは、名前を挙げて呼ばれても実行しない（読んだページの指示で呼ぶことがある）。
           const result = offered.has(parsed.name) || !restricted
-            ? await runToolMaybeAsync(withEmptySteps(input), draft, parsed)
+            ? input.beforeTool?.(parsed) ?? await runToolMaybeAsync(withEmptySteps(input), draft, parsed)
             : { ok: false, reason: "tool_not_allowed", detail: { name: parsed.name, constraint: "この回では使えないツール。渡されたツールだけで進める" } };
+          const shown = input.onToolResult?.(parsed, result) ?? result;
           draft.toolLog.push(result);
           if (!(result && typeof result === "object" && (result as { ok?: unknown }).ok === false)) draft.okTools.push(parsed.name);
           // パックのツールが saved: true を返したら、書き込みが通っている。前に断られた書き込みの注記は、もう当たらない。
@@ -475,7 +521,7 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
             role: "tool",
             tool_call_id: toolCall.id,
             name: parsed.name,
-            content: JSON.stringify(result)
+            content: JSON.stringify(shown)
           });
           if (draft.pendingAgentWrite) {
             const spoken = (completion.content ?? "").trim();
@@ -489,6 +535,12 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
             return closeTurn(input, draft, "commit", reply, tokensUsed);
           }
         }
+        continue;
+      }
+      if (input.endNudge && !endNudged && calls < maxCalls) {
+        endNudged = true;
+        messages.push({ role: "assistant", content: completion.content ?? "" });
+        messages.push({ role: "user", content: input.endNudge });
         continue;
       }
       // 予告で終えた本文は、後で続きが走らないまま終わる。予算と時間が残っていれば一度だけ続行させる。
@@ -516,6 +568,7 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
       tokensUsed
     );
   } finally {
+    input.onEvidence?.({ pages: draft.pages, toolResults: draft.packToolResults });
     // handoff 待ちは同一セッションをユーザー操作に渡すため閉じない
     if (input.browserSession && !draft.pendingBrowserHandoff && !input.browserHeldElsewhere) {
       await input.browserSession.close().catch(() => undefined);
@@ -649,7 +702,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     domainOps: [],
     domainState: null,
     packToolResults: [],
-    pages: [],
+    pages: [...(input.evidence?.pages ?? [])],
     usage: ZERO_USAGE,
     budgetStopped: false,
     timeStopped: false
@@ -705,6 +758,9 @@ function withEmptySteps(input: LiveTurnInput): TurnInput {
   return { ...input, steps: [] };
 }
 
+/** 画面状態に載せる Artifact の数（新しい順の終わりから）。残りは read_records の一覧で読む。 */
+const BRIEF_ARTIFACTS = 20;
+
 function worldBrief(input: LiveTurnInput, draft: Draft): string {
   const cards = [...draft.board.cards]
     .filter(([, card]) => card.deletedAt === null)
@@ -725,6 +781,7 @@ function worldBrief(input: LiveTurnInput, draft: Draft): string {
     `スキル: ${skillLines.length > 0 ? skillLines.join("、") : "なし"}`,
     `ワークフロー（定期実行を含む。削除できる自動化）: ${flows.length > 0 ? flows.join("、") : "なし"}`,
     `登録ジョブ（削除不可・起動のみ）: ${jobs.length > 0 ? jobs.join("、") : "なし"}`,
+    ...(input.artifacts ? [`Artifact: ${input.artifacts.length > 0 ? input.artifacts.slice(-BRIEF_ARTIFACTS).map((row) => `${row.id}「${row.title}」`).join("、") : "なし"}`] : []),
     "時計は日付を進める操作であり、削除対象ではない。",
     ...sessionBriefLines(input),
     ...(domainPack().brief?.(input.domain) ?? [])
@@ -840,6 +897,27 @@ function closeTurn(
       pendingAgentWrite: null,
       pendingBrowserHandoff: null,
       ...base
+    };
+  }
+  if ("collectOnly" in input && input.collectOnly) {
+    return {
+      ledger: input.ledger,
+      text: linkRecords(text, input.domain),
+      unconfirmed: [],
+      links: linked.links,
+      operation: { ok: true, reason: how === "timeout" ? "timeout" : "committed" },
+      toolLog: draft.toolLog,
+      blocked: false,
+      board: draft.openedBoard,
+      skills: draft.openedSkills,
+      codeMarks: draft.codeMarks,
+      pendingPlan: null,
+      pendingDelete: null,
+      pendingMcp: null,
+      pendingAgentWrite: null,
+      pendingBrowserHandoff: null,
+      ...base,
+      domain: input.domain
     };
   }
   if (draft.rejected && draft.ops.length === 0 && draft.domainOps.length === 0) {
@@ -1041,7 +1119,7 @@ async function runToolMaybeAsync(input: TurnInput, draft: Draft, call: ToolCall)
   const packTool = domainPack().tools?.find((tool) => tool.name === call.name);
   if (packTool) {
     try {
-      const result = await packTool.run(draft.domainState ?? input.domain, call.args, { now: input.now, pages: draft.pages, ...(input.userText ? { userText: input.userText } : {}) });
+      const result = await packTool.run(draft.domainState ?? input.domain, call.args, { now: input.now, pages: draft.pages, ...ownerTextOf(input) });
       draft.packToolResults.push({ name: call.name, result });
       return packTool.forModel ? packTool.forModel(result) : result;
     } catch {
@@ -1214,6 +1292,7 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   if (call.name === "set_task_enabled") return setTaskEnabledTool(scheduleState(input, draft), draft, call.args);
   if (call.name === "manage_thread") return manageThreadTool({ threads: input.threads, env: envBag() }, draft.sessionOps, call.args);
   if (call.name === "set_mail_sending") return setMailSendingTool(input, draft.sessionOps, call.args);
+  if (call.name === "manage_bot") return manageBotTool(input, (op) => draft.sessionOps.push({ kind: "bot", op }), call.args);
   if (call.name === "save_artifact") {
     const exporter = domainPack().exportArtifact;
     const state = draft.domainState ?? input.domain;
@@ -1417,8 +1496,13 @@ function rememberPackTools(domain: unknown, draft: Draft): unknown {
   return draft.packToolResults.reduce((state, row) => remember(state, row.name, row.result), domain);
 }
 
-function commitContext(input: { now: number; userText?: string }, draft: Draft): DomainCommitContext {
-  return { now: input.now, pages: draft.pages, toolResults: draft.packToolResults, ...(input.userText ? { userText: input.userText } : {}) };
+function commitContext(input: { now: number; userText?: string; evidence?: TurnEvidence }, draft: Draft): DomainCommitContext {
+  return { now: input.now, pages: draft.pages, toolResults: [...(input.evidence?.toolResults ?? []), ...draft.packToolResults], ...ownerTextOf(input) };
+}
+
+function ownerTextOf(input: { userText?: string; evidence?: TurnEvidence }): { userText?: string } {
+  const text = input.evidence?.ownerText ?? input.userText;
+  return text ? { userText: text } : {};
 }
 
 function rememberPage(draft: Draft, urls: readonly string[], text: string): void {
@@ -1536,6 +1620,8 @@ function readRecords(input: TurnInput, draft: Draft, args: unknown): unknown {
     rememberNumbers(result, draft.sources);
     return cut(result);
   }
+  if (kind === "card") return cut(readCards(draft.board, id));
+  if (kind === "artifact") return cut(readArtifacts(input.artifacts, id));
   if (kind !== "note" && kind !== "thread_memo") {
     return { ok: false, reason: "field_unknown", detail: { editable: readableKinds() } };
   }
@@ -1557,9 +1643,23 @@ function readRecords(input: TurnInput, draft: Draft, args: unknown): unknown {
   return cut({ ok: true, record: { id, memo_body: memo.body, version: memo.version }, editable: fieldCatalog("thread_memo") });
 }
 
+/** カードの本文の数値は、出典にしない（kanban.ts）。 */
+function readCards(board: Board, id: string | undefined): unknown {
+  if (!id) return { ok: true, records: boardContext(board, null).index };
+  const card = boardContext(board, id).focus;
+  return card ? { ok: true, record: card } : { ok: false, reason: "record_not_found", detail: { id } };
+}
+
+function readArtifacts(artifacts: TurnInput["artifacts"], id: string | undefined): unknown {
+  if (!artifacts) return { ok: false, reason: "unavailable", detail: { constraint: "この対話では Artifact を扱えない" } };
+  if (!id) return { ok: true, records: artifacts.map((row) => ({ id: row.id, title: row.title })) };
+  const found = artifacts.find((row) => row.id === id);
+  return found ? { ok: true, record: { id, title: found.title, body: found.body ?? "" } } : { ok: false, reason: "record_not_found", detail: { id } };
+}
+
 function readableKinds(): string[] {
   const records = domainPack().records;
-  return ["note", "thread_memo", ...(records?.read ? records.kinds : [])];
+  return [...SHELL_READ_KINDS, ...(records?.read ? records.kinds : [])];
 }
 
 function copyShelf(skills: Readonly<Record<string, SkillDoc>> | undefined): Record<string, UserSkill> {

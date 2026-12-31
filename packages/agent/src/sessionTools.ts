@@ -4,6 +4,7 @@
  * （返答は頼まれた会話に残り、そのあとで新しい会話へ移ったり名前が変わったりする）。
  */
 import { CHAT_MODEL_CHOICES, isSelectableChatModel } from "./config";
+import { botBriefLines, type BotBrief, type BotOp } from "./botTools";
 import type { UnattendedCost } from "./pricing";
 
 export interface ThreadBrief {
@@ -20,7 +21,8 @@ export type SessionOp =
   | { kind: "thread_model"; id: string; model: string }
   | { kind: "mail_sending"; enabled: boolean }
   | { kind: "artifact_save"; id?: string; title: string; body: string; source?: string }
-  | { kind: "artifact_delete"; id: string };
+  | { kind: "artifact_delete"; id: string }
+  | { kind: "bot"; op: BotOp };
 
 export const THREAD_TITLE_MAX = 80;
 
@@ -90,12 +92,13 @@ export function setMailSendingTool(input: { mailSending?: boolean }, ops: Sessio
 }
 
 /** 画面状態に載せる行。 */
-export function sessionBriefLines(input: { threads?: readonly ThreadBrief[]; mailSending?: boolean; unattendedCost?: UnattendedCost }): string[] {
+export function sessionBriefLines(input: { threads?: readonly ThreadBrief[]; mailSending?: boolean; unattendedCost?: UnattendedCost; bots?: readonly BotBrief[] }): string[] {
   const lines: string[] = [];
   if (input.threads) {
     const rows = input.threads.map((thread) => `${thread.id}「${thread.title}」${thread.active ? "（今の会話）" : ""}`);
     lines.push(`会話: ${rows.length > 0 ? rows.join("、") : "なし"}`);
   }
+  lines.push(...botBriefLines(input.bots));
   if (input.mailSending !== undefined) lines.push(`メール送信: ${input.mailSending ? "有効" : "停止中"}`);
   if (input.unattendedCost) {
     const { caps, dayYen, monthYen } = input.unattendedCost;

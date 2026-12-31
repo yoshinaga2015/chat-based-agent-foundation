@@ -63,6 +63,7 @@ const BASE_TOOLS = [
   "set_task_enabled",
   "manage_thread",
   "set_mail_sending",
+  "manage_bot",
   "save_artifact",
   "compare_rows",
   "present_checklist",

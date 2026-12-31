@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { IF_REVISION_HEADER, REVISION_HEADER, SPEAK_REQUEST_CHUNK, SPEAK_RUN_STALE_MS, STUB_USER_ID } from "./constants";
+import { BOT_WATCH_HEADER, IF_REVISION_HEADER, REVISION_HEADER, SPEAK_REQUEST_CHUNK, SPEAK_RUN_STALE_MS, STUB_USER_ID } from "./constants";
 import { loadLedger, writeLedgerSlice, type LedgerSlice } from "./d1";
 import {
   createSession,
@@ -63,6 +63,10 @@ export class SessionDO extends DurableObject {
         CREATE TABLE IF NOT EXISTS ui_seen (
           store TEXT PRIMARY KEY,
           data TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS bot_watch (
+          bot_id TEXT PRIMARY KEY,
+          kinds TEXT NOT NULL
         );
         INSERT OR IGNORE INTO turn (id, generation) VALUES (1, 0);
         INSERT OR IGNORE INTO revision (id, value) VALUES (1, 0);
@@ -201,6 +205,13 @@ export class SessionDO extends DurableObject {
     return this.ctx.storage.sql.exec<{ value: number }>("SELECT value FROM revision WHERE id = 1").one()?.value ?? 0;
   }
 
+  private botWatches(): { id: string; kinds: string[] }[] {
+    return this.ctx.storage.sql
+      .exec<{ bot_id: string; kinds: string }>("SELECT bot_id, kinds FROM bot_watch")
+      .toArray()
+      .map((row) => ({ id: row.bot_id, kinds: JSON.parse(row.kinds) as string[] }));
+  }
+
   private readSeen(): SeenState {
     const state: SeenState = {};
     for (const row of this.ctx.storage.sql.exec<{ store: string; data: string }>("SELECT store, data FROM ui_seen").toArray()) {
@@ -266,8 +277,16 @@ export class SessionDO extends DurableObject {
           JSON.stringify(body.dialogue)
         );
         this.ctx.storage.sql.exec("UPDATE revision SET value = ? WHERE id = 1", current + 1);
-        return Response.json({ ok: true, revision: current + 1 }, { headers: { [REVISION_HEADER]: String(current + 1) } });
+        const watch = this.botWatches();
+        return Response.json({ ok: true, revision: current + 1 }, { headers: { [REVISION_HEADER]: String(current + 1), ...(watch.length > 0 ? { [BOT_WATCH_HEADER]: JSON.stringify(watch) } : {}) } });
       });
+    }
+    if (request.method === "POST" && url.pathname === "/bot-watch") {
+      // 記録の変化で起きる Bot。保存の返事で呼び手に渡し、変化があれば呼び手が Bot に伝える（保存のたびに D1 を引かない）。
+      const body = (await request.json()) as { botId: string; kinds: string[] };
+      if (body.kinds.length === 0) this.ctx.storage.sql.exec("DELETE FROM bot_watch WHERE bot_id = ?", body.botId);
+      else this.ctx.storage.sql.exec("INSERT INTO bot_watch (bot_id, kinds) VALUES (?, ?) ON CONFLICT(bot_id) DO UPDATE SET kinds = excluded.kinds", body.botId, JSON.stringify(body.kinds));
+      return Response.json({ ok: true });
     }
     if (request.method === "POST" && url.pathname === "/ledger/forget") {
       // この DO を通さずに D1 の記録を書いたとき（古い保存の移行）。次に読むときに D1 から読み直す。

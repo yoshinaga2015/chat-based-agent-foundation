@@ -20,6 +20,19 @@ export function addSpend(spend: UnattendedSpend, at: number, yen: number): Unatt
   return { ...kept, [day]: (kept[day] ?? 0) + yen };
 }
 
+/**
+ * 並んで走った回の費用を合わせる。同じ日の額を両方が増やしていたら、片方を採らずに両方の増えた分を足す。
+ * base は読んだときの記録、ours は自分が足したもの、theirs はその間にほかが保存したもの。
+ */
+export function mergeSpend(base: UnattendedSpend, ours: UnattendedSpend, theirs: UnattendedSpend): UnattendedSpend {
+  const out: Record<string, number> = { ...theirs };
+  for (const [day, yen] of Object.entries(ours)) {
+    const added = yen - (base[day] ?? 0);
+    if (added > 0) out[day] = (theirs[day] ?? 0) + added;
+  }
+  return out;
+}
+
 export function spentDayYen(spend: UnattendedSpend, now: number): number {
   return spend[jstDate(now)] ?? 0;
 }

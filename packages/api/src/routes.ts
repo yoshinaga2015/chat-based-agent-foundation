@@ -81,6 +81,8 @@ import {
 } from "./store";
 import { addTokens, loadTokensToday } from "./usage";
 import { sendConfirmedMail } from "./mail-send";
+import { countOpenReviews, readBotBriefs } from "./bot-store";
+import { applyBotOps, botsRoute } from "./bots-route";
 import { tickClock } from "./clock";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { sandboxCliRunner } from "./user-sandbox";
@@ -156,6 +158,7 @@ export async function handleApi(
     if (request.method === "GET" && url.pathname.startsWith("/api/domain-documents/")) {
       return domainDocumentResponse(env, decodeURIComponent(url.pathname.slice("/api/domain-documents/".length)));
     }
+    if (url.pathname === "/api/bots" || url.pathname.startsWith("/api/bots/")) return botsRoute(request, url, env);
     const route = domainRoute(request.method, url.pathname);
     if (route) return apiDomainRoute(route, request, url, env, ctx);
     if (request.method === "GET" && url.pathname === "/api/mcp/oauth/callback") {
@@ -554,10 +557,15 @@ async function mutate(env: Env, fn: (session: Session) => Session | Promise<Sess
 
 async function productView(env: Env, session: Session, tokensToday?: number, running?: Awaited<ReturnType<typeof runningSpeakRuns>>): Promise<unknown> {
   const tokenCap = resolveDailyTokenCap(process.env);
-  const today = tokensToday ?? await loadTokensToday(env.DB, STUB_USER_ID);
-  const activeSpeaks = running ?? await runningSpeakRuns(env);
+  // 互いに待つ必要がないので並べる。
+  const [today, activeSpeaks, botReviews] = await Promise.all([
+    tokensToday ?? loadTokensToday(env.DB, STUB_USER_ID),
+    running ?? runningSpeakRuns(env),
+    countOpenReviews(env.DB, STUB_USER_ID)
+  ]);
   return {
     ...(viewOf(session, { tokensToday: today, tokenCap }) as object),
+    botReviews,
     activeSpeak: activeSpeaks.at(-1) ?? null,
     activeSpeaks,
     documentsEnabled: Boolean(env.DOCS),
@@ -638,7 +646,7 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
     ? { ...loaded, activeThreadId: originThreadId }
     : loaded;
   const tokenCap = resolveDailyTokenCap(process.env);
-  const tokensToday = await loadTokensToday(env.DB, STUB_USER_ID);
+  const [tokensToday, bots] = await Promise.all([loadTokensToday(env.DB, STUB_USER_ID), readBotBriefs(env.DB, STUB_USER_ID)]);
   let lastStatus = "考えています…";
   const push = async (name: string, data: unknown) => {
     if (name === "status" && data && typeof data === "object" && typeof (data as { text?: unknown }).text === "string") lastStatus = (data as { text: string }).text;
@@ -669,6 +677,7 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
       agentHost: agentHostFor(env, STUB_USER_ID),
       browserSession: productBrowserSessionFromWorker(env),
       documentStore: domainDocumentStore(env),
+      bots,
       onTool: (event) => {
         void push("tool", event);
         void push("status", { text: event.status === "running" ? event.label : "考えています…" });
@@ -705,6 +714,7 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
       applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin, committed) : mergeCommit(committed, draft.next, latest), draft.sessionOps, Date.now()),
       latest
     );
+    await applyBotOps(env, draft.sessionOps, Date.now());
     const after = draft.tokensUsed > 0
       ? await addTokens(env.DB, STUB_USER_ID, draft.tokensUsed)
       : tokensToday;

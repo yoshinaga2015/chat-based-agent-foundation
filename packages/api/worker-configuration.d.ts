@@ -123,6 +123,7 @@ interface DurableObjectStorage {
   delete(key: string): Promise<boolean>;
   getAlarm(): Promise<number | null>;
   setAlarm(scheduledTime: number | Date): Promise<void>;
+  deleteAlarm(): Promise<void>;
 }
 
 interface SqlStorage {
@@ -141,6 +142,8 @@ declare namespace Cloudflare {
     SESSION: DurableObjectNamespace;
     /** 返答1つごとの走らせ先の持ち主（SpeakRunDO）。 */
     SPEAK_RUN?: DurableObjectNamespace;
+    /** Bot 1体ごとの置き場（BotDO）。 */
+    BOT: DurableObjectNamespace;
     USER_SANDBOX: DurableObjectNamespace;
     DB: D1Database;
     AI: WorkerAi;

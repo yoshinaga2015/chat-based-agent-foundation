@@ -119,6 +119,12 @@ export class BrowserAct extends DurableObject {
   }
 }
 
+/** Bot のブラウザ。会話のブラウザ（利用者に渡している画面）と取り合わないよう、Bot ごとに分ける。 */
+export function botBrowserSession(env: Env, botId: string): BrowserSession | undefined {
+  if (env.FUDO_BROWSER_ACT_URL?.trim() || !env.BROWSER_ACT || !workerBrowserMode(env)) return undefined;
+  return createDoBrowserSession(env, `bot:${botId}`);
+}
+
 export function productBrowserSessionFromWorker(env: Env): BrowserSession | undefined {
   if (env.FUDO_BROWSER_ACT_URL?.trim()) {
     // 開発 sidecar / Fly。agent 側 HTTP クライアントが process.env 経由で持つ。
@@ -248,9 +254,9 @@ export async function writePreferSteelHttp(env: Env, on: boolean): Promise<void>
   }
 }
 
-function createDoBrowserSession(env: Env): BrowserSession {
+function createDoBrowserSession(env: Env, name = "shared"): BrowserSession {
   async function call<T>(path: string, body?: unknown): Promise<T> {
-    const id = env.BROWSER_ACT.idFromName("shared");
+    const id = env.BROWSER_ACT.idFromName(name);
     const stub = env.BROWSER_ACT.get(id);
     const token = env.FUDO_BROWSER_ACT_TOKEN?.trim() ?? "";
     const headers: Record<string, string> = { "content-type": "application/json" };

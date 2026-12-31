@@ -66,6 +66,9 @@ export default defineConfig({
       SpeakRunner: exports.worker(),
       // 返答1つごとの走らせ先の持ち主。予約実行で SpeakRunner を呼ぶ（続けて送った指示を並べて走らせる）。
       SpeakRunDO: exports.durableObject({ storage: "sqlite" }),
+      // Bot 1体ごとの置き場。予約実行で起き、BotRunner に1回分を走らせる。
+      BotDO: exports.durableObject({ storage: "sqlite" }),
+      BotRunner: exports.worker(),
       UserSandbox: containersOn
         ? exports.durableObject({ storage: "sqlite", container: userSandbox })
         : exports.durableObject({ storage: "sqlite" }),
@@ -88,6 +91,10 @@ export default defineConfig({
       SPEAK_RUN: bindings.durableObject({
         worker: "fudo-api",
         exportName: "SpeakRunDO"
+      }),
+      BOT: bindings.durableObject({
+        worker: "fudo-api",
+        exportName: "BotDO"
       }),
       USER_SANDBOX: bindings.durableObject({
         worker: "fudo-api",

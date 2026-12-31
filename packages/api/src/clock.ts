@@ -1,11 +1,14 @@
 // 壁時計。cron（5 分ごと）と /api/clock（試験の時刻送り）が同じ処理を通る。
 import { purgeShares } from "./share";
-import { UNATTENDED_MODEL, aiChat, domainPack, gmailCredentials, gmailSend, installedAi, mergeWorkflowBookkeeping } from "agent";
-import { clockReportMail, markRunMail, merge3, mergeSpeakCommit, runClock, type ClockRun, type Session } from "session";
+import { UNATTENDED_MODEL, aiChat, domainPack, installedAi, mergeWorkflowBookkeeping, spentDayYen, spentMonthYen, unattendedCaps } from "agent";
+import { ownerMailer, sendDigest } from "./bot-mail";
+import { clockReportMail, markRunMail, mergeDesk, mergeSpeakCommit, runClock, type ClockRun, type Session } from "session";
 import { STUB_USER_ID } from "./constants";
 import { applyAi, applyProcessEnv } from "./env";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { domainDocumentStore } from "./documents";
+import { pokeBots } from "./bot-watch";
+import { readAllStopped, reservedYen } from "./bot-store";
 import { activeSpeakRun, commitSession, loadFullSession } from "./store";
 import { advanceJobs } from "./jobRunners";
 
@@ -22,6 +25,13 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   await purgeShares(env.DB, now).catch((error: unknown) => {
     console.warn(`share purge failed: ${error instanceof Error ? error.message : "error"}`);
   });
+  // Bot は自分の予約実行で動く。ここは、予約が消えたり、途中で落ちたりした Bot を起こし直すだけ。
+  await pokeBots(env, now).catch((error: unknown) => {
+    console.warn(`bot watch failed: ${error instanceof Error ? error.message : "error"}`);
+  });
+  await sendDigest(env, now).catch((error: unknown) => {
+    console.warn(`bot digest failed: ${error instanceof Error ? error.message : "error"}`);
+  });
   if (await activeSpeakRun(env)) return { kind: "busy" };
   const loaded = await loadFullSession(env);
   const desk = domainPack().prepareClock?.(loaded.desk, now) ?? loaded.desk;
@@ -29,14 +39,20 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   const session = await advanceJobs(env, desk === loaded.desk ? loaded : { ...loaded, desk }, now);
   const committed = loaded;
   const due = session.desk.workflows.some((workflow) => workflow.enabled && workflow.schedule && now >= workflow.schedule.nextFireAt);
-  if (!due) {
+  if (!due || (await readAllStopped(env.DB, STUB_USER_ID))) {
     if (session !== committed) return { kind: "idle", session: await commitSession(env, session, loaded) };
     return { kind: "idle", session };
   }
+  // 残りの費用を Bot が取り置いている間は、飛ばさずに次の刻みで動かす。飛ばすと、次の予定まで動かない。
+  const reserved = await reservedYen(env.DB, STUB_USER_ID);
+  const caps = unattendedCaps(process.env, session.desk.unattendedCaps);
+  const left = Math.min(caps.perDayYen - spentDayYen(session.desk.unattendedSpend, now), caps.perMonthYen - spentMonthYen(session.desk.unattendedSpend, now));
+  if (left > 0 && left <= reserved) return { kind: "idle", session: session === committed ? session : await commitSession(env, session, loaded) };
   const ai = installedAi();
   const out = await runClock(session, now, {
     complete: ai ? aiChat({ model: UNATTENDED_MODEL, ai }) : null,
     env: process.env,
+    reservedYen: reserved,
     adapters: {
       browserSession: productBrowserSessionFromWorker(env),
       documentStore: domainDocumentStore(env)
@@ -48,7 +64,7 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   const threadIds = [...new Set([committed.activeThreadId, ...out.runs.map((run) => run.threadId)])]
     .filter((id): id is string => id !== null && out.session.threads.some((thread) => thread.id === id));
   // 回している間にほかが保存した記録を、回し始めたときの状態で上書きしない。
-  const mergedDesk = merge3(committed.desk, reported.desk, latest.desk);
+  const mergedDesk = mergeDesk(committed.desk, reported.desk, latest.desk);
   const base: Session = {
     ...latest,
     desk: { ...mergedDesk, workflows: mergeWorkflowBookkeeping(mergedDesk.workflows, latest.desk.workflows) }
@@ -62,18 +78,13 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
  * 送る設定がない配備では送らず、記録にも残さない（能力ペインに足りない設定が出る）。
  */
 async function sendReports(env: Env, session: Session, runs: readonly ClockRun[]): Promise<Session> {
-  const credentials = gmailCredentials({
-    FUDO_GMAIL_CLIENT_ID: env.FUDO_GMAIL_CLIENT_ID,
-    FUDO_GMAIL_CLIENT_SECRET: env.FUDO_GMAIL_CLIENT_SECRET,
-    FUDO_GMAIL_REFRESH_TOKEN: env.FUDO_GMAIL_REFRESH_TOKEN
-  });
-  const owner = env.FUDO_OWNER_EMAIL?.trim();
-  if (!credentials || !owner) return session;
+  const send = ownerMailer(env);
+  if (!send) return session;
   let next = session;
   for (const run of runs) {
     const mail = clockReportMail(next, run);
     try {
-      await gmailSend(credentials, { from: owner, to: owner, subject: mail.subject, text: mail.text });
+      await send(mail.subject, mail.text);
       next = markRunMail(next, run.workflowId, run.at, "sent");
     } catch (error) {
       console.error("[fudo] report mail failed", error);

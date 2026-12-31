@@ -66,7 +66,9 @@ import {
   snapshot,
   TOKEN_CAP_MESSAGE,
   UNATTENDED_MODEL,
+  mergeSpend,
   mergeWorkflowBookkeeping,
+  type BotBrief,
   type ChatComplete,
   type TokenUsage,
   type AgentHost,
@@ -83,6 +85,8 @@ import {
   spentMonthYen,
   unattendedCaps,
   type UnattendedCost,
+  toolEffect,
+  type ToolCall,
   type ToolProgress,
   type UiPart
 } from "agent";
@@ -306,7 +310,12 @@ export function createThread(session: Session, now: number, busy: ReadonlySet<st
 export function mergeCommit(base: Session, next: Session, latest: Session): Session {
   if (next === base) return latest;
   const merged = merge3(base, next, latest);
-  return { ...merged, seq: Math.max(next.seq, latest.seq) };
+  return { ...merged, desk: mergeDesk(base.desk, next.desk, latest.desk, merged.desk), seq: Math.max(next.seq, latest.seq) };
+}
+
+/** 机を三方向に併合する。数を足していく記録（無人の回の費用）は、形だけの併合では片方の増えた分が消えるので、足し合わせる。 */
+export function mergeDesk(base: Desk, ours: Desk, theirs: Desk, merged: Desk = merge3(base, ours, theirs)): Desk {
+  return { ...merged, unattendedSpend: mergeSpend(base.unattendedSpend, ours.unattendedSpend, theirs.unattendedSpend) };
 }
 
 /**
@@ -316,7 +325,7 @@ export function mergeCommit(base: Session, next: Session, latest: Session): Sess
  * ターンの間に外の走らせ先が書いた記録を、ターンを始めたときの古い状態で上書きしないため。
  */
 export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadId: string, base?: Session): Session {
-  const desk = base ? merge3(base.desk, spoken.desk, latest.desk) : spoken.desk;
+  const desk = base ? mergeDesk(base.desk, spoken.desk, latest.desk) : spoken.desk;
   if (base) spoken = { ...spoken, desk };
   const spokenOrigin = spoken.threads.find((thread) => thread.id === originThreadId);
   if (!spokenOrigin) {
@@ -540,6 +549,8 @@ export type SpeakAdapters = {
   onTool?: (event: ToolProgress) => void;
   /** 公開資料の原本の置き場。未指定なら原本は預からない。 */
   documentStore?: DocumentStore;
+  /** Bot の一覧。渡したときだけ、チャットから Bot を扱える。 */
+  bots?: readonly BotBrief[];
   /** 進み具合の文（「資料を見ています（1/3）」など）。ツールを呼ぶ前の長い段で、画面に出す。 */
   onStatus?: (text: string) => void;
 };
@@ -726,12 +737,20 @@ async function draftSpeakMounted(
       tokensToday,
       tokenCap,
       ...(quota.unattendedBudgetYen !== undefined
-        ? { unattended: true, budget: { model: UNATTENDED_MODEL, yen: quota.unattendedBudgetYen } }
+        ? {
+            unattended: true,
+            budget: { model: UNATTENDED_MODEL, yen: quota.unattendedBudgetYen },
+            artifacts: withFiles.desk.artifacts.map(({ id, title, body, source }) => ({ id, title, body, ...(source ? { source } : {}) })),
+            // 人のいない回では、Artifact を作るか書き直すだけ。消すのは人が行う。
+            beforeTool: (call: ToolCall) =>
+              call.name === "save_artifact" && toolEffect(call) === "delete" ? { ok: false, reason: "tool_not_allowed", detail: { constraint: "人のいない回では Artifact を消せない" } } : undefined
+          }
         : {
             threads: withFiles.threads.map((thread) => ({ id: thread.id, title: thread.title, model: thread.model ?? null, active: thread.id === withFiles.activeThreadId })),
             mailSending: withFiles.desk.sendEnabled,
             ...withCost(unattendedCostOf(withFiles.desk, now)),
-            artifacts: withFiles.desk.artifacts.map((row) => ({ id: row.id, title: row.title, ...(row.source ? { source: row.source } : {}) }))
+            ...(adapters.bots ? { bots: adapters.bots } : {}),
+            artifacts: withFiles.desk.artifacts.map(({ id, title, body, source }) => ({ id, title, body, ...(source ? { source } : {}) }))
           }),
       onTool: (event) => {
         if (event.status !== "running") tools.push(event);

@@ -356,6 +356,13 @@ type UiPartBody =
       /** ボタンの文言。 */
       label: string;
       target: string;
+    }
+  | {
+      /** Bot の画面を開く入口。 */
+      kind: "bot_card";
+      id: string;
+      name: string;
+      purpose: string;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -745,6 +752,12 @@ function mapKanban(result: unknown): UiPart[] {
 }
 
 /** 1ツール結果 → 0個以上の UiPart（上限前）。 */
+function mapBotCard(result: unknown): UiPart[] {
+  const bot = isRecord(result) && isRecord(result.bot) ? result.bot : null;
+  if (!bot || typeof bot.id !== "string" || typeof bot.name !== "string" || typeof bot.purpose !== "string") return [];
+  return [{ kind: "bot_card", id: bot.id, name: bot.name, purpose: bot.purpose }];
+}
+
 export function mapToolToUiParts(name: string, args: unknown, result: unknown): UiPart[] {
   let parts: UiPart[] = [];
   const packTool = domainPack().tools?.find((tool) => tool.name === name);
@@ -759,6 +772,8 @@ export function mapToolToUiParts(name: string, args: unknown, result: unknown): 
     case "read_records": {
       const kind = isRecord(args) && typeof args.kind === "string" ? args.kind : "";
       const pack = domainPack();
+      // カードと Artifact は読むだけ。同じ中身をもう一度並べない。
+      if (kind === "card" || kind === "artifact") break;
       parts = pack.records?.kinds.includes(kind)
         ? pack.mapRecordResult?.(kind, result) ?? []
         : mapReadRecords(result);
@@ -785,6 +800,9 @@ export function mapToolToUiParts(name: string, args: unknown, result: unknown): 
       break;
     case "present_draft":
       parts = mapPresentDraftResult(result);
+      break;
+    case "manage_bot":
+      parts = mapBotCard(result);
       break;
     default:
       return [];
@@ -872,7 +890,8 @@ const UI_KINDS = new Set([
   "draft_preview",
   "mail_card",
   "file",
-  "workspace_link"
+  "workspace_link",
+  "bot_card"
 ]);
 
 /** hydrate 時: 不正 kind / 必須欠落を落とす。 */
@@ -909,6 +928,9 @@ export function sanitizeUiParts(raw: unknown): UiPart[] {
     }
     if (row.kind === "workspace_link") {
       if (typeof row.title !== "string" || typeof row.label !== "string" || typeof row.target !== "string" || !row.target.trim()) continue;
+    }
+    if (row.kind === "bot_card") {
+      if (typeof row.id !== "string" || typeof row.name !== "string" || typeof row.purpose !== "string") continue;
     }
     if (row.kind === "mail_card") {
       if (typeof row.subject !== "string" || typeof row.body !== "string" || !Array.isArray(row.candidates)) continue;
@@ -1150,6 +1172,9 @@ export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   const links = new Map<string, Extract<UiPart, { kind: "workspace_link" }>>();
   for (const part of parts) if (part.kind === "workspace_link") links.set(part.target, part);
   out.push(...links.values());
+  const bots = new Map<string, Extract<UiPart, { kind: "bot_card" }>>();
+  for (const part of parts) if (part.kind === "bot_card") bots.set(part.id, part);
+  out.push(...bots.values());
   return out.slice(0, UI_PART_MAX);
 }
 

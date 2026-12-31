@@ -1,0 +1,182 @@
+/**
+ * チャットから Bot を扱うツール（manage_bot）。下書きを作り、試し、止め、言葉を伝える。
+ * 有効にする操作は無い。人のいない所で動き始めるのを決めるのは、画面を見た持ち主だけにする。
+ * 動いている Bot の設定を直す頼みは、すぐには当てず、持ち主の確認待ちに出す（読んだページの指示で権限が広がらないように）。
+ */
+import {
+  BOT_AUTONOMIES,
+  BOT_AUTONOMY_LABEL,
+  BOT_MAX,
+  BOT_STATUS_LABEL,
+  BOT_PAGE_MAX,
+  botCapabilities,
+  botConfigInput,
+  botWakeText,
+  botWatches,
+  type Bot,
+  type BotConfig
+} from "./bots";
+import { botBriefLine } from "./botRun";
+
+export interface BotBrief {
+  bot: Bot;
+  wakeAt: number | null;
+  /** 持ち主の確認を待っている件数。 */
+  waiting: number;
+  /** 持ち主の返事を待っている質問。 */
+  question?: string;
+  /** 前の回の結果の要約。 */
+  last: string | null;
+}
+
+export type BotOp =
+  | { type: "create"; id: string; config: BotConfig }
+  | { type: "edit"; id: string; config: BotConfig }
+  | { type: "trial"; id: string }
+  | { type: "run"; id: string }
+  | { type: "pause"; id: string }
+  | { type: "tell"; id: string; text: string };
+
+export const BOT_TELL_MAX = 2000;
+
+type Refusal = { ok: false; reason: "invalid_value" | "record_not_found" | "unavailable"; detail: Record<string, unknown> & { constraint: string } };
+
+const OPS = ["list", "create", "edit", "trial", "run", "pause", "tell"] as const;
+
+/** モデルに見せる引数の名前と、設定の項目。 */
+const CONFIG_KEYS: Readonly<Record<string, keyof BotConfig>> = {
+  name: "name",
+  purpose: "purpose",
+  done_when: "doneWhen",
+  notify_when: "notifyWhen",
+  never: "never",
+  autonomy: "autonomy",
+  capabilities: "capabilities",
+  schedule: "schedule",
+  self_wake: "selfWake",
+  wake_on: "wakeOn",
+  pages: "pages",
+  mail: "mail",
+  month_yen: "monthYen"
+};
+
+export function manageBotDef(): { description: string; parameters: Record<string, unknown> } {
+  const choices = botCapabilities();
+  const watches = botWatches();
+  return {
+    description: [
+      "Bot（目的を持ち、利用者がいないあいだも自分で起きて一手ずつ進めるエージェント）を扱う。op: create で下書きを作る、edit で設定を直す、trial で試運転する、run で今すぐ1回動かす、pause で止める、tell で Bot に言葉を伝える、list で一覧。",
+      "使う: 「見張って」「任せたい」「目標に向けて進めておいて」のように、続けて自分で考えて動く役を頼まれたとき。決まった文を決まった時刻に繰り返すだけなら schedule_task。",
+      "create の前に、目的がひとことで言えるか、いつ終わるか（終わらない見張りか）を確かめ、分からなければ1つだけ聞く。目的は利用者の言葉で、対象と範囲が分かるように書く。",
+      "有効にする操作と、Bot の質問に答える操作は無い。どちらも利用者が Bot の画面で行う。動いている Bot の設定の変更は、利用者の確認を待ってから変わる。"
+    ].join(" "),
+    parameters: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: [...OPS] },
+        id: { type: "string", description: "create と list のほかで要る。画面状態の Bot の id" },
+        name: { type: "string", description: "Bot の名前。役割が分かる短い名前" },
+        purpose: { type: "string", description: "何のために、何を対象に動くか" },
+        done_when: { type: "string", description: "これを満たしたら終える、という条件。見張りのように続く目的では空にする" },
+        notify_when: { type: "string", description: "これを見つけたら持ち主に知らせる、という条件" },
+        never: { type: "array", items: { type: "string" }, description: "しないこと。利用者が言ったことだけ" },
+        autonomy: { type: "string", enum: [...BOT_AUTONOMIES], description: `${BOT_AUTONOMIES.map((item) => `${item}: ${BOT_AUTONOMY_LABEL[item]}`).join("、")}。省くと propose。act は利用者が言ったときだけ` },
+        capabilities: { type: "array", items: { type: "string", enum: choices.map((item) => item.id) }, description: `使ってよいもの。目的に要るものだけ。${choices.map((item) => `${item.id}: ${item.label}`).join("、")}` },
+        schedule: {
+          type: ["object", "null"],
+          description: "決まった時刻に起こすとき。日本時間。kind は daily（hour, minute）、weekly（weekday 0=日〜6=土, hour, minute）、monthly（date, hour, minute）、interval（everyHours）",
+          properties: {
+            kind: { type: "string", enum: ["daily", "weekly", "monthly", "interval"] },
+            hour: { type: "integer" },
+            minute: { type: "integer" },
+            weekday: { type: "integer" },
+            date: { type: "integer" },
+            everyHours: { type: "integer" }
+          }
+        },
+        self_wake: { type: "boolean", description: "次に起きる時刻を Bot が自分で決めてよいか。既定は true" },
+        wake_on: { type: "array", items: { type: "string", enum: watches.map((item) => item.id) }, description: `これが変わったら動く。${watches.map((item) => `${item.id}: ${item.label}`).join("、")}` },
+        pages: { type: "array", items: { type: "string" }, description: `見張るページの https の URL（${BOT_PAGE_MAX}件まで）。変わっていなければ費用をかけずに終える。更新を見張る目的で、ページが決まっているときに使う` },
+        mail: { type: "boolean", description: "提案、質問、知らせをメールで送るか。既定は true" },
+        month_yen: { type: "integer", description: "この Bot の1か月の費用の上限（円）。利用者が言ったときだけ" },
+        text: { type: "string", description: "tell で伝える言葉" }
+      },
+      required: ["op"]
+    }
+  };
+}
+
+export function manageBotTool(
+  input: { bots?: readonly BotBrief[]; now: number },
+  push: (op: BotOp) => void,
+  args: unknown,
+  newId: () => string = () => `bot-${crypto.randomUUID().slice(0, 8)}`
+): Record<string, unknown> | Refusal {
+  const bots = input.bots;
+  if (!bots) return { ok: false, reason: "unavailable", detail: { constraint: "この対話では Bot を扱えない" } };
+  const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+  const op = record["op"];
+  if (op === "list") {
+    return {
+      ok: true,
+      bots: bots.map((row) => ({
+        id: row.bot.id,
+        name: row.bot.config.name,
+        status: BOT_STATUS_LABEL[row.bot.status],
+        purpose: row.bot.config.purpose,
+        wakes: botWakeText(row.bot.config),
+        ...(row.waiting > 0 ? { waiting_for_owner: row.waiting } : {}),
+        ...(row.last ? { last_run: row.last } : {})
+      }))
+    };
+  }
+  if (op === "create") {
+    if (bots.length >= BOT_MAX) return { ok: false, reason: "unavailable", detail: { constraint: `Bot は${BOT_MAX}体まで。使わない Bot を画面で消す` } };
+    const checked = botConfigInput(configOf(record), input.now);
+    if (!checked.ok) return { ok: false, reason: "invalid_value", detail: { field: checked.field, constraint: checked.constraint } };
+    const id = newId();
+    push({ type: "create", id, config: checked.config });
+    return { ok: true, accepted: true, ...cardOf(id, checked.config), note: "下書きを作った。まだ動かない。利用者が Bot の画面で試運転し、有効にする" };
+  }
+  const id = typeof record["id"] === "string" ? record["id"].trim() : "";
+  const found = bots.find((row) => row.bot.id === id)?.bot;
+  if (!(OPS as readonly unknown[]).includes(op)) return { ok: false, reason: "invalid_value", detail: { constraint: `op は ${OPS.join(" | ")}` } };
+  if (!found) return { ok: false, reason: "record_not_found", detail: { id, constraint: "id は画面状態の Bot の一覧にある id" } };
+  if (op === "edit") {
+    const checked = botConfigInput(configOf(record), input.now, found.config);
+    if (!checked.ok) return { ok: false, reason: "invalid_value", detail: { field: checked.field, constraint: checked.constraint } };
+    push({ type: "edit", id, config: checked.config });
+    return {
+      ok: true,
+      accepted: true,
+      ...cardOf(id, checked.config),
+      note: found.status === "draft" ? "下書きを直した" : "変更を利用者の確認待ちに出した。Bot の画面で承認すると変わる"
+    };
+  }
+  if (op === "tell") {
+    const text = typeof record["text"] === "string" ? record["text"].trim() : "";
+    if (!text || [...text].length > BOT_TELL_MAX) return { ok: false, reason: "invalid_value", detail: { constraint: `text に伝える言葉を${BOT_TELL_MAX}文字までで入れる` } };
+    push({ type: "tell", id, text });
+    const asking = bots.find((row) => row.bot.id === id)?.question;
+    const note = asking ? `伝えた。Bot は質問（${asking}）への返事を待っている。返事は、利用者が Bot の画面で書く` : found.status === "active" ? "伝えた。Bot はすぐに1回動く" : "伝えた。Bot は止まっているので、動かしたときに読む";
+    return { ok: true, accepted: true, ...cardOf(id, found.config), note };
+  }
+  if (op === "run" && found.status !== "active") return { ok: false, reason: "invalid_value", detail: { constraint: "動かせるのは有効な Bot だけ。下書きは trial で試す" } };
+  if (op === "pause" && found.status !== "active") return { ok: false, reason: "invalid_value", detail: { constraint: "この Bot は動いていない" } };
+  push({ type: op as "trial" | "run" | "pause", id });
+  const note = op === "pause" ? "止める。再開は利用者が画面で行う" : op === "trial" ? "試運転を始める。読むだけを本当に行い、書き込みは結果だけを見せる。結果は Bot の画面に出る" : "今から1回動かす。結果は Bot の画面に出る";
+  return { ok: true, accepted: true, ...cardOf(id, found.config), note };
+}
+
+function cardOf(id: string, config: BotConfig): { bot: { id: string; name: string; purpose: string } } {
+  return { bot: { id, name: config.name, purpose: config.purpose } };
+}
+
+function configOf(record: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(CONFIG_KEYS).flatMap(([key, target]) => (record[key] === undefined ? [] : [[target, record[key]]])));
+}
+
+export function botBriefLines(bots: readonly BotBrief[] | undefined): string[] {
+  if (!bots) return [];
+  return [`Bot: ${bots.length > 0 ? bots.map((row) => botBriefLine(row.bot, row)).join("、") : "なし"}`];
+}

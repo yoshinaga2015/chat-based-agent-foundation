@@ -173,7 +173,8 @@ export function deskProposePlan(
   return deskApplyTurn(desk, turn);
 }
 
-function applyHeldDomain(desk: Desk, decision: "approve" | "reject"): { desk: Desk; notice: string | null } {
+/** パックが抱えた承認待ちを、確定するか取りやめる。 */
+export function applyHeldDomain(desk: Desk, decision: "approve" | "reject"): { desk: Desk; notice: string | null } {
   const pack = domainPack();
   const raw = decision === "approve" ? pack.confirmHeld?.(desk.domain) : pack.rejectHeld?.(desk.domain);
   if (raw && typeof raw === "object" && "state" in raw && "notice" in raw) {

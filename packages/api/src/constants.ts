@@ -17,6 +17,8 @@ export const PACK_JOB_RESULT_PATH = "/api/pack-job/result";
 /** 会話の保存の版。読んだときの版を添えて保存し、その間にほかが保存していたら読み直して併合する。 */
 export const REVISION_HEADER = "x-fudo-revision";
 export const IF_REVISION_HEADER = "if-fudo-revision";
+/** 保存の返事に添える、記録の変化で起きる Bot の一覧（JSON）。居なければ付かない。 */
+export const BOT_WATCH_HEADER = "x-fudo-bot-watch";
 
 /** 返答が走っている間、状態を書き直す間隔。長い資料の読み取りなど、何も書かない時間が続いても生きていると分かるように。 */
 export const SPEAK_HEARTBEAT_MS = 60_000;
