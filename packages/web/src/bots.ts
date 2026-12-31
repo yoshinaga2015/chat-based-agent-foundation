@@ -148,7 +148,7 @@ export const botActions = {
   decide: (id: string, decision: "approve" | "reject", more: { note?: string; picked?: number[] } = {}) => post("/api/bots/decide", { id, decision, ...more }),
   stopAll: (stopped: boolean) => post("/api/bots/stop-all", { stopped }),
   /** room が null なら、選んだ顔ぶれの会話になる。 */
-  say: (room: string | null, to: readonly string[], text: string) => post("/api/bots/say", { ...(room ? { room } : {}), to, text }),
+  say: (room: string | null, to: readonly string[], text: string, about?: { canvas: string; items: string[] }) => post("/api/bots/say", { ...(room ? { room } : {}), to, text, ...(about ? { about } : {}) }),
   stopRoom: (id: string) => post("/api/bots/room-stop", { id }),
   removeRoom: (id: string) => post("/api/bots/room-delete", { id }),
   askFirst: (on: boolean) => post("/api/bots/ask-first", { on })

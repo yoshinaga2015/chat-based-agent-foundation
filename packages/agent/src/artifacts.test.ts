@@ -34,14 +34,14 @@ describe("save_artifact", () => {
   it("ターンの中では書かず、殻に保存を頼む", () => {
     const ops: SessionOp[] = [];
     expect(saveArtifactTool({ artifacts }, ops, { title: "週の報告", body: "- 1件" })).toMatchObject({ ok: true, accepted: true });
-    expect(ops).toEqual([{ kind: "artifact_save", title: "週の報告", body: "- 1件" }]);
+    expect(ops).toEqual([{ kind: "artifact_save", title: "週の報告", body: "- 1件", newId: expect.stringMatching(/^art-/) }]);
   });
 
   it("record を渡すと、パックが書き出した題と本文で保存する", () => {
     const ops: SessionOp[] = [];
     const out = saveArtifactTool({ artifacts, exportRecord: (id) => (id === "r1" ? { title: "記録 r1", body: "| a | b |" } : null) }, ops, { record: "r1" });
     expect(out).toMatchObject({ ok: true });
-    expect(ops).toEqual([{ kind: "artifact_save", title: "記録 r1", body: "| a | b |", source: "record:r1" }]);
+    expect(ops).toEqual([{ kind: "artifact_save", title: "記録 r1", body: "| a | b |", source: "record:r1", newId: expect.stringMatching(/^art-/) }]);
     expect(saveArtifactTool({ artifacts, exportRecord: () => null }, [], { record: "nope" })).toMatchObject({ ok: false, reason: "record_not_found" });
   });
 

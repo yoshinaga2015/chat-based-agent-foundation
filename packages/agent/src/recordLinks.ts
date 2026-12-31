@@ -40,6 +40,19 @@ export function groundRecordLinks(
   return { text: next, linked, removed };
 }
 
+/** Canvas の項目へのリンクの href。後ろに「Canvas の id/項目の id」が続く。 */
+export const CANVAS_HREF_PREFIX = "#canvas=";
+const CANVAS_LINK = /(?<!!)\[([^\]\n]+)\]\(\s*canvas:(it-[0-9a-z]+)\s*\)/g;
+const RAW_CANVAS_LINK = /(?<!!)\[([^\]\n]+)\]\(\s*#canvas=[^)\s]*\s*\)/g;
+
+/** 本文の、Canvas の項目へのリンクを確かめる。find が Canvas の id を返した項目だけをリンクにする。 */
+export function groundCanvasLinks(text: string, find: (item: string) => string | null): string {
+  return text.replace(RAW_CANVAS_LINK, "$1").replace(CANVAS_LINK, (_match, label: string, item: string) => {
+    const canvas = find(item);
+    return canvas ? `[${label}](${CANVAS_HREF_PREFIX}${canvas}/${item})` : label;
+  });
+}
+
 /** システムプロンプトに足す、記録のリンクの書き方。パックが開く先を持つときだけ。 */
 export const RECORD_LINK_PROMPT =
   "台帳の記録（read_records や write_records で扱う種類と id）に本文で触れるときは、[名前](record:種類/id) と書くと、利用者が押して画面で開けるリンクになる。種類と id はツールの結果や台帳で確かめたものだけを使い、作らない。同じ記録へのリンクは1回でよい。ほかの書き方で画面へのリンクを作らない。";

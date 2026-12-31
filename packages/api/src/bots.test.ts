@@ -4,6 +4,7 @@ import { BotDO, type BotDetail } from "./bot-do";
 import { BotRunner, botRunBudget } from "./bot-runner";
 import { reserveYen } from "./bot-store";
 import { applyBotOps, botsRoute } from "./bots-route";
+import { canvasRoute, type CanvasAnswer } from "./canvas-route";
 import { fakeD1, fakeNamespace, type FakeNamespace } from "./platform-fake";
 import { RoomDO } from "./room-do";
 import { SessionDO } from "./session-do";
@@ -557,6 +558,22 @@ describe("会話", () => {
     expect(bots.alarmOf(a)).toBe(wake);
     expect((await view()).rooms[0]).toMatchObject({ open: false, last: { text: "今週の優先はどれ？", result: "まとめ: 意見は割れている" } });
     expect((await detail(a)).runs[0]).toMatchObject({ trigger: "talk", summary: "一つ目" });
+  });
+
+  it("Canvas で選んだものを添えて聞くと、全員に届く。画面のやり取りには、題だけを残す", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const canvas = async (body: Record<string, unknown>) => {
+      const url = new URL("https://app/api/canvas");
+      return (await canvasRoute(new Request(url, { method: "POST", body: JSON.stringify(body) }), url, env).then((response) => response.json())) as CanvasAnswer;
+    };
+    const { id } = (await canvas({ do: "create", title: "比べる" })).canvas!;
+    await canvas({ do: "apply", id, ops: [{ op: "put", item: { id: "it-aaaa1111", kind: "text", ref: "", title: "", text: "予算は少なめ\n駅から近いこと", x: 0, y: 0 } }] });
+    const said = await post("say", { to: [a, b], text: "条件に合う？", about: { canvas: id, items: ["it-aaaa1111"] } });
+    turns = [reply("合う"), reply("合わない"), { text: "まとめ" }];
+    await pump([a, b], [said.view.room!]);
+    expect(prompts.slice(0, 2).every((prompt) => prompt.includes("条件に合う？") && prompt.includes("駅から近いこと"))).toBe(true);
+    const turn = (await room(said.view.room!)).turns[0]!;
+    expect(turn.text).toBe("条件に合う？\n（「予算は少なめ 駅から近いこと」について）");
   });
 
   it("止まっている Bot には話しかけられない。途中で止めた Bot は答えなしになり、残りの答えは届く", async () => {

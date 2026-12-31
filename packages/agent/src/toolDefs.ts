@@ -522,6 +522,52 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
       }
     }
   },
+  canvas_read: {
+    description: [
+      "Canvas（アセットを自由に置くホワイトボード）を読む。選んでいる項目は詳しく、見えている範囲は短く、ほかは区画ごとの数だけが返る。",
+      "使う: 「Canvas」「ボード」「ここに置いた」「これとこれ」など、Canvas の上のものを頼まれたとき。返る asset の kind と id で、本文は read_records（artifact、card など）で読む。",
+      "items で項目を、section で区画の中を詳しく読む。省くと全体。",
+      "返答の本文で項目に触れるときは [名前](canvas:項目の id) と書くと、押してその項目へ移れる。"
+    ].join(" "),
+    parameters: {
+      type: "object",
+      properties: {
+        canvas: { type: "string", description: "別の Canvas を扱うときだけ、その id（cv-…）。省くと今の Canvas" },
+        items: { type: "array", items: { type: "string" }, description: "詳しく読む項目の id（it-…）" },
+        section: { type: "string", description: "中を読む区画の項目の id" },
+        from: { type: "integer", description: "続きを読むとき、何件目からか" }
+      }
+    }
+  },
+  canvas_edit: {
+    description: [
+      "Canvas に置く、動かす、並べる、区画にまとめる、付箋を足す、外す。使うのは、利用者が Canvas への配置や整理を頼んだときだけ。",
+      "op: create（新しい Canvas）、add（assets のアセットを置く）、text（付箋を足す。items に付箋か区画の id を書くと、その文か名前を書き直す）、place（items を near のそばか、区画の中へ）、arrange（items を並べる。区画1つなら、その中身を並べる）、section（items を囲んで名前を付ける）、remove（配置だけを外す。元のアセットは消えない）、rename（Canvas の題を変える）、undo（変更を1つ戻す。whose で、だれの変更か）。",
+      "位置の数字は書けない。near と side で相手を指すか、省くと空いた所に置かれる。項目の id は canvas_read で確かめる。利用者が開いている Canvas（無ければ最後に使ったもの）に当たる。",
+      "1回の返答の変更は、利用者が1回で元に戻せる。文書を新しく作って置くときは、先に save_artifact で作り、返った id を add に使う。"
+    ].join(" "),
+    parameters: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["create", "add", "text", "place", "arrange", "section", "remove", "rename", "undo"] },
+        canvas: { type: "string", description: "別の Canvas を扱うときだけ、その id（cv-…）。省くと今の Canvas" },
+        assets: {
+          type: "array",
+          items: { type: "object", properties: { kind: { type: "string", enum: ["artifact", "document", "card", "note", "memo", "thread", "record"] }, id: { type: "string" } }, required: ["kind", "id"] },
+          description: "add で置くもの。record は台帳の記録で、id は「種類/id」"
+        },
+        items: { type: "array", items: { type: "string" }, description: "place、arrange、section、remove の対象の項目の id（it-…）" },
+        near: { type: "string", description: "そばに置く相手の項目か、区画の id。区画なら、side を省くと中に入れ、side を書くと区画の外のその側に置く（「区画の右に」など）" },
+        side: { type: "string", enum: ["right", "below", "left", "above"], description: "near のどちら側か。項目のそばでは既定は below" },
+        how: { type: "string", enum: ["grid", "row", "column"], description: "arrange の並べ方。既定は grid" },
+        title: { type: "string", description: "create と rename の題、section の名前" },
+        text: { type: "string", description: "付箋の文" },
+        whose: { type: "string", enum: ["chat", "owner"], description: "undo で戻す変更。chat はチャットが最後に行ったもの、owner は利用者が画面で最後に行ったもの" },
+        confirmed: { type: "boolean", description: "利用者が置いた項目を多く動かすことを、利用者が了承したときだけ true" }
+      },
+      required: ["op"]
+    }
+  },
   compare_rows: {
     description: [
       "揃った数値行を比較する画面を出す。どっちがよいか・列で並べて見たいときに使う。",

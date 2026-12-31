@@ -65,6 +65,8 @@ const BASE_TOOLS = [
   "set_mail_sending",
   "manage_bot",
   "save_artifact",
+  "canvas_read",
+  "canvas_edit",
   "compare_rows",
   "present_checklist",
   "present_draft",

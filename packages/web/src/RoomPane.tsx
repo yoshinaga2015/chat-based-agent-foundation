@@ -109,7 +109,7 @@ export function RoomPane(props: {
         </div>
       ) : null}
       {roomId && !room ? null : (
-        <Composer
+        <RoomComposer
           key={roomId ?? "new"}
           roomId={roomId}
           people={people}
@@ -123,7 +123,8 @@ export function RoomPane(props: {
   );
 }
 
-function Composer(props: { roomId: string | null; people: readonly RoomPerson[]; activeIds: readonly string[]; initial: readonly string[]; act: Act; onOpened: (roomId: string) => void }) {
+/** 何体かを選んで話しかける欄。about は、Canvas で選んだ項目。 */
+export function RoomComposer(props: { roomId: string | null; people: readonly RoomPerson[]; activeIds: readonly string[]; initial: readonly string[]; about?: { canvas: string; items: string[] }; act: Act; onOpened: (roomId: string) => void }) {
   const [to, setTo] = useState<readonly string[]>(() => props.initial.filter((id) => props.activeIds.includes(id)).slice(0, ROOM_BOTS_MAX));
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,7 +134,7 @@ function Composer(props: { roomId: string | null; people: readonly RoomPerson[];
   async function send() {
     if (!ready) return;
     setBusy(true);
-    const ok = await props.act(botActions.say(props.roomId, chosen, text.trim()), (view) => {
+    const ok = await props.act(botActions.say(props.roomId, chosen, text.trim(), props.about), (view) => {
       if (view.room) props.onOpened(view.room);
     });
     if (ok) setText("");

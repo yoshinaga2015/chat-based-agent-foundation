@@ -240,6 +240,8 @@ export interface DomainPack {
      * 開く場所がない kind では null を返す。
      */
     link?(state: unknown, kind: string, id: string): DomainRecordLink | null;
+    /** 開く場所がある記録の一覧（新しい順）。Canvas に置くものを選ぶときに出す。 */
+    list?(state: unknown): { kind: string; id: string }[];
     /** 書き込みを、持ち主が読む形にする。変える前の値も入れる。 */
     describe?(state: unknown, op: DomainRecordOp): DomainChange | null;
   };

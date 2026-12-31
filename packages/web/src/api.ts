@@ -1,3 +1,4 @@
+import type { CanvasSpeak } from "./canvas";
 import { isArtifactHref, type SpeakPageImage } from "agent";
 import type { ProductView, UnattendedCaps } from "./types";
 import { BUILD_HEADER, BUILD_ID, STALE_BUILD_STATUS } from "./build-id";
@@ -152,13 +153,13 @@ export interface SpeakAttachPayload {
 export async function openSpeak(
   text: string,
   attachments: SpeakAttachPayload[] = [],
-  init: { signal?: AbortSignal } = {}
+  init: { signal?: AbortSignal; canvas?: CanvasSpeak } = {}
 ): Promise<Response> {
   return guardStale(
     await fetch("/api/speak", {
       method: "POST",
       headers: withBuildHeaders({ "content-type": "application/json" }),
-      body: JSON.stringify({ text, attachments }),
+      body: JSON.stringify({ text, attachments, ...(init.canvas ? { canvas: init.canvas } : {}) }),
       signal: init.signal
     })
   );

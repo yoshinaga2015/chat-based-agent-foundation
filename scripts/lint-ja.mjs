@@ -348,8 +348,9 @@ export function extractCodeSpans(text, { jsx = false, includeComments = false } 
           continue;
         }
       }
-      // テキストノード読み取り
+      // テキストノード読み取り。タグとして読めない「<」は1文字として進める（進めないと終わらない）
       const start = i;
+      if (text[i] === "<") i += 1;
       while (i < n && text[i] !== "<" && text[i] !== "{") i += 1;
       if (i > start) spans.push({ start, end: i, kind: "jsx" });
       continue;
@@ -547,6 +548,17 @@ function scanJsxOpenTag(text, start) {
 
   let i = start + 2;
   while (i < n && (isIdentPart(text.charCodeAt(i)) || text[i] === "." || text[i] === "-")) i += 1;
+
+  // 型引数 <Tag<Item> ...> は読み飛ばす
+  if (text[i] === "<") {
+    let depth = 0;
+    while (i < n) {
+      if (text[i] === "<") depth += 1;
+      else if (text[i] === ">") depth -= 1;
+      i += 1;
+      if (depth === 0) break;
+    }
+  }
 
   // タグ名の直後は空白、/、> のいずれかでなければ JSX タグではない（例: `<T, U>` 等）
   if (i < n && text[i] !== " " && text[i] !== "\t" && text[i] !== "\n" && text[i] !== "\r" && text[i] !== "/" && text[i] !== ">") {

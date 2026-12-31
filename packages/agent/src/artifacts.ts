@@ -99,13 +99,15 @@ export function saveArtifactTool(
   args: unknown
 ): Record<string, unknown> | Refusal {
   if (!input.artifacts) return { ok: false, reason: "unavailable", detail: { constraint: "この対話では Artifact を扱えない" } };
+  // この返答で先に作ったものも、続けて書き直せる。
+  const artifacts = [...input.artifacts, ...ops.flatMap((op) => (op.kind === "artifact_save" && op.newId ? [{ id: op.newId, title: op.title, ...(op.source ? { source: op.source } : {}) }] : []))];
   const record = args && typeof args === "object" ? args as Record<string, unknown> : {};
   if (record.op === "list") {
-    return { ok: true, artifacts: input.artifacts.map((row) => ({ id: row.id, title: row.title, ...(row.source ? { source: row.source } : {}) })) };
+    return { ok: true, artifacts: artifacts.map((row) => ({ id: row.id, title: row.title, ...(row.source ? { source: row.source } : {}) })) };
   }
   if (record.op === "delete") {
     const id = typeof record.id === "string" ? record.id : "";
-    if (!input.artifacts.some((row) => row.id === id)) return { ok: false, reason: "record_not_found", detail: { constraint: "id は Artifact の一覧（op: list）の id", id } };
+    if (!artifacts.some((row) => row.id === id)) return { ok: false, reason: "record_not_found", detail: { constraint: "id は Artifact の一覧（op: list）の id", id } };
     ops.push({ kind: "artifact_delete", id });
     return { ok: true, accepted: true, note: "この返答のあとで消す。共有リンクも開けなくなる" };
   }
@@ -117,13 +119,17 @@ export function saveArtifactTool(
   }
   const checked = artifactInput(raw);
   if (!checked.ok) return checked;
-  if (checked.value.id && !input.artifacts.some((row) => row.id === checked.value.id)) {
+  if (checked.value.id && !artifacts.some((row) => row.id === checked.value.id)) {
     return { ok: false, reason: "record_not_found", detail: { constraint: "id は Artifact の一覧（op: list）の id。省くと新しく作る", id: checked.value.id } };
   }
-  ops.push({ kind: "artifact_save", ...checked.value });
+  // source が同じ Artifact があれば、それを書き直す。
+  const existing = checked.value.id ?? (checked.value.source ? artifacts.find((row) => row.source === checked.value.source)?.id : undefined);
+  const newId = existing ? undefined : `art-${crypto.randomUUID().slice(0, 8)}`;
+  ops.push({ kind: "artifact_save", ...checked.value, ...(newId ? { newId } : {}) });
   return {
     ok: true,
     accepted: true,
+    id: existing ?? newId,
     title: checked.value.title,
     note: "この返答のあとで Artifact に保存する。共有リンクは利用者が画面で作る（期限付き）。チャットからは作れない"
   };
