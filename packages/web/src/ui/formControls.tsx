@@ -133,6 +133,7 @@ export function FormFieldControl(props: {
             type="button"
             className="min-h-11 min-w-11"
             aria-label={`${field.label}を減らす`}
+            title={`${field.label}を減らす`}
             disabled={props.disabled || n <= min}
             onClick={() => props.onChange(Math.max(min, n - step))}
           >
@@ -148,6 +149,7 @@ export function FormFieldControl(props: {
             type="button"
             className="min-h-11 min-w-11"
             aria-label={`${field.label}を増やす`}
+            title={`${field.label}を増やす`}
             disabled={props.disabled || n >= max}
             onClick={() => props.onChange(Math.min(max, n + step))}
           >
@@ -219,39 +221,45 @@ export function FormFieldControl(props: {
 
   if (field.type === "sensitive") {
     return (
-      <SensitiveInput
-        size="base"
-        label={field.label}
-        value={typeof props.value === "string" ? props.value : ""}
-        disabled={props.disabled}
-        required={field.required}
-        onValueChange={(v) => props.onChange(v)}
-      />
+      <div data-name-tip>
+        <SensitiveInput
+          size="base"
+          label={field.label}
+          value={typeof props.value === "string" ? props.value : ""}
+          disabled={props.disabled}
+          required={field.required}
+          onValueChange={(v) => props.onChange(v)}
+        />
+      </div>
     );
   }
 
   if (field.type === "tags") {
     const tags = Array.isArray(props.value) ? props.value : [];
     return (
-      <TagInput
-        label={field.label}
-        value={tags}
-        disabled={props.disabled}
-        required={field.required}
-        onValueChange={(v) => props.onChange(v)}
-      />
+      <div data-name-tip>
+        <TagInput
+          label={field.label}
+          labels={{ removeValue: (value) => `${value}を外す` }}
+          value={tags}
+          disabled={props.disabled}
+          required={field.required}
+          onValueChange={(v) => props.onChange(v)}
+        />
+      </div>
     );
   }
 
   if (field.type === "date") {
     const selected = parseIsoDate(props.value);
     return (
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1" data-name-tip>
         <Text size="sm" as="span">
           {field.label}
         </Text>
         <DatePicker
           mode="single"
+          labels={{ labelPrevious: () => "前の月", labelNext: () => "次の月" }}
           selected={selected}
           disabled={props.disabled}
           onChange={(d) => props.onChange(toIsoDate(d))}

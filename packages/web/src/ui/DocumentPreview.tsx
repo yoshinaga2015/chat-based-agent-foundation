@@ -88,7 +88,7 @@ export function DocumentPreviewDialog(props: {
             <Dialog.Close
               aria-label="閉じる"
               render={(closeProps) => (
-                <Button {...closeProps} type="button" size="sm" variant="secondary" shape="square" aria-label="閉じる">
+                <Button {...closeProps} type="button" size="sm" variant="secondary" shape="square" aria-label="閉じる" title="閉じる">
                   <XIcon size={16} aria-hidden />
                 </Button>
               )}

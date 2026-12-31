@@ -238,7 +238,7 @@ function BotDetail(props: {
   return (
     <section aria-labelledby="bot-title" className="flex min-w-0 flex-1 flex-col gap-6 p-0.5 sm:min-h-0 sm:overflow-y-auto">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" shape="square" variant="ghost" type="button" aria-label="一覧へ戻る" className="sm:hidden" onClick={props.onBack}>
+        <Button size="sm" shape="square" variant="ghost" type="button" aria-label="一覧へ戻る" title="一覧へ戻る" className="sm:hidden" onClick={props.onBack}>
           <ArrowLeftIcon size={16} aria-hidden />
         </Button>
         <Text variant="heading" as="h2" id="bot-title" DANGEROUS_className="min-w-0 truncate">{bot.config.name}</Text>
@@ -266,7 +266,7 @@ function BotDetail(props: {
           </>
         )}
         <DropdownMenu>
-          <DropdownMenu.Trigger render={<Button size="sm" shape="square" variant="ghost" type="button" aria-label="ほかの操作"><DotsThreeIcon size={16} aria-hidden /></Button>} />
+          <DropdownMenu.Trigger render={<Button size="sm" shape="square" variant="ghost" type="button" aria-label="ほかの操作" title="ほかの操作"><DotsThreeIcon size={16} aria-hidden /></Button>} />
           <DropdownMenu.Content>
             <DropdownMenu.Item icon={PencilSimpleIcon} onClick={props.onEdit}>設定を変える</DropdownMenu.Item>
             <DropdownMenu.Item
@@ -353,11 +353,14 @@ function Charter(props: { bot: BotView; stopped: boolean; capabilities: BotsView
 }
 
 function TaskMark(props: { state: BotTaskState }) {
-  const className = "mt-0.5 shrink-0 text-kumo-subtle";
-  if (props.state === "done") return <CheckCircleIcon size={16} weight="fill" className={className} aria-hidden />;
-  if (props.state === "doing") return <CircleDashedIcon size={16} className="mt-0.5 shrink-0" aria-hidden />;
-  if (props.state === "dropped") return <MinusCircleIcon size={16} className={className} aria-hidden />;
-  return <CircleIcon size={16} className={className} aria-hidden />;
+  return (
+    <span className={`mt-0.5 shrink-0 ${props.state === "doing" ? "" : "text-kumo-subtle"}`} title={TASK_STATE_LABEL[props.state]} aria-hidden>
+      {props.state === "done" ? <CheckCircleIcon size={16} weight="fill" />
+        : props.state === "doing" ? <CircleDashedIcon size={16} />
+          : props.state === "dropped" ? <MinusCircleIcon size={16} />
+            : <CircleIcon size={16} />}
+    </span>
+  );
 }
 
 function RunRow(props: { run: BotRunView }) {

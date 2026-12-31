@@ -5,9 +5,10 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node scripts/check-boundary.mjs && node --test scripts/lint-ja.test.mjs && pnpm -r --if-present test",
+    "test": "node scripts/check-boundary.mjs && node scripts/check-icon-titles.mjs && node --test scripts/lint-ja.test.mjs && pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
     "check:boundary": "node scripts/check-boundary.mjs",
+    "check:icon-titles": "node scripts/check-icon-titles.mjs",
     "lint:ja": "node scripts/lint-ja.mjs",
     "lint:ja:changed": "node scripts/lint-ja.mjs --changed",
     "lint:ja:fix": "node scripts/lint-ja.mjs --fix",

@@ -132,6 +132,7 @@ function PickThumb(props: {
       type="button"
       className="shrink-0 rounded-md focus-visible:ring focus-visible:ring-kumo-interact"
       aria-label="画像を拡大"
+      title="画像を拡大"
       onClick={() => props.onOpenGallery?.(0)}
     >
       {tile}
@@ -157,6 +158,7 @@ function PickStrip(props: {
             type="button"
             className="block overflow-hidden rounded-md ring ring-kumo-line focus-visible:ring focus-visible:ring-kumo-interact"
             aria-label={img.alt?.trim() || `画像 ${index + 1}を拡大`}
+            title={img.alt?.trim() || `画像 ${index + 1}を拡大`}
             onClick={() => props.onOpenGallery(index)}
           >
             <MediaTile
@@ -173,6 +175,7 @@ function PickStrip(props: {
             type="button"
             className="flex h-16 w-16 items-center justify-center rounded-md bg-kumo-tint text-sm text-kumo-subtle ring ring-kumo-line focus-visible:ring focus-visible:ring-kumo-interact"
             aria-label={`ほか${extra}枚を見る`}
+            title={`ほか${extra}枚を見る`}
             onClick={() => props.onOpenGallery(MEDIA_INLINE_MAX)}
           >
             +{extra}
@@ -504,6 +507,7 @@ export function FilePart(props: { part: Extract<UiPart, { kind: "file" }> }): Re
           href={part.href}
           download={part.name}
           aria-label={`${part.name}をダウンロード`}
+          title="ダウンロード"
           className="shrink-0 rounded-lg p-2 text-kumo-subtle transition-colors hover:bg-kumo-tint hover:text-kumo-default focus-visible:ring focus-visible:ring-kumo-interact focus-visible:outline-none"
         >
           <DownloadSimpleIcon size={18} aria-hidden />
