@@ -21,6 +21,9 @@ describe("parseRestoreState", () => {
       state: { pane: "settings", draft: "" }
     });
     expect(parseRestoreState(settings, 1_000)).toEqual({ pane: "settings", draft: "" });
+    for (const pane of ["artifacts", "bots"]) {
+      expect(parseRestoreState(JSON.stringify({ v: 1, savedAt: 1_000, state: { pane, draft: "" } }), 1_000)).toEqual({ pane, draft: "" });
+    }
   });
 
   it("期限切れは null", () => {
