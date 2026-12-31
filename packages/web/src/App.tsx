@@ -17,6 +17,7 @@ import {
   Switch,
   Tabs,
   Text,
+  Tooltip,
   useSidebar
 } from "@cloudflare/kumo";
 import {
@@ -1072,12 +1073,15 @@ function MobileSidebarOpen() {
 
 /** 幅の広い画面で、サイドバーを畳む。スマホのドロワーは上の閉じるボタンで閉じるので出さない。 */
 function DesktopSidebarToggle() {
-  const { isMobile } = useSidebar();
+  const { isMobile, open } = useSidebar();
   if (isMobile) return null;
   return (
-    <Sidebar.Trigger className="ml-auto group-data-[state=collapsed]/sidebar:ml-0" aria-label="サイドバー">
+    <Tooltip
+      content={open ? "サイドバーを閉じる" : "サイドバーを開く"}
+      render={<Sidebar.Trigger className="ml-auto group-data-[state=collapsed]/sidebar:ml-0" aria-label="サイドバー" />}
+    >
       <SidebarSimpleIcon size={16} aria-hidden />
-    </Sidebar.Trigger>
+    </Tooltip>
   );
 }
 
@@ -1096,6 +1100,7 @@ function SidebarSettings(props: { active: boolean; onOpen: () => void }) {
       variant={props.active ? "secondary" : "ghost"}
       type="button"
       aria-label="設定"
+      title="設定"
       aria-pressed={props.active}
       className="shrink-0"
       onClick={() => {
@@ -1129,6 +1134,7 @@ function SidebarPaneButtons(props: {
 }) {
   const closeDrawer = useCloseMobileDrawer();
   const WorkspaceIcon = props.workspaceIcon;
+  const botLabel = props.botReviews > 0 ? `Bot（確認待ち ${props.botReviews}件）` : "Bot";
   function openPane(next: Pane) {
     props.onPane(next);
     closeDrawer();
@@ -1141,6 +1147,7 @@ function SidebarPaneButtons(props: {
         variant={props.pane === "kanban" ? "secondary" : "ghost"}
         type="button"
         aria-label="カンバン"
+        title="カンバン"
         aria-pressed={props.pane === "kanban"}
         onClick={() => openPane("kanban")}
       >
@@ -1153,6 +1160,7 @@ function SidebarPaneButtons(props: {
           variant={props.pane === "workspace" ? "secondary" : "ghost"}
           type="button"
           aria-label={props.workspaceLabel}
+          title={props.workspaceLabel}
           aria-pressed={props.pane === "workspace"}
           onClick={() => openPane("workspace")}
         >
@@ -1166,6 +1174,7 @@ function SidebarPaneButtons(props: {
           variant={props.pane === "documents" ? "secondary" : "ghost"}
           type="button"
           aria-label="書類"
+          title="書類"
           aria-pressed={props.pane === "documents"}
           onClick={() => openPane("documents")}
         >
@@ -1178,6 +1187,7 @@ function SidebarPaneButtons(props: {
         variant={props.pane === "artifacts" ? "secondary" : "ghost"}
         type="button"
         aria-label="Artifact"
+        title="Artifact"
         aria-pressed={props.pane === "artifacts"}
         onClick={() => openPane("artifacts")}
       >
@@ -1188,7 +1198,8 @@ function SidebarPaneButtons(props: {
         shape="square"
         variant={props.pane === "bots" ? "secondary" : "ghost"}
         type="button"
-        aria-label={props.botReviews > 0 ? `Bot（確認待ち ${props.botReviews}件）` : "Bot"}
+        aria-label={botLabel}
+        title={botLabel}
         aria-pressed={props.pane === "bots"}
         onClick={() => openPane("bots")}
       >
@@ -1201,14 +1212,19 @@ function SidebarPaneButtons(props: {
   );
 }
 
+/** 表示に使う修飾キー。 */
+function shortcutMod(): string {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+}
+
 /** キーボードの操作の一覧。指で触る端末ではキーを押せないので出さない。 */
 function ShortcutHelp() {
-  const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  const mod = shortcutMod();
   return (
     <Popover.Root>
       <Popover.Trigger
         render={
-          <Button size="sm" shape="square" variant="ghost" type="button" aria-label="ヘルプ" className="shrink-0 pointer-coarse:hidden">
+          <Button size="sm" shape="square" variant="ghost" type="button" aria-label="ヘルプ" title="ヘルプ" className="shrink-0 pointer-coarse:hidden">
             <QuestionIcon size={16} aria-hidden />
           </Button>
         }
@@ -1304,7 +1320,7 @@ function SidebarThreadList(props: {
           type="button"
           aria-label="新しい会話"
           aria-keyshortcuts="Meta+Shift+O Control+Shift+O Meta+N Control+N"
-          title="⌘⇧O"
+          title={`新しい会話（${shortcutMod()}⇧O）`}
           onClick={() => {
             closeDrawer();
             props.onCreateThread();
@@ -1343,25 +1359,21 @@ function SidebarThreadList(props: {
                   {thread.title}
                 </span>
                 {running.has(thread.id) ? null : thread.awaiting === "handoff" ? (
-                  <BrowserIcon
-                    size={14}
-                    className="shrink-0 text-kumo-warning"
-                    role="img"
-                    aria-label="ブラウザ使用中"
-                  />
+                  <span className="flex shrink-0 text-kumo-warning" role="img" aria-label="ブラウザ使用中" title="ブラウザ使用中">
+                    <BrowserIcon size={14} aria-hidden />
+                  </span>
                 ) : thread.awaiting === "approval" ? (
                   <span
                     className="size-1.5 shrink-0 rounded-full bg-kumo-warning"
                     role="img"
                     aria-label="承認待ち"
+                    title="承認待ち"
                   />
                 ) : null}
                 {running.has(thread.id) ? (
-                  <Loader
-                    size="sm"
-                    className="shrink-0 text-kumo-subtle"
-                    aria-label="応答中"
-                  />
+                  <span className="flex shrink-0 text-kumo-subtle" title="応答中">
+                    <Loader size="sm" aria-label="応答中" />
+                  </span>
                 ) : null}
               </Sidebar.MenuButton>
             )}
@@ -1526,6 +1538,7 @@ function ChatPane(props: {
   const [tokenCapHidden, setTokenCapHidden] = useState(false);
   const speaking = props.runs.some((run) => run.speaking);
   const runningCount = props.runs.filter((run) => run.speaking).length;
+  const stopLabel = runningCount > 1 ? "この会話の返答をすべて止める" : "停止";
   useEffect(() => {
     if (!props.tokenCapReached) setTokenCapHidden(false);
   }, [props.tokenCapReached]);
@@ -1723,6 +1736,7 @@ function ChatPane(props: {
             variant="secondary"
             type="button"
             aria-label="資料を添付"
+            title="資料を添付"
             className="self-center"
             onClick={() => fileRef.current?.click()}
           >
@@ -1752,7 +1766,8 @@ function ChatPane(props: {
               shape="circle"
               variant="secondary"
               type="button"
-              aria-label={runningCount > 1 ? "この会話の返答をすべて止める" : "停止"}
+              aria-label={stopLabel}
+              title={stopLabel}
               className="self-center"
               onClick={() => props.onStop()}
             >
@@ -1766,6 +1781,7 @@ function ChatPane(props: {
             variant="primary"
             type="button"
             aria-label="送る"
+            title="送る"
             className="self-center"
             disabled={!props.draft.trim() && props.attachments.length === 0 && props.skillPick === null}
             onClick={props.onSend}
@@ -1886,6 +1902,7 @@ function KanbanPane(props: {
                   variant="ghost"
                   type="button"
                   aria-label={`${state}に追加`}
+                  title={`${state}に追加`}
                   onClick={() => {
                     setAddingState(state);
                     setTitle("");
@@ -1934,6 +1951,7 @@ function KanbanPane(props: {
                     <AiTrail count={cardTouched.get(card.id)} />
                     <span
                       className="mt-0.5 shrink-0 cursor-grab text-kumo-subtle active:cursor-grabbing"
+                      title="ドラッグして移動"
                       aria-hidden
                     >
                       <DotsSixVerticalIcon size={16} />
@@ -3304,6 +3322,7 @@ function AbilityFormDialog(props: {
                 variant="secondary"
                 shape="square"
                 aria-label="閉じる"
+                title="閉じる"
               >
                 <XIcon size={16} aria-hidden />
               </Button>
@@ -4181,6 +4200,7 @@ function SkillPicker(props: {
           variant="ghost"
           type="button"
           aria-label={`スキル「${props.pick}」を外す`}
+          title={`スキル「${props.pick}」を外す`}
           onClick={() => props.onPick(null)}
         >
           <XIcon size={12} aria-hidden />

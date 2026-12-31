@@ -223,6 +223,7 @@ export function MapSnipPart(props: {
           shape="square"
           type="button"
           aria-label="全体表示"
+          title="全体表示"
           onClick={() => {
             window.dispatchEvent(new CustomEvent("fudo-map-fit", { detail: mapInstanceId }));
           }}
@@ -236,6 +237,7 @@ export function MapSnipPart(props: {
             shape="square"
             type="button"
             aria-label="地図を拡大"
+            title="地図を拡大"
             onClick={expand}
           >
             <ArrowsOutIcon size={16} aria-hidden />
@@ -311,6 +313,7 @@ function MapExpandDialog(props: {
                 variant="secondary"
                 shape="square"
                 aria-label="閉じる"
+                title="閉じる"
               >
                 <XIcon size={16} aria-hidden />
               </Button>
@@ -381,6 +384,7 @@ function PlaceDetailOverlay(props: {
             shape="square"
             type="button"
             aria-label="詳細を閉じる"
+            title="詳細を閉じる"
             onClick={props.onClose}
           >
             <XIcon size={14} aria-hidden />
@@ -493,10 +497,11 @@ function LeafletMap(props: {
         shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png"
       });
       const map = L.map(ref.current, {
-        zoomControl: true,
+        zoomControl: false,
         attributionControl: true,
         scrollWheelZoom: true
       });
+      L.control.zoom({ zoomInTitle: "拡大", zoomOutTitle: "縮小" }).addTo(map);
       mapRef.current = map as never;
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
         attribution: "&copy; OpenStreetMap"

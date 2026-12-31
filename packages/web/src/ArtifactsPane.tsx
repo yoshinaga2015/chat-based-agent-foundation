@@ -71,7 +71,7 @@ export function ArtifactsPane(props: {
           {current ? (
             <section aria-labelledby="artifact-title" className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" shape="square" variant="ghost" type="button" aria-label="一覧へ戻る" className="sm:hidden" onClick={() => setSelected(null)}>
+                <Button size="sm" shape="square" variant="ghost" type="button" aria-label="一覧へ戻る" title="一覧へ戻る" className="sm:hidden" onClick={() => setSelected(null)}>
                   <ArrowLeftIcon size={16} aria-hidden />
                 </Button>
                 <Text variant="heading" as="h2" id="artifact-title" DANGEROUS_className="min-w-0 flex-1 truncate">{current.title}</Text>
@@ -89,6 +89,7 @@ export function ArtifactsPane(props: {
                   variant="ghost"
                   type="button"
                   aria-label={`「${current.title}」を消す`}
+                  title="消す"
                   onClick={() => {
                     if (!window.confirm(`「${current.title}」を消します。共有リンクも開けなくなります。`)) return;
                     void postJson("/api/artifact/delete", { id: current.id }).then((view) => {

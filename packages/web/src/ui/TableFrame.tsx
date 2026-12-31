@@ -92,6 +92,7 @@ export function TableFrame(props: {
             shape="square"
             icon={copied ? CheckIcon : CopyIcon}
             aria-label={copied ? "コピーした" : "表をコピー"}
+            title={copied ? "コピーした" : "表をコピー"}
             onClick={() => {
               const target = table();
               if (!target) return;
@@ -109,6 +110,7 @@ export function TableFrame(props: {
             shape="square"
             icon={DownloadSimpleIcon}
             aria-label="Markdown で保存"
+            title="Markdown で保存"
             onClick={() => {
               const target = table();
               if (target) downloadMarkdown(target, fileName(props.title));

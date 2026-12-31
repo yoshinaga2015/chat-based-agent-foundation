@@ -23,6 +23,7 @@ export function DismissibleNoticeBanner(props: {
           type="button"
           icon={<XIcon />}
           aria-label="閉じる"
+          title="閉じる"
           onClick={props.onDismiss}
         />
       }

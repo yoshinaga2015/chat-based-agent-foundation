@@ -71,6 +71,7 @@ export function ImageGalleryDialog(props: {
                 variant="secondary"
                 shape="square"
                 aria-label="閉じる"
+                title="閉じる"
               >
                 <XIcon size={16} aria-hidden />
               </Button>
@@ -92,6 +93,7 @@ export function ImageGalleryDialog(props: {
               variant="secondary"
               shape="square"
               aria-label="前の画像"
+              title="前の画像"
               onClick={() => setIndex((current) => (current - 1 + total) % total)}
             >
               <CaretLeftIcon size={16} aria-hidden />
@@ -105,6 +107,7 @@ export function ImageGalleryDialog(props: {
                       imageIndex === index ? "ring-kumo-interact" : "ring-kumo-line"
                     }`}
                     aria-label={image.alt?.trim() || `画像 ${imageIndex + 1}`}
+                    title={image.alt?.trim() || `画像 ${imageIndex + 1}`}
                     aria-current={imageIndex === index ? "true" : undefined}
                     onClick={() => setIndex(imageIndex)}
                   >
@@ -124,6 +127,7 @@ export function ImageGalleryDialog(props: {
               variant="secondary"
               shape="square"
               aria-label="次の画像"
+              title="次の画像"
               onClick={() => setIndex((current) => (current + 1) % total)}
             >
               <CaretRightIcon size={16} aria-hidden />

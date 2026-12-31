@@ -222,6 +222,7 @@ export function ChatMarkdown({ text }: { text: string }): ReactNode {
             role="button"
             tabIndex={0}
             aria-label={label}
+            title={label}
             onClick={(event) => openImage(event, src)}
             onKeyDown={(event) => {
               if (event.key !== "Enter" && event.key !== " ") return;

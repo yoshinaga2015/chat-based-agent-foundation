@@ -417,6 +417,7 @@ export function DashboardPart(props: {
                     draggable
                     aria-grabbed={isSource}
                     aria-label={`${label}を並べ替え`}
+                    title="ドラッグして並べ替え"
                     onDragStart={(event) => {
                       event.dataTransfer.setData(DASH_WIDGET_DRAG, widget.id);
                       event.dataTransfer.setData("text/plain", widget.id);
@@ -457,6 +458,7 @@ export function DashboardPart(props: {
                       variant="ghost"
                       type="button"
                       aria-label={`${label}を上へ`}
+                      title="上へ"
                       disabled={activePrefs.order.indexOf(widget.id) <= 0}
                       onClick={() =>
                         commit({
@@ -472,6 +474,7 @@ export function DashboardPart(props: {
                       variant="ghost"
                       type="button"
                       aria-label={`${label}を下へ`}
+                      title="下へ"
                       disabled={activePrefs.order.indexOf(widget.id) >= activePrefs.order.length - 1}
                       onClick={() =>
                         commit({
@@ -487,6 +490,7 @@ export function DashboardPart(props: {
                       variant="ghost"
                       type="button"
                       aria-label={widget.span === 2 ? `${label}を半幅に` : `${label}を全幅に`}
+                      title={widget.span === 2 ? "半幅に" : "全幅に"}
                       onClick={() =>
                         commit({
                           ...activePrefs,
@@ -508,6 +512,7 @@ export function DashboardPart(props: {
                       variant="ghost"
                       type="button"
                       aria-label={`${label}を隠す`}
+                      title="隠す"
                       onClick={() =>
                         commit({
                           ...activePrefs,
@@ -823,6 +828,7 @@ export function DraftPreviewPart(props: {
             shape="square"
             icon={copied ? CheckIcon : CopyIcon}
             aria-label={copied ? "コピーした" : "本文をコピー"}
+            title={copied ? "コピーした" : "本文をコピー"}
             disabled={props.disabled}
             onClick={() => {
               void copyDraftBody(props.part.body).then((ok) => {
