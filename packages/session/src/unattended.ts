@@ -14,7 +14,7 @@ import {
   type Workflow,
   type WorkflowRun
 } from "agent";
-import { draftSpeak, withClockDesk, type Session, type SpeakAdapters, type SpeakQuota, type Thread, type ThreadLine } from "./session";
+import { draftSpeak, withClockDesk, type Session, type SpeakAdapters, type Thread, type ThreadLine } from "./session";
 
 export interface ClockRun {
   workflowId: string;
@@ -32,7 +32,6 @@ export interface ClockDeps {
   /** UNATTENDED_MODEL を呼ぶ対話。null なら無人のターンは回さず、失敗として記録する。 */
   complete: ChatComplete | null;
   env: Readonly<Record<string, string | undefined>>;
-  quota?: SpeakQuota;
   adapters?: SpeakAdapters;
 }
 
@@ -74,7 +73,8 @@ export async function runClock(
       now,
       deps.complete,
       [],
-      { ...deps.quota, unattendedBudgetYen: remaining },
+      // 無人の回は円の上限だけで止める。利用者の会話のトークンの上限とは分ける（どちらかが使い切っても、もう一方を止めない）。
+      { tokensToday: 0, tokenCap: null, unattendedBudgetYen: remaining },
       deps.adapters ?? {}
     );
     tokensUsed += drafted.tokensUsed;
