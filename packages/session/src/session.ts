@@ -79,6 +79,10 @@ import {
   type SpeakAttachment,
   type SessionOp,
   deskAllowSend,
+  spentDayYen,
+  spentMonthYen,
+  unattendedCaps,
+  type UnattendedCost,
   type ToolProgress,
   type UiPart
 } from "agent";
@@ -726,6 +730,7 @@ async function draftSpeakMounted(
         : {
             threads: withFiles.threads.map((thread) => ({ id: thread.id, title: thread.title, model: thread.model ?? null, active: thread.id === withFiles.activeThreadId })),
             mailSending: withFiles.desk.sendEnabled,
+            ...withCost(unattendedCostOf(withFiles.desk, now)),
             artifacts: withFiles.desk.artifacts.map((row) => ({ id: row.id, title: row.title, ...(row.source ? { source: row.source } : {}) }))
           }),
       onTool: (event) => {
@@ -1317,6 +1322,27 @@ export async function probeMcpServer(
   };
 }
 
+/**
+ * 無人の回の費用の上限と、日本時間の今日と今月に使った額。
+ * 配備の設定が数でないときは無し。無人の回はそのとき止まるが、画面と会話まで止めない。
+ */
+function unattendedCostOf(desk: Desk, now: number): UnattendedCost | undefined {
+  try {
+    return {
+      caps: unattendedCaps(process.env, desk.unattendedCaps),
+      dayYen: spentDayYen(desk.unattendedSpend, now),
+      monthYen: spentMonthYen(desk.unattendedSpend, now)
+    };
+  } catch (error) {
+    console.error("[fudo] unattended caps", error instanceof Error ? error.message : "invalid");
+    return undefined;
+  }
+}
+
+function withCost(cost: UnattendedCost | undefined): { unattendedCost?: UnattendedCost } {
+  return cost ? { unattendedCost: cost } : {};
+}
+
 export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
   const session = settleDeskHitl(raw, Date.now());
   const snap = snapshot(session.desk) as {
@@ -1365,6 +1391,7 @@ export function viewOf(raw: Session, usage: ViewUsage = {}): unknown {
     localOnly: true,
     home: false,
     sendEnabled: session.desk.sendEnabled,
+    ...withCost(unattendedCostOf(session.desk, Date.now())),
     ...viewNotices(session.desk),
     tokensToday,
     tokenCap,

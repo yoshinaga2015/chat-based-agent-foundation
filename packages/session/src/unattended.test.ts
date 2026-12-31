@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { UNATTENDED_MODEL, type ChatComplete, type Workflow } from "agent";
 import { createSession, createThread, mergeSpeakCommit, type Session } from "./session";
+import { dialogueFromSession, dumpSession, loadSession } from "./blob";
 import { clockReportMail, markRunMail, runClock } from "./unattended";
 
 const now = Date.parse("2026-11-28T03:00:00Z");
@@ -21,6 +22,45 @@ function withFlow(workflow: Workflow): Session {
   const session = createThread(createSession(), now - HOUR);
   return { ...session, desk: { ...session.desk, workflows: [workflow] } };
 }
+
+function withSpend(session: Session, unattendedSpend: Record<string, number>): Session {
+  return { ...session, desk: { ...session.desk, unattendedSpend } };
+}
+
+describe("無人の回の費用", () => {
+  const complete: ChatComplete = async ({ messages }) =>
+    String(messages[0]?.content).includes("報告メール用の要約")
+      ? { content: "要約", toolCalls: [], tokens: 1, usage: { input: 100_000, output: 0 } }
+      : { content: "済み", toolCalls: [], tokens: 1, usage: { input: 200_000, output: 0 } };
+
+  it("使った額（要約を含む）を日ごとに積み、定期実行を消しても残る", async () => {
+    const out = await runClock(withFlow(flow()), now, { complete, env: {} });
+    expect(out.session.desk.unattendedSpend["2026-11-28"]).toBeCloseTo(4.5, 6);
+    expect(out.session.desk.workflows[0]!.runs?.[0]?.yen).toBeCloseTo(4.5, 6);
+    const deleted = { ...out.session, desk: { ...out.session.desk, workflows: [] } };
+    expect(loadSession(dumpSession(deleted)).desk.unattendedSpend["2026-11-28"]).toBeCloseTo(4.5, 6);
+    expect(dialogueFromSession(deleted).unattendedSpend).toBeDefined();
+  });
+
+  it("画面で決めた上限で止める", async () => {
+    const start = withSpend(withFlow(flow()), { "2026-11-27": 4 });
+    const capped = { ...start, desk: { ...start.desk, unattendedCaps: { perRunYen: 1, perDayYen: 2, perMonthYen: 4 } } };
+    const out = await runClock(capped, now, { complete, env: {} });
+    expect(out.runs[0]?.stopped).toBe("no_budget");
+    expect(loadSession(dumpSession(capped)).desk.unattendedCaps).toEqual({ perRunYen: 1, perDayYen: 2, perMonthYen: 4 });
+  });
+
+  it("日ごとの記録がない古い保存は、定期実行の記録から作る", () => {
+    const blob = dumpSession(withFlow(flow({ runs: [{ at: now, yen: 3 }, { at: now - 24 * HOUR, yen: 2 }] })));
+    delete blob.unattendedSpend;
+    expect(loadSession(blob).desk.unattendedSpend).toEqual({ "2026-11-28": 3, "2026-11-27": 2 });
+  });
+
+  it("壊れた上限は読み捨てて、既定に戻す", () => {
+    const blob = { ...dumpSession(withFlow(flow())), unattendedCaps: { perRunYen: 99, perDayYen: 1, perMonthYen: 1 } };
+    expect(loadSession(blob).desk.unattendedCaps).toBeNull();
+  });
+});
 
 describe("runClock", () => {
   it("ワークフローのスレッドで無人のターンを回し、費用を記録して表示中のスレッドを保つ", async () => {
@@ -62,8 +102,7 @@ describe("runClock", () => {
       calls += 1;
       return { content: "x", toolCalls: [], tokens: 1 };
     };
-    const spent = flow({ runs: [{ at: now - 2 * HOUR, yen: 20 }] });
-    const out = await runClock(withFlow(spent), now, { complete, env: {} });
+    const out = await runClock(withSpend(withFlow(flow()), { "2026-11-28": 20 }), now, { complete, env: {} });
     expect(calls).toBe(0);
     expect(out.runs[0]?.stopped).toBe("no_budget");
     const thread = out.session.threads.find((item) => item.id === out.runs[0]?.threadId);

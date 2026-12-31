@@ -1,5 +1,5 @@
 import { isArtifactHref, type SpeakPageImage } from "agent";
-import type { ProductView } from "./types";
+import type { ProductView, UnattendedCaps } from "./types";
 import { BUILD_HEADER, BUILD_ID, STALE_BUILD_STATUS } from "./build-id";
 import { base64Of, renderPdfPages } from "./pdfPages";
 import { handleStaleBuildResponse } from "./stale-build";
@@ -86,6 +86,10 @@ export async function postMail(
     };
   }
   return { ok: true, view: result };
+}
+
+export async function postUnattendedCaps(caps: UnattendedCaps): Promise<{ ok: true; view: ProductView } | { ok: false; reason: string }> {
+  return postChecked("/api/unattended-caps", caps);
 }
 
 async function postChecked(

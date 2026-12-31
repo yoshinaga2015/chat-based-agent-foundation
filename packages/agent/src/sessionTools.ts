@@ -4,6 +4,7 @@
  * （返答は頼まれた会話に残り、そのあとで新しい会話へ移ったり名前が変わったりする）。
  */
 import { CHAT_MODEL_CHOICES, isSelectableChatModel } from "./config";
+import type { UnattendedCost } from "./pricing";
 
 export interface ThreadBrief {
   id: string;
@@ -89,12 +90,20 @@ export function setMailSendingTool(input: { mailSending?: boolean }, ops: Sessio
 }
 
 /** 画面状態に載せる行。 */
-export function sessionBriefLines(input: { threads?: readonly ThreadBrief[]; mailSending?: boolean }): string[] {
+export function sessionBriefLines(input: { threads?: readonly ThreadBrief[]; mailSending?: boolean; unattendedCost?: UnattendedCost }): string[] {
   const lines: string[] = [];
   if (input.threads) {
     const rows = input.threads.map((thread) => `${thread.id}「${thread.title}」${thread.active ? "（今の会話）" : ""}`);
     lines.push(`会話: ${rows.length > 0 ? rows.join("、") : "なし"}`);
   }
   if (input.mailSending !== undefined) lines.push(`メール送信: ${input.mailSending ? "有効" : "停止中"}`);
+  if (input.unattendedCost) {
+    const { caps, dayYen, monthYen } = input.unattendedCost;
+    lines.push(`自動実行の費用: 今日 ${roundYen(dayYen)}円（上限${caps.perDayYen}円）、今月 ${roundYen(monthYen)}円（上限${caps.perMonthYen}円）。上限は利用者が設定の画面で変える`);
+  }
   return lines;
+}
+
+function roundYen(yen: number): number {
+  return Math.round(yen * 10) / 10;
 }

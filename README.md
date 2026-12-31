@@ -70,7 +70,7 @@ pnpm --filter web dev
 | `FUDO_ENABLE_CONTAINERS=1` と `ANTHROPIC_API_KEY` | Claude Code（`run_agent`）。Workers Paid の Containers が要る |
 | `GITHUB_APP_ID` `GITHUB_APP_INSTALLATION_ID` `GITHUB_APP_PRIVATE_KEY` `FUDO_AGENT_REPOS` | リポジトリへの PR。Containers と一緒に置く |
 | `FUDO_DAILY_TOKEN_CAP` | 1日に使うトークンの上限を決めるとき。空なら上限なし |
-| `FUDO_UNATTENDED_YEN_PER_RUN` `FUDO_UNATTENDED_YEN_PER_DAY` `FUDO_UNATTENDED_YEN_PER_MONTH` | 定期実行（人がいない回）の費用の上限を変えるとき。空なら1回10円、1日20円、1か月300円 |
+| `FUDO_UNATTENDED_YEN_PER_RUN` `FUDO_UNATTENDED_YEN_PER_DAY` `FUDO_UNATTENDED_YEN_PER_MONTH` | 定期実行（人がいない回）の費用の上限を変えるとき。空なら1回10円、1日20円、1か月300円。設定の画面で決めた上限があれば、そちらを使う |
 | `FUDO_SERVICE_CLIENT_IDS` | 手元の PC の定期実行などから、Access のサービストークンで入口を呼ばせるとき。Access の3つと一緒に置く |
 | `FUDO_GMAIL_CLIENT_ID` `FUDO_GMAIL_CLIENT_SECRET` `FUDO_GMAIL_REFRESH_TOKEN` | 画面からメールを送るとき（Gmail） |
 | `FUDO_ALLOWED_ORIGINS` | 画面を別のオリジンから開くとき |

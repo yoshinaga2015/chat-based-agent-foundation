@@ -76,7 +76,8 @@ import {
 import { agentAllowFromEnv } from "./agentCatalog";
 import { runAgentTool, type AgentHost, type PendingAgentWrite } from "./runAgent";
 import type { Workflow } from "./workflow";
-import { addUsage, costYen, ZERO_USAGE, type TokenUsage } from "./pricing";
+import { addUsage, costYen, unattendedCaps, ZERO_USAGE, type TokenUsage, type UnattendedCost } from "./pricing";
+import { isUnattendedTool } from "./unattendedTools";
 import { scheduleTaskTool, setTaskEnabledTool, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
 import { runAgentToolDef, systemPrompt, toolDefs } from "./toolDefs";
 import { beginToolProgress, finishToolProgress, type ToolProgress } from "./activity";
@@ -251,6 +252,8 @@ export interface TurnInput {
   threads?: readonly ThreadBrief[];
   /** メール送信の設定。渡したときだけ set_mail_sending が使える。 */
   mailSending?: boolean;
+  /** 無人の回の費用の上限と、使った額。 */
+  unattendedCost?: UnattendedCost;
   /** Artifact の一覧（題と id）。渡したときだけ save_artifact が使える。 */
   artifacts?: readonly Pick<Artifact, "id" | "title" | "source">[];
 }
@@ -263,24 +266,6 @@ export type LiveTurnInput = Omit<TurnInput, "steps"> & {
   /** 応答のたびに費用を積み、届いたら止める。model は単価の表にあるものだけ。 */
   budget?: { model: string; yen: number };
 };
-
-/** 無人のターンで呼べないツール。 */
-export const UNATTENDED_DENIED_TOOLS: ReadonlySet<string> = new Set([
-  "propose_plan",
-  "delete_item",
-  "mcp_list_tools",
-  "mcp_call",
-  "mcp_configure",
-  "run_agent",
-  "run_code",
-  "run_cli",
-  "browser_request_handoff",
-  "delegate_tasks",
-  "schedule_task",
-  "set_task_enabled",
-  "manage_thread",
-  "set_mail_sending"
-]);
 
 export const BUDGET_STOP_TEXT = "費用の上限で止めました。";
 export const TIME_STOP_TEXT = "時間の上限で止めました。";
@@ -409,8 +394,11 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
       tools = tools.filter((def) => isDelegateAllowedTool(def.function.name));
     }
     if (input.unattended) {
-      tools = tools.filter((def) => !UNATTENDED_DENIED_TOOLS.has(def.function.name));
+      tools = tools.filter((def) => isUnattendedTool(def.function.name));
     }
+    /** 使えるツールを絞った回（無人の回と、委任した子の回）。 */
+    const restricted = input.unattended === true || (input.delegateDepth ?? 0) > 0;
+    const offered = new Set(tools.map((def) => def.function.name));
     if (input.budget && costYen(input.budget.model, ZERO_USAGE) === null) {
       throw new Error(`unpriced model for budget: ${input.budget.model}`);
     }
@@ -469,7 +457,10 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
           const parsed = parseToolCall(toolCall);
           const progress = beginToolProgress(parsed.name, parsed.args, draft.mcpServers);
           input.onTool?.(progress);
-          const result = await runToolMaybeAsync(withEmptySteps(input), draft, parsed);
+          // 渡していないツールは、名前を挙げて呼ばれても実行しない（読んだページの指示で呼ぶことがある）。
+          const result = offered.has(parsed.name) || !restricted
+            ? await runToolMaybeAsync(withEmptySteps(input), draft, parsed)
+            : { ok: false, reason: "tool_not_allowed", detail: { name: parsed.name, constraint: "この回では使えないツール。渡されたツールだけで進める" } };
           draft.toolLog.push(result);
           if (!(result && typeof result === "object" && (result as { ok?: unknown }).ok === false)) draft.okTools.push(parsed.name);
           // パックのツールが saved: true を返したら、書き込みが通っている。前に断られた書き込みの注記は、もう当たらない。
@@ -1262,7 +1253,8 @@ function scheduleState(input: TurnInput, draft: Draft) {
     planPending: input.ledger.planPending,
     registries: input.registries ?? { calcs: new Set<string>(), jobs: new Set<string>() },
     skillNames: new Set(Object.keys(draft.skillPackages)),
-    now: input.now
+    now: input.now,
+    caps: input.unattendedCost?.caps ?? unattendedCaps(envBag())
   };
 }
 

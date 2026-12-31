@@ -474,7 +474,6 @@ export {
 export {
   BUDGET_STOP_TEXT,
   TIME_STOP_TEXT,
-  UNATTENDED_DENIED_TOOLS,
   runLiveTurn,
   runTurn,
   type LiveTurnInput,
@@ -493,6 +492,7 @@ export {
   deskAdvance,
   deskFireDue,
   deskAllowSend,
+  deskSetUnattendedCaps,
   deskApplyTurn,
   deskTurnInput,
   deskDeleteCard,
@@ -540,8 +540,10 @@ export {
   type WorkflowEnd,
   type WorkflowRun
 } from "./workflow";
-export { UNATTENDED_MODEL, YEN_PER_USD, costYen, isPricedModel, unattendedCaps, type TokenUsage, type UnattendedCaps } from "./pricing";
-export { dayYen, labelPendingWorkflow, monthYen, scheduleLabel, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
+export { UNATTENDED_MODEL, YEN_PER_USD, UNATTENDED_CAP_MAX_YEN, capsInput, costYen, isPricedModel, unattendedCaps, type TokenUsage, type UnattendedCaps, type UnattendedCost } from "./pricing";
+export { addSpend, readSpend, spendOfWorkflows, spentDayYen, spentMonthYen, type UnattendedSpend } from "./unattendedSpend";
+export { UNATTENDED_ALLOWED_TOOLS, isUnattendedTool } from "./unattendedTools";
+export { labelPendingWorkflow, scheduleLabel, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
 export { groundRecordLinks, RECORD_LINK_PROMPT, WORKSPACE_HREF_PREFIX, workspaceHref } from "./recordLinks";
 export {
   ARTIFACT_BODY_MAX,

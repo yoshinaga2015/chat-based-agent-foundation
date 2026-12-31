@@ -33,16 +33,43 @@ export function addUsage(left: TokenUsage, right: TokenUsage): TokenUsage {
 
 export const ZERO_USAGE: TokenUsage = { input: 0, output: 0 };
 
-/** 無人の実行の上限（円）。上げるのは配備の設定だけ。 */
+/** 無人の実行の上限（円）。持ち主が設定の画面で変える。モデルからは変えられない。 */
 export interface UnattendedCaps {
   perRunYen: number;
   perDayYen: number;
   perMonthYen: number;
 }
 
+/** 上限と、日本時間の今日と今月に使った額。 */
+export interface UnattendedCost {
+  caps: UnattendedCaps;
+  dayYen: number;
+  monthYen: number;
+}
+
 const DEFAULT_CAPS: UnattendedCaps = { perRunYen: 10, perDayYen: 20, perMonthYen: 300 };
 
-export function unattendedCaps(env: Readonly<Record<string, string | undefined>>): UnattendedCaps {
+/** 上限に入れられる最大の額。打ち間違いで大きな額にならないようにする。 */
+export const UNATTENDED_CAP_MAX_YEN = 100_000;
+
+/** 画面から来た上限を確かめる。1回は1日以下、1日は1か月以下。0 は無人の回を動かさない。 */
+export function capsInput(raw: unknown): { ok: true; caps: UnattendedCaps } | { ok: false; constraint: string } {
+  const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const caps = { perRunYen: record["perRunYen"], perDayYen: record["perDayYen"], perMonthYen: record["perMonthYen"] };
+  for (const value of Object.values(caps)) {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > UNATTENDED_CAP_MAX_YEN) {
+      return { ok: false, constraint: `0以上${UNATTENDED_CAP_MAX_YEN}以下の整数` };
+    }
+  }
+  const checked = caps as UnattendedCaps;
+  if (checked.perRunYen > checked.perDayYen) return { ok: false, constraint: "1回の上限は1日の上限以下" };
+  if (checked.perDayYen > checked.perMonthYen) return { ok: false, constraint: "1日の上限は1か月の上限以下" };
+  return { ok: true, caps: checked };
+}
+
+/** saved は持ち主が画面で決めた上限。無ければ配備の設定、それも無ければ既定。 */
+export function unattendedCaps(env: Readonly<Record<string, string | undefined>>, saved?: UnattendedCaps | null): UnattendedCaps {
+  if (saved) return saved;
   return {
     perRunYen: capOf(env["FUDO_UNATTENDED_YEN_PER_RUN"], DEFAULT_CAPS.perRunYen),
     perDayYen: capOf(env["FUDO_UNATTENDED_YEN_PER_DAY"], DEFAULT_CAPS.perDayYen),

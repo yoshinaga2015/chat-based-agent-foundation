@@ -1,12 +1,13 @@
 // 時計で期限の来た定期実行を回す。無人のターンはワークフローごとのスレッドで、費用の上限の内側だけで走る。
 import {
   UNATTENDED_MODEL,
+  addSpend,
   costYen,
-  dayYen,
   deskFireDue,
   domainPack,
-  monthYen,
   recordWorkflowRun,
+  spentDayYen,
+  spentMonthYen,
   unattendedCaps,
   type ChatComplete,
   type QueuedAgentTurn,
@@ -43,7 +44,7 @@ export async function runClock(
   const desk = domainPack().prepareClock?.(session.desk, now) ?? session.desk;
   const fired = deskFireDue(desk, now);
   let next = withClockDesk(session, fired.desk, now);
-  const caps = unattendedCaps(deps.env);
+  const caps = unattendedCaps(deps.env, next.desk.unattendedCaps);
   const runs: ClockRun[] = [];
   let tokensUsed = 0;
   for (const queued of fired.queued) {
@@ -53,13 +54,13 @@ export async function runClock(
     next = mounted.session;
     const remaining = Math.min(
       caps.perRunYen,
-      caps.perDayYen - dayYen(next.desk.workflows, now),
-      caps.perMonthYen - monthYen(next.desk.workflows, now)
+      caps.perDayYen - spentDayYen(next.desk.unattendedSpend, now),
+      caps.perMonthYen - spentMonthYen(next.desk.unattendedSpend, now)
     );
     if (remaining <= 0 || !deps.complete) {
       const stopped = deps.complete ? "no_budget" : "failed";
       const text = stopped === "no_budget"
-        ? `費用の上限に届いているため、この回は実行しませんでした（今日 ${yenText(dayYen(next.desk.workflows, now))}円／今月 ${yenText(monthYen(next.desk.workflows, now))}円）。`
+        ? `費用の上限に届いているため、この回は実行しませんでした（今日 ${yenText(spentDayYen(next.desk.unattendedSpend, now))}円／今月 ${yenText(spentMonthYen(next.desk.unattendedSpend, now))}円）。`
         : "対話モデルに接続できないため、この回は実行しませんでした。";
       next = recordRun(appendLine(next, mounted.threadId, text, now), workflow.id, mounted.threadId, { at: now, yen: 0, stopped });
       runs.push({ workflowId: workflow.id, threadId: mounted.threadId, at: now, yen: 0, stopped, reply: text });
@@ -88,7 +89,7 @@ export async function runClock(
     const reply = lines.at(-1)?.text ?? "";
     const summarized = stopped === "budget" || stopped === "failed" ? null : await summarizeRun(deps.complete, workflow, lines.slice(before), remaining - yen);
     if (summarized) {
-      next = withRunYen(next, workflow.id, now, yen + summarized.yen);
+      next = withSummaryYen(next, workflow.id, now, summarized.yen);
       tokensUsed += summarized.tokens;
     }
     runs.push({
@@ -146,13 +147,15 @@ async function summarizeRun(
   }
 }
 
-function withRunYen(session: Session, workflowId: string, at: number, yen: number): Session {
+/** 要約の費用を、その回の記録と日ごとの記録に足す。 */
+function withSummaryYen(session: Session, workflowId: string, at: number, yen: number): Session {
   return {
     ...session,
     desk: {
       ...session.desk,
+      unattendedSpend: addSpend(session.desk.unattendedSpend, at, yen),
       workflows: session.desk.workflows.map((item) =>
-        item.id === workflowId ? { ...item, runs: (item.runs ?? []).map((run) => (run.at === at ? { ...run, yen } : run)) } : item
+        item.id === workflowId ? { ...item, runs: (item.runs ?? []).map((run) => (run.at === at ? { ...run, yen: run.yen + yen } : run)) } : item
       )
     }
   };
@@ -171,7 +174,7 @@ export function clockReportMail(session: Session, run: ClockRun): { subject: str
   const workflow = session.desk.workflows.find((item) => item.id === run.workflowId);
   const name = workflow?.name ?? run.workflowId;
   const status = REPORT_STATUS[run.stopped ?? "done"];
-  const flows = session.desk.workflows;
+  const spend = session.desk.unattendedSpend;
   const next = workflow?.enabled && workflow.schedule ? `次の実行: ${jstText(workflow.schedule.nextFireAt)}` : "次の実行はありません。";
   return {
     subject: `【fudo】${name}：${status}`,
@@ -181,7 +184,7 @@ export function clockReportMail(session: Session, run: ClockRun): { subject: str
       ...(run.summary ? ["調査の要約", run.summary, "", "最後の返答"] : []),
       run.reply,
       "",
-      `費用: ${yenText(run.yen)}円（${run.summary ? "要約を含む。" : ""}今日 ${yenText(dayYen(flows, run.at))}円／今月 ${yenText(monthYen(flows, run.at))}円）`,
+      `費用: ${yenText(run.yen)}円（${run.summary ? "要約を含む。" : ""}今日 ${yenText(spentDayYen(spend, run.at))}円／今月 ${yenText(spentMonthYen(spend, run.at))}円）`,
       next
     ].join("\n")
   };
@@ -237,6 +240,7 @@ function recordRun(session: Session, workflowId: string, threadId: string, run: 
     ...session,
     desk: {
       ...session.desk,
+      unattendedSpend: addSpend(session.desk.unattendedSpend, run.at, run.yen),
       workflows: session.desk.workflows.map((item) => item.id === workflowId ? recordWorkflowRun({ ...item, threadId }, run) : item)
     }
   };
