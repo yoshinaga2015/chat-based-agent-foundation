@@ -45,7 +45,6 @@ import {
   PlayIcon,
   PlusIcon,
   QuestionIcon,
-  RobotIcon,
   SealCheckIcon,
   SidebarSimpleIcon,
   SparkleIcon,
@@ -202,6 +201,7 @@ import {
 } from "./types";
 import { BrandLogo } from "./brand";
 import { ArtifactsPane } from "./ArtifactsPane";
+import { BotIcon } from "./ui/BotFace";
 import { livePick, skillUtterance } from "./skillPick";
 import { AiTrail, ContextTrail, TouchedContext, useAiTouched } from "ai-glow";
 
@@ -1204,7 +1204,7 @@ function SidebarPaneButtons(props: {
         onClick={() => openPane("bots")}
       >
         <span className="relative flex">
-          <RobotIcon size={16} aria-hidden />
+          <BotIcon size={16} />
           {props.botReviews > 0 ? <span className="absolute -top-1 -right-1 size-2 rounded-full bg-kumo-warning" aria-hidden /> : null}
         </span>
       </Button>

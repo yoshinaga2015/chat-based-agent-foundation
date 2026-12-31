@@ -76,9 +76,9 @@ function sameSchedule(left: Schedule | null, right: Schedule | null): boolean {
   return rule(left) === rule(right);
 }
 
-/** 走っている回にも関わる変更か。名前、メール、費用の上限だけなら、動き直さない。 */
+/** 走っている回にも関わる変更か。名前、顔、メール、費用の上限だけなら、動き直さない。 */
 function changesRun(before: BotConfig, after: BotConfig): boolean {
-  const plain = ({ name: _name, mail: _mail, monthYen: _yen, schedule: _schedule, ...rest }: BotConfig) => JSON.stringify(rest);
+  const plain = ({ name: _name, face: _face, mail: _mail, monthYen: _yen, schedule: _schedule, ...rest }: BotConfig) => JSON.stringify(rest);
   return plain(before) !== plain(after) || !sameSchedule(before.schedule, after.schedule);
 }
 
@@ -195,7 +195,8 @@ async function decide(env: Env, id: string, decision: "approve" | "reject", note
   if (review.payload.kind === "config") {
     if (!(await closeReview(env.DB, STUB_USER_ID, id, "approved", now))) return DONE;
     if (review.payload.base !== row.bot.version) return fail(409, "changed", "この変更を頼んだあとに、設定が変わりました。もう一度頼んでください");
-    return changeConfig(env, row, review.payload.config, now);
+    // 前の版が残した確認待ちには、あとから足した項目がない。
+    return changeConfig(env, row, { ...row.bot.config, ...review.payload.config }, now);
   }
   const proposal = whole && picked ? pickProposal(whole, picked) : whole;
   if (!whole || !proposal || proposal.calls.length === 0) return invalid("承認するものを選んでください");

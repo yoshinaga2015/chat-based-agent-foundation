@@ -13,7 +13,7 @@ import { commitSession, loadFullSession } from "./store";
 type Call = [string, unknown];
 type Turn = { calls?: Call[]; text?: string; onAsk?: () => Promise<void> };
 type View = {
-  bots: { id: string; status: string; version: number; config: { purpose: string }; summary: { wakeAt: number | null; last: { outcome: string | null; text: string } | null; monthYen: number } }[];
+  bots: { id: string; status: string; version: number; config: { purpose: string; face?: { shape: number; color: string } }; summary: { wakeAt: number | null; last: { outcome: string | null; text: string } | null; monthYen: number } }[];
   reviews: { id: string; kind: string; title: string; changes?: { title: string }[] }[];
   stopped: boolean;
   created?: string;
@@ -297,13 +297,14 @@ describe("行き違い", () => {
     expect(bots.alarmOf(id)).toBeGreaterThan(Date.now());
   });
 
-  it("名前だけを変えても動き直さない", async () => {
+  it("名前と顔だけを変えても動き直さない", async () => {
     const id = await create({ schedule: { kind: "interval", everyHours: 6 } });
     await enable(id);
     await bots.fire(id);
     const before = bots.alarmOf(id);
-    await post("save", { id, config: { name: "別の名前", schedule: { kind: "interval", everyHours: 6 } } });
+    await post("save", { id, config: { name: "別の名前", face: { shape: 3, color: "teal" }, schedule: { kind: "interval", everyHours: 6 } } });
     expect(bots.alarmOf(id)).toBe(before);
+    expect((await view()).bots[0]!.config).toMatchObject({ name: "別の名前", face: { shape: 3, color: "teal" } });
   });
 
   it("始める間際に止めたら、動かない", async () => {

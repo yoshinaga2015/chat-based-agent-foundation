@@ -24,6 +24,15 @@ describe("manage_bot", () => {
     expect(result).toMatchObject({ ok: true, bot: { id: "bot-new", name: "見張り" } });
   });
 
+  it("顔は、言われなければほかの Bot と重ならないものにし、言われた色はそのまま使う", () => {
+    const other = brief("active");
+    const made = call({ op: "create", name: "整理役", purpose: "カードを整える" }, [other]).ops[0];
+    if (made?.type !== "create") throw new Error("create ではない");
+    expect(made.config.face.shape).not.toBe(other.bot.config.face.shape);
+    expect(made.config.face.color).not.toBe(other.bot.config.face.color);
+    expect(call({ op: "create", name: "整理役", purpose: "カードを整える", face: { color: "plum" } }, [other]).result).toMatchObject({ bot: { face: { color: "plum" } } });
+  });
+
   it("有効にする、承認する、消す操作は無い", () => {
     for (const op of ["enable", "approve", "delete"]) {
       const out = call({ op, id: "bot-1" }, [brief("draft")]);

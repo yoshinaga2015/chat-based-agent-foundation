@@ -1,5 +1,6 @@
 /** Generative UI: ツール結果 → チャットに載せる UiPart（決定的マッパ）。 */
 
+import { readBotFace, type BotFace } from "./botFace";
 import { domainPack } from "./domain";
 import {
   mediaFromUnknown,
@@ -363,6 +364,7 @@ type UiPartBody =
       id: string;
       name: string;
       purpose: string;
+      face: BotFace;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -755,7 +757,7 @@ function mapKanban(result: unknown): UiPart[] {
 function mapBotCard(result: unknown): UiPart[] {
   const bot = isRecord(result) && isRecord(result.bot) ? result.bot : null;
   if (!bot || typeof bot.id !== "string" || typeof bot.name !== "string" || typeof bot.purpose !== "string") return [];
-  return [{ kind: "bot_card", id: bot.id, name: bot.name, purpose: bot.purpose }];
+  return [{ kind: "bot_card", id: bot.id, name: bot.name, purpose: bot.purpose, face: readBotFace(bot.face, bot.id) }];
 }
 
 export function mapToolToUiParts(name: string, args: unknown, result: unknown): UiPart[] {
@@ -931,6 +933,9 @@ export function sanitizeUiParts(raw: unknown): UiPart[] {
     }
     if (row.kind === "bot_card") {
       if (typeof row.id !== "string" || typeof row.name !== "string" || typeof row.purpose !== "string") continue;
+      out.push({ ...(row as Extract<UiPart, { kind: "bot_card" }>), face: readBotFace(row.face, row.id) });
+      if (out.length >= UI_PART_MAX) break;
+      continue;
     }
     if (row.kind === "mail_card") {
       if (typeof row.subject !== "string" || typeof row.body !== "string" || !Array.isArray(row.candidates)) continue;

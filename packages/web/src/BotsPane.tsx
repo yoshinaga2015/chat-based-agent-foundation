@@ -11,7 +11,6 @@ import {
   PencilSimpleIcon,
   PlayIcon,
   PlusIcon,
-  RobotIcon,
   TrashIcon
 } from "@phosphor-icons/react";
 import {
@@ -20,6 +19,7 @@ import {
   BOT_STATUS_LABEL,
   BOT_TRIGGER_LABEL,
   TASK_STATE_LABEL,
+  nextBotFace,
   type BotOutcome,
   type BotStatus,
   type BotTaskState,
@@ -30,6 +30,7 @@ import { BotDialog } from "./BotDialog";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { botActions, getBotDetail, getBots, type BotDetailView, type BotReviewView, type BotRunStatus, type BotRunView, type BotsResult, type BotsView, type BotView } from "./bots";
 import { clockText, dayKey, dayLabel } from "./chatTime";
+import { BotFace, BotIcon, type BotMood } from "./ui/BotFace";
 import { yenText } from "./UnattendedCostPage";
 
 /** 動いている回があるあいだの、読み直しの間隔。 */
@@ -61,6 +62,13 @@ function wakeText(bot: BotView, stopped: boolean): string {
   if (stopped) return "すべて停止中";
   if (bot.summary.wakeAt === null) return "待っています";
   return bot.summary.wakeAt <= Date.now() ? "まもなく動く" : `次 ${whenText(bot.summary.wakeAt)}`;
+}
+
+/** 顔の目。持ち主を待っているときは、動いていなくても目を開ける。 */
+function moodOf(bot: BotView, stopped: boolean, waiting: boolean): BotMood {
+  if (bot.summary.runningSince !== null) return "working";
+  if (waiting) return "asking";
+  return bot.status === "active" && !stopped ? "awake" : "asleep";
 }
 
 export function BotsPane(props: {
@@ -134,7 +142,6 @@ export function BotsPane(props: {
       </div>
     );
   }
-  const nameOf = (id: string) => view.bots.find((bot) => bot.id === id)?.config.name ?? "";
 
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 overflow-hidden p-5">
@@ -154,7 +161,7 @@ export function BotsPane(props: {
       {error ? <Banner variant="error" size="sm" title={error} /> : null}
       {view.stopped ? <Banner variant="alert" size="sm" title="自動実行をすべて止めています。Bot と定期実行は動きません" /> : null}
       {view.bots.length === 0 ? (
-        <Empty icon={<RobotIcon size={32} aria-hidden />} title="Bot はまだいません" description="「○○を見張って」「△△がそろうまで進めて」とチャットで頼むか、ここで作ります。" />
+        <Empty icon={<BotIcon size={32} />} title="Bot はまだいません" description="「○○を見張って」「△△がそろうまで進めて」とチャットで頼むか、ここで作ります。" />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto sm:flex-row sm:overflow-hidden">
           <ul aria-label="Bot の一覧" className={`m-0 shrink-0 list-none flex-col gap-1 p-0.5 sm:w-64 sm:overflow-y-auto ${current ? "hidden sm:flex" : "order-last flex sm:order-none"}`}>
@@ -168,6 +175,7 @@ export function BotsPane(props: {
                     className={`flex w-full items-center gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:ring-kumo-brand ${bot.id === selected ? "bg-kumo-tint" : "bg-transparent"}`}
                     onClick={() => setSelected(bot.id)}
                   >
+                    <BotFace face={bot.config.face} mood={moodOf(bot, view.stopped, waiting > 0)} size={32} />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="truncate text-kumo-default">{bot.config.name}</span>
                       <span className="truncate text-xs text-kumo-subtle tabular-nums">{wakeText(bot, view.stopped)}</span>
@@ -194,7 +202,7 @@ export function BotsPane(props: {
           ) : view.reviews.length > 0 ? (
             <section aria-labelledby="bot-waiting" className="flex min-w-0 flex-col gap-3 p-0.5 sm:min-h-0 sm:flex-1 sm:overflow-y-auto">
               <Text variant="heading" as="h2" id="bot-waiting">確認待ち</Text>
-              {view.reviews.map((review) => <ReviewCard key={review.id} review={review} botName={nameOf(review.botId)} act={act} />)}
+              {view.reviews.map((review) => <ReviewCard key={review.id} review={review} bot={view.bots.find((bot) => bot.id === review.botId)?.config} act={act} />)}
             </section>
           ) : (
             <div className="hidden flex-1 items-center justify-center sm:flex">
@@ -205,6 +213,7 @@ export function BotsPane(props: {
       )}
       <BotDialog
         bot={editing === "current" ? current : null}
+        newFace={nextBotFace(view.bots.map((bot) => bot.config.face))}
         capabilities={view.capabilities}
         watches={view.watches}
         open={editing !== null}
@@ -241,6 +250,7 @@ function BotDetail(props: {
         <Button size="sm" shape="square" variant="ghost" type="button" aria-label="一覧へ戻る" title="一覧へ戻る" className="sm:hidden" onClick={props.onBack}>
           <ArrowLeftIcon size={16} aria-hidden />
         </Button>
+        <BotFace face={bot.config.face} mood={moodOf(bot, props.stopped, props.reviews.length > 0)} size={36} />
         <Text variant="heading" as="h2" id="bot-title" DANGEROUS_className="min-w-0 truncate">{bot.config.name}</Text>
         <Badge variant={STATUS_VARIANT[bot.status]}>{BOT_STATUS_LABEL[bot.status]}</Badge>
         <span className="flex-1" />
@@ -430,7 +440,7 @@ function ChangeView(props: { change: DomainChange }) {
   );
 }
 
-function ReviewCard(props: { review: BotReviewView; botName?: string; act: Act }) {
+function ReviewCard(props: { review: BotReviewView; bot?: BotView["config"]; act: Act }) {
   const { review, act } = props;
   const [text, setText] = useState("");
   const [rejecting, setRejecting] = useState(false);
@@ -448,7 +458,10 @@ function ReviewCard(props: { review: BotReviewView; botName?: string; act: Act }
   const notice = review.kind === "notice";
   return (
     <section aria-label={question ? "Bot からの質問" : notice ? "Bot からの知らせ" : "承認待ちの書き込み"} className="flex min-w-0 flex-col gap-3 rounded-lg bg-kumo-warning-tint px-3 py-2.5 text-sm">
-      <span className="text-xs text-kumo-subtle tabular-nums">{props.botName ? `${props.botName}・` : ""}{whenText(review.at)}</span>
+      <span className="flex items-center gap-1.5 text-xs text-kumo-subtle tabular-nums">
+        {props.bot ? <BotFace face={props.bot.face} mood="asking" size={20} /> : null}
+        <span className="min-w-0">{props.bot ? `${props.bot.name}・` : ""}{whenText(review.at)}</span>
+      </span>
       {question ? <p className="m-0 font-medium whitespace-pre-wrap break-words">{review.title}</p> : notice ? <ChatMarkdown text={review.title} /> : changes.map((change, index) => (choosing ? (
         <div key={index} className="flex min-w-0 items-start gap-2">
           <Checkbox
