@@ -757,7 +757,7 @@ export function App() {
             </div>
             <ShortcutHelp />
             <SidebarSettings
-              active={pane === "settings"}
+              active={pane === "settings" || pane === "ability"}
               onOpen={() => {
                 leaveGallery();
                 setPane("settings");
@@ -964,6 +964,10 @@ export function App() {
             colorPreference={colorPreference}
             onColorPreference={setColorPreference}
             onChange={setView}
+            onCustomize={() => {
+              setAbilityFilterAsk(null);
+              setPane("ability");
+            }}
             onDeveloperMode={(next) => {
               setDeveloperMode(next);
               writeDeveloperMode(next);
@@ -990,6 +994,7 @@ export function App() {
             notice={view.abilityNotice}
             developerMode={developerMode}
             filterAsk={abilityFilterAsk}
+            onBack={() => setPane("settings")}
             onChange={setView}
           />
         )}
@@ -1191,17 +1196,6 @@ function SidebarPaneButtons(props: {
           <RobotIcon size={16} aria-hidden />
           {props.botReviews > 0 ? <span className="absolute -top-1 -right-1 size-2 rounded-full bg-kumo-warning" aria-hidden /> : null}
         </span>
-      </Button>
-      <Button
-        size="sm"
-        shape="square"
-        variant={props.pane === "ability" ? "secondary" : "ghost"}
-        type="button"
-        aria-label="カスタマイズ"
-        aria-pressed={props.pane === "ability"}
-        onClick={() => openPane("ability")}
-      >
-        <SparkleIcon size={16} aria-hidden />
       </Button>
     </>
   );
@@ -2070,6 +2064,7 @@ function AbilityPane(props: {
   developerMode: boolean;
   /** 外から開いたときに絞る種類。nonce が変わるたびに合わせ直す。 */
   filterAsk?: { value: AbilityFilter; nonce: number } | null;
+  onBack: () => void;
   onChange: (view: ProductView) => void;
 }) {
   const [filter, setFilter] = useState<AbilityFilter>(() => props.filterAsk?.value ?? "all");
@@ -2442,25 +2437,7 @@ function AbilityPane(props: {
   return (
     <TouchedContext.Provider value={abilityTouched}>
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden p-5">
-      {props.notice ? (
-        <DismissibleNoticeBanner
-          title={props.notice}
-          onDismiss={() => {
-            void postJson("/api/notice", { scope: "ability" }).then(props.onChange);
-          }}
-        />
-      ) : null}
-      <Tabs
-        size="sm"
-        variant="segmented"
-        className="w-fit max-w-full self-start"
-        value={filter}
-        onValueChange={(value) => setFilter(value as AbilityFilter)}
-        tabs={ABILITY_FILTERS.map((chip) => ({
-          value: chip.id,
-          label: chip.label
-        }))}
-      />
+      <SettingsUp onOpen={props.onBack} />
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <Text variant="heading" size="lg" as="h1">
@@ -2492,6 +2469,25 @@ function AbilityPane(props: {
           </DropdownMenu>
         )}
       </div>
+      {props.notice ? (
+        <DismissibleNoticeBanner
+          title={props.notice}
+          onDismiss={() => {
+            void postJson("/api/notice", { scope: "ability" }).then(props.onChange);
+          }}
+        />
+      ) : null}
+      <Tabs
+        size="sm"
+        variant="segmented"
+        className="w-fit max-w-full self-start"
+        value={filter}
+        onValueChange={(value) => setFilter(value as AbilityFilter)}
+        tabs={ABILITY_FILTERS.map((chip) => ({
+          value: chip.id,
+          label: chip.label
+        }))}
+      />
       <AbilityCreateDialog
         kind={createKind}
         jobs={props.jobs}
@@ -2656,6 +2652,7 @@ function SettingsPane(props: {
   onDeveloperMode: (next: boolean) => void;
   colorPreference: ColorPreference;
   onColorPreference: (next: ColorPreference) => void;
+  onCustomize: () => void;
   onChange: (view: ProductView) => void;
 }) {
   const [dismissedGaps, setDismissedGaps] = useState(() => readDismissedCapabilityGaps(localStorage));
@@ -2690,6 +2687,15 @@ function SettingsPane(props: {
   }
 
   const directory: AbilityItem[] = [
+    {
+      id: "customize",
+      kind: "automation",
+      title: "カスタマイズ",
+      detail: "",
+      icon: SparkleIcon,
+      onActivate: props.onCustomize,
+      action: <SettingsDirectoryMark />
+    },
     {
       id: "vault",
       kind: "automation",
