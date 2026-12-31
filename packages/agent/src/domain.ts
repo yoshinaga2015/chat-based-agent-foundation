@@ -29,6 +29,12 @@ export interface DomainRecordLink {
   target: string;
 }
 
+/** 書き込みの中身。承認カードに、内部の識別子を出さずに見せる。 */
+export interface DomainChange {
+  title: string;
+  lines: { label: string; before?: string; after: string }[];
+}
+
 /** このターンでブラウザから読んだページ。パックが出典の抜粋を本文と突き合わせる。 */
 export interface DomainReadPage {
   url: string;
@@ -163,6 +169,15 @@ export interface DomainTool {
   parameters: Record<string, unknown>;
   /** 無人の回（人がいない定期実行など）でも使えるか。書かなければ使えない。外へ届く操作には付けない。 */
   unattended?: boolean;
+  /** 持ち主に見せる名前。Bot に使わせるものを選ぶ画面に出す。無ければ、Bot には選べない。 */
+  title?: string;
+  /**
+   * 記録を読むだけか、書くか、消すか。引数で変わるなら関数にする。
+   * 無ければ書くものとして扱う（Bot の書き込みを、持ち主が確かめる側に倒す）。
+   */
+  effect?: "read" | "write" | ((args: unknown) => "read" | "write" | "delete");
+  /** 書く操作を、持ち主が読む形にする。承認カードに出す。null なら title だけを出す。 */
+  describe?(state: unknown, args: unknown): DomainChange | null;
   /** 活動表示の文言。 */
   activity: { kind: ActivityKind; running: string; ok: string; fail: string };
   /** context の pages と userText は、出典の確かめに使う（このターンに読んだページと、利用者の発話）。 */
@@ -225,6 +240,8 @@ export interface DomainPack {
      * 開く場所がない kind では null を返す。
      */
     link?(state: unknown, kind: string, id: string): DomainRecordLink | null;
+    /** 書き込みを、持ち主が読む形にする。変える前の値も入れる。 */
+    describe?(state: unknown, op: DomainRecordOp): DomainChange | null;
   };
   compareRows?(state: unknown): unknown;
   /** run_calc の結果を画面の部品へ。 */
@@ -246,6 +263,11 @@ export interface DomainPack {
     /** payload は確認カードがパックから受け取ったまま返す値。address は利用者が選んだ宛先。 */
     confirm(state: unknown, payload: unknown, address: string): ({ ok: true } & ConfirmedMail) | { ok: false; reason: string; detail?: string };
   };
+  /**
+   * 2つの状態の間に変わった記録を、持ち主が読む形で返す（「○○を足した」「○○の状態: A → B」）。Bot が、記録の変化で起きるのに使う。
+   * 調べた時刻や計算し直した値だけの変化は返さない。
+   */
+  changes?: { label: string; between(before: unknown, after: unknown): string[] };
   /** モデルへ渡す画面状態の末尾に足す行。 */
   brief?(state: unknown): readonly string[];
   /** システムプロンプトの末尾に足す行。 */

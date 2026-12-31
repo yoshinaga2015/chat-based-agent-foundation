@@ -14,7 +14,7 @@ import {
   type Workflow,
   type WorkflowRun
 } from "agent";
-import { draftSpeak, withClockDesk, type Session, type SpeakAdapters, type Thread, type ThreadLine } from "./session";
+import { applySessionOps, draftSpeak, withClockDesk, type Session, type SpeakAdapters, type Thread, type ThreadLine } from "./session";
 
 export interface ClockRun {
   workflowId: string;
@@ -32,6 +32,8 @@ export interface ClockDeps {
   /** UNATTENDED_MODEL を呼ぶ対話。null なら無人のターンは回さず、失敗として記録する。 */
   complete: ChatComplete | null;
   env: Readonly<Record<string, string | undefined>>;
+  /** 並んで走っている Bot が取り置いている費用（円）。残りから引く。 */
+  reservedYen?: number;
   adapters?: SpeakAdapters;
 }
 
@@ -53,8 +55,8 @@ export async function runClock(
     next = mounted.session;
     const remaining = Math.min(
       caps.perRunYen,
-      caps.perDayYen - spentDayYen(next.desk.unattendedSpend, now),
-      caps.perMonthYen - spentMonthYen(next.desk.unattendedSpend, now)
+      caps.perDayYen - spentDayYen(next.desk.unattendedSpend, now) - (deps.reservedYen ?? 0),
+      caps.perMonthYen - spentMonthYen(next.desk.unattendedSpend, now) - (deps.reservedYen ?? 0)
     );
     if (remaining <= 0 || !deps.complete) {
       const stopped = deps.complete ? "no_budget" : "failed";
@@ -80,7 +82,7 @@ export async function runClock(
     tokensUsed += drafted.tokensUsed;
     const yen = drafted.usage ? costYen(UNATTENDED_MODEL, drafted.usage) ?? 0 : 0;
     const stopped: WorkflowRun["stopped"] = drafted.budgetStopped ? "budget" : drafted.timeStopped ? "timeout" : drafted.failed ? "failed" : undefined;
-    next = recordRun({ ...drafted.next, activeThreadId: viewing }, workflow.id, mounted.threadId, {
+    next = recordRun({ ...applySessionOps(drafted.next, drafted.sessionOps, now), activeThreadId: viewing }, workflow.id, mounted.threadId, {
       at: now,
       yen,
       ...(stopped ? { stopped } : {})

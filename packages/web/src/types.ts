@@ -296,6 +296,13 @@ type UiPartBody =
       /** ボタンの文言。 */
       label: string;
       target: string;
+    }
+  | {
+      /** Bot の画面を開く入口。 */
+      kind: "bot_card";
+      id: string;
+      name: string;
+      purpose: string;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -303,7 +310,7 @@ export type UiPart = UiPartBody & UiPartMeta;
 export type PickItem = Extract<UiPart, { kind: "picks" }>["items"][number];
 export type PlaceItem = Extract<UiPart, { kind: "place_list" }>["items"][number];
 
-export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings" | "workspace" | "artifacts";
+export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings" | "workspace" | "artifacts" | "bots";
 
 /** 会話の外に残す文書。本文は Markdown。 */
 export interface ArtifactView {
@@ -443,6 +450,8 @@ export interface ProductView {
   sendEnabled?: boolean;
   /** 自動実行（人がいない回）の費用の上限と、今日と今月に使った額。 */
   unattendedCost?: { caps: UnattendedCaps; dayYen: number; monthYen: number };
+  /** Bot の提案と質問のうち、持ち主の確認を待っている件数。 */
+  botReviews?: number;
   /** 設定が足りずに使えない能力。設定ページに出す。値は出さず、足りない名前だけ。 */
   capabilityGaps?: { id: string; label: string; missing: string[] }[];
   /** 保存済みサイト。ユーザーIDは出す。パスワードは返さない。 */

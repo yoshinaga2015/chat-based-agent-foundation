@@ -1,0 +1,173 @@
+/** Bot の画面が読む形と、/api/bots の呼び出し。 */
+import type { Bot, BotAutonomy, BotOutcome, BotTask, BotTrigger, BotWatch, DomainChange } from "agent";
+import { apiFetch } from "./api";
+
+export interface BotView extends Bot {
+  /** いつ動くか（予定と、自分で決めるか）。 */
+  wakes: string;
+  summary: {
+    wakeAt: number | null;
+    runningSince: number | null;
+    last: { at: number; outcome: BotOutcome | null; text: string } | null;
+    monthYen: number;
+  };
+}
+
+export interface BotReviewView {
+  id: string;
+  botId: string;
+  kind: "proposal" | "question" | "config" | "notice";
+  title: string;
+  at: number;
+  changes?: DomainChange[];
+}
+
+export interface BotsView {
+  bots: BotView[];
+  reviews: BotReviewView[];
+  stopped: boolean;
+  capabilities: { id: string; label: string; writes: boolean }[];
+  /** 変わったら動けるもの。 */
+  watches: { id: BotWatch; label: string }[];
+  created?: string;
+}
+
+export type BotRunStatus = "running" | "finished" | "budget" | "timeout" | "failed" | "lost" | "stopped" | "no_budget";
+
+export interface BotRunView {
+  id: string;
+  at: number;
+  endedAt: number | null;
+  trigger: BotTrigger;
+  status: BotRunStatus;
+  outcome: BotOutcome | null;
+  summary: string;
+  yen: number;
+  steps: { label: string; ok: boolean }[];
+  sources: string[];
+  preview?: DomainChange[];
+  plan?: string[];
+  question?: string;
+  notified?: true;
+}
+
+export interface BotDetailView {
+  state: { tasks: BotTask[]; memo: string; question: string | null; inbox: { id: string }[] };
+  runs: BotRunView[];
+}
+
+export type BotsResult = { ok: true; view: BotsView } | { ok: false; message: string };
+
+export async function getBots(): Promise<BotsView> {
+  const response = await apiFetch("/api/bots");
+  if (!response.ok) throw new Error(`bots_${response.status}`);
+  return (await response.json()) as BotsView;
+}
+
+export async function getBotDetail(id: string): Promise<BotDetailView | null> {
+  const response = await apiFetch(`/api/bots/detail?id=${encodeURIComponent(id)}`);
+  return response.ok ? ((await response.json()) as BotDetailView) : null;
+}
+
+async function post(path: string, body: Record<string, unknown>): Promise<BotsResult> {
+  try {
+    const response = await apiFetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const payload = (await response.json().catch(() => ({}))) as BotsView & { constraint?: string };
+    return response.ok ? { ok: true, view: payload } : { ok: false, message: payload.constraint ?? "できませんでした。もう一度試してください" };
+  } catch {
+    return { ok: false, message: "通信できませんでした。もう一度試してください" };
+  }
+}
+
+export const botActions = {
+  save: (id: string | null, config: Record<string, unknown>) => post("/api/bots/save", { ...(id ? { id } : {}), config }),
+  trial: (id: string) => post("/api/bots/trial", { id }),
+  /** version は、画面で見ている設定の版。 */
+  enable: (id: string, version: number) => post("/api/bots/enable", { id, version }),
+  pause: (id: string) => post("/api/bots/pause", { id }),
+  run: (id: string) => post("/api/bots/run", { id }),
+  tell: (id: string, text: string) => post("/api/bots/tell", { id, text }),
+  remove: (id: string) => post("/api/bots/delete", { id }),
+  /** picked は、提案のうち承認する書き込みの番号。省くと全部。 */
+  decide: (id: string, decision: "approve" | "reject", more: { note?: string; picked?: number[] } = {}) => post("/api/bots/decide", { id, decision, ...more }),
+  stopAll: (stopped: boolean) => post("/api/bots/stop-all", { stopped })
+};
+
+/** 画面の入力。数や並びも、打っている途中の文字のまま持つ。 */
+export interface BotForm {
+  name: string;
+  purpose: string;
+  doneWhen: string;
+  notifyWhen: string;
+  never: string;
+  autonomy: BotAutonomy;
+  capabilities: string[];
+  schedule: "none" | "daily" | "weekly" | "monthly" | "interval";
+  time: string;
+  weekday: string;
+  date: string;
+  everyHours: string;
+  selfWake: boolean;
+  wakeOn: BotWatch[];
+  /** 1行に1つ。 */
+  pages: string;
+  mail: boolean;
+  monthYen: string;
+}
+
+const rows = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+const two = (value: number) => String(value).padStart(2, "0");
+
+export function formOf(bot: BotView | null): BotForm {
+  const config = bot?.config;
+  const schedule = config?.schedule ?? null;
+  return {
+    name: config?.name ?? "",
+    purpose: config?.purpose ?? "",
+    doneWhen: config?.doneWhen ?? "",
+    notifyWhen: config?.notifyWhen ?? "",
+    never: config?.never.join("\n") ?? "",
+    autonomy: config?.autonomy ?? "propose",
+    capabilities: config?.capabilities ?? ["web", "cards", "records", "artifacts"],
+    schedule: schedule?.kind ?? "none",
+    time: schedule && schedule.kind !== "interval" ? `${two(schedule.hour)}:${two(schedule.minute)}` : "09:00",
+    weekday: schedule?.kind === "weekly" ? String(schedule.weekday) : "1",
+    date: schedule?.kind === "monthly" ? String(schedule.date) : "1",
+    everyHours: schedule?.kind === "interval" ? String(schedule.everyHours) : "6",
+    selfWake: config?.selfWake ?? true,
+    wakeOn: config?.wakeOn ?? [],
+    pages: config?.pages.join("\n") ?? "",
+    mail: config?.mail ?? true,
+    monthYen: String(config?.monthYen ?? 100)
+  };
+}
+
+/** 送る形にする。数に読めないものは送らず、直す所を返す。 */
+export function configOfForm(form: BotForm): { ok: true; config: Record<string, unknown> } | { ok: false; message: string } {
+  if (!form.name.trim()) return { ok: false, message: "名前を入れてください" };
+  if (!form.purpose.trim()) return { ok: false, message: "目的を入れてください" };
+  if (!/^\d+$/.test(form.monthYen.trim())) return { ok: false, message: "1か月の上限は0以上の整数で入れてください" };
+  const [hour, minute] = form.time.split(":").map(Number);
+  if (form.schedule !== "none" && form.schedule !== "interval" && (!Number.isInteger(hour) || !Number.isInteger(minute))) return { ok: false, message: "時刻を入れてください" };
+  const schedule = form.schedule === "none" ? null
+    : form.schedule === "interval" ? { kind: "interval", everyHours: Number(form.everyHours) }
+      : { kind: form.schedule, hour, minute, ...(form.schedule === "weekly" ? { weekday: Number(form.weekday) } : {}), ...(form.schedule === "monthly" ? { date: Number(form.date) } : {}) };
+  return {
+    ok: true,
+    config: {
+      name: form.name.trim(),
+      purpose: form.purpose.trim(),
+      doneWhen: form.doneWhen.trim(),
+      notifyWhen: form.notifyWhen.trim(),
+      never: rows(form.never),
+      autonomy: form.autonomy,
+      capabilities: form.capabilities,
+      schedule,
+      selfWake: form.selfWake,
+      wakeOn: form.wakeOn,
+      pages: rows(form.pages),
+      mail: form.mail,
+      monthYen: Number(form.monthYen)
+    }
+  };
+}

@@ -25,6 +25,7 @@ import {
 } from "./surfaces";
 import { checklistStateKey } from "./checklistState";
 import { MailCard } from "./MailCard";
+import { BotCardPart } from "./BotCardPart";
 import { WorkspaceLinkPart } from "./WorkspaceLinkPart";
 
 /**
@@ -54,7 +55,8 @@ export const UI_PART_KINDS = [
   "draft_preview",
   "mail_card",
   "file",
-  "workspace_link"
+  "workspace_link",
+  "bot_card"
 ] as const;
 
 export type UiRenderOptions = {
@@ -153,6 +155,8 @@ export function renderUiPart(
       return <FilePart part={part} />;
     case "workspace_link":
       return <WorkspaceLinkPart part={part} />;
+    case "bot_card":
+      return <BotCardPart part={part} />;
     case "mail_card":
       return (
         <MailCard

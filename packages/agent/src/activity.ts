@@ -44,6 +44,7 @@ const KIND_BY_TOOL: Record<string, ActivityKind> = {
   write_skill_resource: "skill",
   save_skill: "skill",
   start_job: "automation",
+  manage_bot: "automation",
   mcp_list_tools: "mcp",
   mcp_call: "mcp",
   mcp_configure: "mcp",
@@ -102,7 +103,7 @@ export function describeToolActivity(
       const kindArg = str(args, "kind");
       const memory = kindArg === "thread_memo" || kindArg === "note";
       if (!memory) {
-        const name = domainPack().records?.readNames?.[kindArg] ?? "データ";
+        const name = kindArg === "card" ? "カード" : kindArg === "artifact" ? "Artifact" : domainPack().records?.readNames?.[kindArg] ?? "データ";
         return {
           kind,
           label: status === "running" ? `${name}を読んでいます` : status === "ok" ? `${name}を読んだ` : `${name}を読めなかった`
@@ -328,6 +329,30 @@ export function describeToolActivity(
               ? `${labelName} が応答した`
               : `${labelName} に失敗`
       };
+    }
+    case "kanban_add":
+    case "kanban_update": {
+      const title = str(args, "title");
+      const card = title ? `カード「${title}」` : "カード";
+      const verb = name === "kanban_add" ? ["足しています", "足した", "足せなかった"] : ["直しています", "直した", "直せなかった"];
+      return { kind, target: title || undefined, label: `${card}を${status === "running" ? verb[0] : status === "ok" ? verb[1] : verb[2]}` };
+    }
+    case "save_artifact": {
+      const title = str(args, "title");
+      const doc = title ? `Artifact「${title}」` : "Artifact";
+      if (str(args, "op") === "list") return { kind, label: status === "running" ? "Artifact の一覧を見ています" : "Artifact の一覧を見た" };
+      if (str(args, "op") === "delete") return { kind, label: status === "running" ? "Artifact を消しています" : status === "ok" ? "Artifact を消した" : "Artifact を消せなかった" };
+      return { kind, target: title || undefined, label: `${doc}${status === "running" ? "を書いています" : status === "ok" ? "を書いた" : "を書けなかった"}` };
+    }
+    case "manage_bot": {
+      const op = str(args, "op");
+      const words = op === "create" ? ["Bot の下書きを作っています", "Bot の下書きを作った"]
+        : op === "edit" ? ["Bot の設定を直しています", "Bot の設定を直した"]
+          : op === "trial" ? ["Bot の試運転を頼んでいます", "Bot の試運転を頼んだ"]
+            : op === "run" ? ["Bot を動かしています", "Bot を動かした"]
+              : op === "pause" ? ["Bot を止めています", "Bot を止めた"]
+                : op === "tell" ? ["Bot に伝えています", "Bot に伝えた"] : ["Bot の一覧を見ています", "Bot の一覧を見た"];
+      return { kind, label: status === "running" ? words[0]! : status === "ok" ? words[1]! : "Bot の操作に失敗" };
     }
     case "propose_plan":
       return {

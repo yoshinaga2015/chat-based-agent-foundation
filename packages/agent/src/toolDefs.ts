@@ -1,4 +1,5 @@
 // モデルへ渡すツール定義。登録が無い計算・ジョブは出さない。
+import { manageBotDef } from "./botTools";
 import type { ChatToolDef } from "./chat";
 import { domainPack } from "./domain";
 import { RECORD_LINK_PROMPT } from "./recordLinks";
@@ -6,13 +7,16 @@ import { CARD_STATES, STATE_CONSTRAINT } from "./kanban";
 import { listTools, type Registries } from "./registry";
 import type { AgentWorkspaceCatalog } from "./runAgent";
 
+/** 殻が持つ記録のうち、read_records で読めるもの。 */
+export const SHELL_READ_KINDS = ["note", "thread_memo", "card", "artifact"] as const;
+
 const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
   read_records: {
-    description: "汎用レコードまたはスレッドメモを読む。編集可能な項目一覧も返す。",
+    description: "汎用レコード（note）、スレッドメモ、カンバンのカード（card）、Artifact（artifact）を読む。id を省くと一覧、id を書くと本文まで返す。note とスレッドメモは編集可能な項目一覧も返す。",
     parameters: {
       type: "object",
       properties: {
-        kind: { type: "string", enum: ["note", "thread_memo"] },
+        kind: { type: "string", enum: [...SHELL_READ_KINDS] },
         id: { type: "string", description: "省略時は一覧" }
       },
       required: ["kind"]
@@ -682,6 +686,8 @@ function withDomain(
   pack: ReturnType<typeof domainPack>,
   registries: Registries
 ): Omit<ChatToolDef["function"], "name"> | undefined {
+  // 使えるものの一覧はパックで変わるので、そのつど組む。
+  if (name === "manage_bot") return manageBotDef();
   if (!def) return undefined;
   const note = pack.toolNotes?.[name];
   const description = note ? `${def.description} ${note}` : def.description;
@@ -704,7 +710,7 @@ function withDomain(
       parameters: {
         type: "object",
         properties: {
-          kind: { type: "string", enum: ["note", "thread_memo", ...pack.records.kinds] },
+          kind: { type: "string", enum: [...SHELL_READ_KINDS, ...pack.records.kinds] },
           id: { type: "string", description: "省略時は一覧" }
         },
         required: ["kind"]

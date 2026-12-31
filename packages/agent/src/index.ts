@@ -114,6 +114,7 @@ export {
   type DomainCommitContext,
   type DomainReadPage,
   type DomainRecordOp,
+  type DomainChange,
   type DomainRecordLink,
   type DomainReply,
   type DomainRoute,
@@ -476,17 +477,27 @@ export {
   TIME_STOP_TEXT,
   runLiveTurn,
   runTurn,
+  type ExtraTool,
   type LiveTurnInput,
   type ModelStep,
   type OperationRecord,
   type SkillDoc,
   type ToolCall,
+  type TurnEvidence,
   type TurnInput,
   type TurnResult
 } from "./turn";
+export { groundedUrls } from "./linkGrounding";
+export * from "./pageWatch";
+export * from "./bots";
+export * from "./botState";
+export * from "./botProposals";
+export * from "./botRun";
+export { BOT_TELL_MAX, botBriefLines, manageBotTool, type BotBrief, type BotOp } from "./botTools";
 export {
   DEMO_JOB,
   LEDGER_SNAPSHOT_JOB,
+  applyHeldDomain,
   createDesk,
   deskAddCard,
   deskAdvance,
@@ -541,7 +552,8 @@ export {
   type WorkflowRun
 } from "./workflow";
 export { UNATTENDED_MODEL, YEN_PER_USD, UNATTENDED_CAP_MAX_YEN, capsInput, costYen, isPricedModel, unattendedCaps, type TokenUsage, type UnattendedCaps, type UnattendedCost } from "./pricing";
-export { addSpend, readSpend, spendOfWorkflows, spentDayYen, spentMonthYen, type UnattendedSpend } from "./unattendedSpend";
+export { ZERO_USAGE, addUsage } from "./pricing";
+export { addSpend, jstDate, mergeSpend, readSpend, spendOfWorkflows, spentDayYen, spentMonthYen, type UnattendedSpend } from "./unattendedSpend";
 export { UNATTENDED_ALLOWED_TOOLS, isUnattendedTool } from "./unattendedTools";
 export { labelPendingWorkflow, scheduleLabel, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
 export { groundRecordLinks, RECORD_LINK_PROMPT, WORKSPACE_HREF_PREFIX, workspaceHref } from "./recordLinks";

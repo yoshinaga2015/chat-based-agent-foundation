@@ -1,4 +1,5 @@
 import {
+  deskChanges,
   dialogueFromSession,
   mergeCommit,
   mergeStores,
@@ -9,7 +10,7 @@ import {
   type SpeakRunStatus,
   type SpeakStreamEvent
 } from "session";
-import { IF_REVISION_HEADER, REVISION_HEADER, STUB_USER_ID } from "./constants";
+import { BOT_WATCH_HEADER, IF_REVISION_HEADER, REVISION_HEADER, STUB_USER_ID } from "./constants";
 import { importLedgerIfEmpty, ledgerSliceOf, type LedgerSlice } from "./d1";
 
 export function sessionStub(env: Env): DurableObjectStub {
@@ -51,17 +52,20 @@ function revisionOf(response: Response): number {
   return raw === null ? Number.NaN : Number(raw);
 }
 
+/** 1回の保存の変化を、Bot に伝えるときの件数。 */
+const WATCH_TEXTS_MAX = 10;
+
 /** 版が合わなかったときに読み直して併合する回数の上限。 */
 const COMMIT_RETRIES = 8;
 
 /**
  * 保存する。base（このセッションを作る元にした、読んだときのセッション）を渡すと、読んでから今までの間に
  * ほかが保存していたら、読み直して三方向に併合してから保存する（外の走らせ先の書き込みを上書きしない）。
- * 実際に保存したセッションを返す。
+ * 実際に保存したセッションを返す。by は、この保存をした Bot。自分の書き込みでは、自分を起こさない。
  */
 import { syncArtifactShares } from "./share";
 
-export async function commitSession(env: Env, session: Session, base?: Session): Promise<Session> {
+export async function commitSession(env: Env, session: Session, base?: Session, by?: { botId: string }): Promise<Session> {
   const stub = sessionStub(env);
   let next = session;
   let from = base;
@@ -84,6 +88,7 @@ export async function commitSession(env: Env, session: Session, base?: Session):
     if (!response.ok) throw new Error(`session_commit_${response.status}`);
     const saved = revisionOf(response);
     if (Number.isFinite(saved)) revisions.set(next, saved);
+    if (from) await wakeWatchers(env, response.headers.get(BOT_WATCH_HEADER), from, next, by?.botId);
     break;
   }
   // Artifact の書き直しと削除を、共有リンクに当てる（チャットからの変更も、ここを通る）。共有の写しが遅れても保存は済んでいる。
@@ -93,6 +98,29 @@ export async function commitSession(env: Env, session: Session, base?: Session):
     });
   }
   return next;
+}
+
+/** 記録の変化で起きる Bot に、この保存で変わったことを伝える。伝えられなくても、保存は済んでいる。 */
+async function wakeWatchers(env: Env, header: string | null, before: Session, after: Session, by: string | undefined): Promise<void> {
+  if (!header) return;
+  try {
+    const watchers = (JSON.parse(header) as { id: string; kinds: string[] }[]).filter((row) => row.id !== by);
+    if (watchers.length === 0) return;
+    const changes = deskChanges(before.desk, after.desk);
+    await Promise.all(watchers.map(async (row) => {
+      const texts = changes.filter((change) => row.kinds.includes(change.kind)).map((change) => change.text);
+      if (texts.length === 0) return;
+      const shown = texts.slice(0, WATCH_TEXTS_MAX).join("、");
+      const text = texts.length > WATCH_TEXTS_MAX ? `${shown} ほか${texts.length - WATCH_TEXTS_MAX}件` : shown;
+      await env.BOT.get(env.BOT.idFromName(row.id)).fetch("https://bot/event", { method: "POST", body: JSON.stringify({ botId: row.id, kind: "change", text, awake: true }) });
+    }));
+  } catch (error) {
+    console.warn(`bot watch failed: ${error instanceof Error ? error.message : "error"}`);
+  }
+}
+
+export async function setBotWatch(env: Env, botId: string, kinds: readonly string[]): Promise<void> {
+  await sessionStub(env).fetch("https://do/bot-watch", { method: "POST", body: JSON.stringify({ botId, kinds }) });
 }
 
 export async function beginTurn(env: Env): Promise<number> {

@@ -44,6 +44,7 @@ import {
   PlayIcon,
   PlusIcon,
   QuestionIcon,
+  RobotIcon,
   SealCheckIcon,
   SidebarSimpleIcon,
   SparkleIcon,
@@ -122,6 +123,8 @@ import { DismissibleNoticeBanner } from "./ui/noticeBanner";
 import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
 import { ActionConfirmDialog, readActionConfirm, type ActionConfirm } from "./ui/ActionConfirmDialog";
 import { OPEN_WORKSPACE_EVENT } from "./ui/WorkspaceLinkPart";
+import { OPEN_BOT_EVENT } from "./ui/BotCardPart";
+import { BotsPane } from "./BotsPane";
 import { ElementCommentLayer } from "./ui/ElementComment";
 import { pickSelectionText, placeSelectionText } from "./ui/parts";
 import { DashboardGallery, readDashboardGalleryQuery } from "./ui/DashboardGallery";
@@ -216,7 +219,8 @@ export function App() {
       fromQuery === "documents" ||
       fromQuery === "settings" ||
       fromQuery === "workspace" ||
-      fromQuery === "artifacts"
+      fromQuery === "artifacts" ||
+      fromQuery === "bots"
     ) {
       const url = new URL(window.location.href);
       url.searchParams.delete("pane");
@@ -243,6 +247,7 @@ export function App() {
   /** チャット欄の下で選んだスキル。次に送る発言に添える。 */
   const [skillPick, setSkillPick] = useState<string | null>(null);
   const [artifactSelect, setArtifactSelect] = useState<{ id: string | null; nonce: number } | null>(null);
+  const [botSelect, setBotSelect] = useState<{ id: string | null; nonce: number } | null>(null);
   const [abilityFilterAsk, setAbilityFilterAsk] = useState<{ value: AbilityFilter; nonce: number } | null>(null);
   /** 走っている返答。続けて送った指示は、それぞれ別の返答として並んで走る。 */
   const [runs, setRunsState] = useState<SpeakRun[]>([]);
@@ -574,6 +579,17 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
+    // 返答の入口（bot_card）から、Bot の画面のその Bot を開く。
+    const onOpen = (event: Event) => {
+      const id = (event as CustomEvent<{ id?: unknown }>).detail?.id;
+      if (typeof id !== "string") return;
+      setBotSelect({ id, nonce: Date.now() });
+      setPane("bots");
+    };
+    window.addEventListener(OPEN_BOT_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_BOT_EVENT, onOpen);
+  }, []);
+  useEffect(() => {
     // 返答の入口（workspace_link）から、ワークスペースの画面のその場所を開く。
     const onOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ target?: unknown }>).detail;
@@ -771,6 +787,7 @@ export function App() {
           <SidebarPaneButtons
             pane={pane}
             documentsEnabled={view?.documentsEnabled === true}
+            botReviews={view?.botReviews ?? 0}
             workspaceLabel={registeredWorkspace()?.label ?? null}
             workspaceIcon={registeredWorkspace()?.icon ?? null}
             onPane={(next) => {
@@ -926,6 +943,8 @@ export function App() {
           />
         ) : pane === "workspace" && registeredWorkspace() ? null : pane === "artifacts" ? (
           <ArtifactsPane artifacts={view.artifacts ?? []} selectRequest={artifactSelect} onChange={setView} />
+        ) : pane === "bots" ? (
+          <BotsPane selectRequest={botSelect} onRefresh={() => void getSession().then(setView).catch(() => undefined)} />
         ) : pane === "kanban" ? (
           <KanbanPane cards={view.cards} notice={view.notice} onChange={setView} />
         ) : pane === "documents" ? (
@@ -1097,6 +1116,8 @@ function WorkspaceFrame(props: { target: { value: string; nonce: number } | null
 function SidebarPaneButtons(props: {
   pane: Pane;
   documentsEnabled: boolean;
+  /** 持ち主の確認を待っている、Bot の提案と質問の数。 */
+  botReviews: number;
   workspaceLabel: string | null;
   workspaceIcon: WorkspaceSlot["icon"] | null;
   onPane: (pane: Pane) => void;
@@ -1156,6 +1177,20 @@ function SidebarPaneButtons(props: {
         onClick={() => openPane("artifacts")}
       >
         <ArticleIcon size={16} aria-hidden />
+      </Button>
+      <Button
+        size="sm"
+        shape="square"
+        variant={props.pane === "bots" ? "secondary" : "ghost"}
+        type="button"
+        aria-label={props.botReviews > 0 ? `Bot（確認待ち ${props.botReviews}件）` : "Bot"}
+        aria-pressed={props.pane === "bots"}
+        onClick={() => openPane("bots")}
+      >
+        <span className="relative flex">
+          <RobotIcon size={16} aria-hidden />
+          {props.botReviews > 0 ? <span className="absolute -top-1 -right-1 size-2 rounded-full bg-kumo-warning" aria-hidden /> : null}
+        </span>
       </Button>
       <Button
         size="sm"
