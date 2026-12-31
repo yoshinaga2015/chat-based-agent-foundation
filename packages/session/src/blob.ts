@@ -20,7 +20,10 @@ import {
   domainPack,
   isPendingDeleteKind,
   materializeSkills,
-  pruneIncompleteMcp
+  pruneIncompleteMcp,
+  capsInput,
+  readSpend,
+  spendOfWorkflows
 } from "agent";
 import { createSession, type Session, type Thread, type UndoEntry } from "./session";
 import { settleDeskHitl, type ThreadHitl } from "./threadHitl";
@@ -62,6 +65,10 @@ export interface SessionBlob {
   vault?: import("agent").SealedVaultLogin[];
   /** 確認したメールを外へ出してよいか。旧 blob には無く、無いときはオフ。 */
   sendEnabled?: boolean;
+  /** 持ち主が画面で決めた、無人の回の費用の上限。旧 blob には無い。 */
+  unattendedCaps?: import("agent").UnattendedCaps | null;
+  /** 無人の回に使った費用（日ごと）。旧 blob には無く、定期実行の記録から作る。 */
+  unattendedSpend?: import("agent").UnattendedSpend;
   /** 送った記録。1日の上限に使う。旧 blob には無い。 */
   sends?: import("agent").MailRecord[];
   /** 会話の外に残す文書。旧 blob には無い。 */
@@ -99,6 +106,8 @@ export function dumpSession(session: Session): SessionBlob {
     domain: stored.dialogue,
     vault: session.desk.vault,
     sendEnabled: session.desk.sendEnabled,
+    unattendedCaps: session.desk.unattendedCaps,
+    unattendedSpend: session.desk.unattendedSpend,
     sends: session.desk.sends,
     artifacts: session.desk.artifacts
   };
@@ -144,6 +153,8 @@ export function loadSession(blob: SessionBlob): Session {
     mcpUserHosts: blob.mcpUserHosts ?? [],
     vault: blob.vault ?? [],
     sendEnabled: blob.sendEnabled === true,
+    unattendedCaps: normalizeCaps(blob.unattendedCaps),
+    unattendedSpend: readSpend(blob.unattendedSpend) ?? spendOfWorkflows(blob.workflows ?? []),
     sends: normalizeSends(blob.sends),
     artifacts: Array.isArray(blob.artifacts) ? blob.artifacts : [],
     domain: domainPack().load({ dialogue: blob.domain, files: blob.files ?? [] }, blob)
@@ -160,6 +171,11 @@ export function loadSession(blob: SessionBlob): Session {
     },
     Date.now()
   );
+}
+
+function normalizeCaps(raw: unknown): import("agent").UnattendedCaps | null {
+  const checked = capsInput(raw);
+  return checked.ok ? checked.caps : null;
 }
 
 function normalizePendingWorkflow(raw: unknown): import("agent").PendingWorkflow | null {
@@ -234,6 +250,8 @@ export function dialogueFromSession(session: Session): Pick<
   | "domain"
   | "vault"
   | "sendEnabled"
+  | "unattendedCaps"
+  | "unattendedSpend"
   | "sends"
   | "artifacts"
 > {
@@ -261,6 +279,8 @@ export function dialogueFromSession(session: Session): Pick<
     mcpUserHosts: full.mcpUserHosts,
     domain: full.domain,
     sendEnabled: full.sendEnabled === true,
+    unattendedCaps: full.unattendedCaps ?? null,
+    unattendedSpend: full.unattendedSpend ?? {},
     sends: full.sends ?? [],
     artifacts: full.artifacts ?? []
   };

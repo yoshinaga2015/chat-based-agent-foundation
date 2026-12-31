@@ -1,7 +1,9 @@
 import { REPORT_NOTE_MAX, createReport, issueRepo, newReportId, readReport, reportDetail } from "./report";
 import {
   capabilityGapsFromEnv,
+  capsInput,
   deskAllowSend,
+  deskSetUnattendedCaps,
   domainPack,
   domainRoute,
   gmailCredentials,
@@ -381,6 +383,11 @@ export async function handleApi(
       if (typeof body["enabled"] !== "boolean") return json(400, { reason: "invalid_value" });
       const enabled = body["enabled"];
       return mutate(env, (session) => ({ ...session, desk: deskAllowSend(session.desk, enabled) }));
+    }
+    if (url.pathname === "/api/unattended-caps") {
+      const checked = capsInput(await readJson(request));
+      if (!checked.ok) return json(400, { reason: "invalid_value", detail: checked.constraint });
+      return mutate(env, (session) => ({ ...session, desk: deskSetUnattendedCaps(session.desk, checked.caps) }));
     }
     if (url.pathname === "/api/mail/send") {
       const body = await readJson(request);

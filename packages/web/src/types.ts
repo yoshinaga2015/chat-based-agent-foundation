@@ -396,6 +396,12 @@ export interface MemoView {
   version: number;
 }
 
+export interface UnattendedCaps {
+  perRunYen: number;
+  perDayYen: number;
+  perMonthYen: number;
+}
+
 export interface LastTurn {
   text: string;
   unconfirmed: { value: number }[];
@@ -435,6 +441,8 @@ export interface ProductView {
   documentsEnabled?: boolean;
   /** 確認したメールを外へ出してよいか。初期値はオフ。 */
   sendEnabled?: boolean;
+  /** 自動実行（人がいない回）の費用の上限と、今日と今月に使った額。 */
+  unattendedCost?: { caps: UnattendedCaps; dayYen: number; monthYen: number };
   /** 設定が足りずに使えない能力。設定ページに出す。値は出さず、足りない名前だけ。 */
   capabilityGaps?: { id: string; label: string; missing: string[] }[];
   /** 保存済みサイト。ユーザーIDは出す。パスワードは返さない。 */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createDesk, deskApplyTurn, deskFireDue, deskResolvePlan } from "./desk";
 import { emptyLedger } from "./ledger";
-import { costYen, UNATTENDED_MODEL, unattendedCaps } from "./pricing";
-import { BUDGET_STOP_TEXT, runLiveTurn, runTurn, TIME_STOP_TEXT, UNATTENDED_DENIED_TOOLS } from "./turn";
+import { capsInput, costYen, UNATTENDED_MODEL, unattendedCaps } from "./pricing";
+import { BUDGET_STOP_TEXT, runLiveTurn, runTurn, TIME_STOP_TEXT } from "./turn";
 import { mergeWorkflowBookkeeping, recordWorkflowRun, type Workflow } from "./workflow";
 
 const now = Date.parse("2026-11-28T00:00:00Z");
@@ -37,6 +37,22 @@ describe("費用", () => {
     expect(unattendedCaps({ FUDO_UNATTENDED_YEN_PER_DAY: "50" }).perDayYen).toBe(50);
     expect(() => unattendedCaps({ FUDO_UNATTENDED_YEN_PER_RUN: "abc" })).toThrow();
   });
+
+  it("持ち主が画面で決めた上限が、配備の設定より優先する", () => {
+    const saved = { perRunYen: 5, perDayYen: 30, perMonthYen: 600 };
+    expect(unattendedCaps({ FUDO_UNATTENDED_YEN_PER_DAY: "50" }, saved)).toEqual(saved);
+    expect(unattendedCaps({ FUDO_UNATTENDED_YEN_PER_DAY: "50" }, null).perDayYen).toBe(50);
+  });
+
+  it("上限の入力は、整数で、1回 ≦ 1日 ≦ 1か月のときだけ受ける", () => {
+    expect(capsInput({ perRunYen: 0, perDayYen: 0, perMonthYen: 0 })).toMatchObject({ ok: true });
+    expect(capsInput({ perRunYen: 30, perDayYen: 20, perMonthYen: 300 })).toMatchObject({ ok: false });
+    expect(capsInput({ perRunYen: 10, perDayYen: 400, perMonthYen: 300 })).toMatchObject({ ok: false });
+    expect(capsInput({ perRunYen: 1.5, perDayYen: 20, perMonthYen: 300 })).toMatchObject({ ok: false });
+    expect(capsInput({ perRunYen: 10, perDayYen: 20, perMonthYen: 100_001 })).toMatchObject({ ok: false });
+    expect(capsInput({ perRunYen: "10", perDayYen: 20, perMonthYen: 300 })).toMatchObject({ ok: false });
+    expect(capsInput(null)).toMatchObject({ ok: false });
+  });
 });
 
 describe("無人のターン", () => {
@@ -54,7 +70,9 @@ describe("無人のターン", () => {
         return { content: "終えました。", toolCalls: [], tokens: 5 };
       }
     });
-    for (const name of UNATTENDED_DENIED_TOOLS) expect(seen).not.toContain(name);
+    const denied = ["propose_plan", "delete_item", "mcp_list_tools", "mcp_call", "mcp_configure", "run_agent", "run_code", "run_cli", "browser_request_handoff",
+      "delegate_tasks", "schedule_task", "set_task_enabled", "manage_thread", "set_mail_sending", "save_skill", "write_skill_resource"];
+    for (const name of denied) expect(seen).not.toContain(name);
     expect(seen).toContain("activate_skill");
     expect(system).toContain("【無人の実行】");
   });

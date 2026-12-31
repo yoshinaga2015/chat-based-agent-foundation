@@ -1,7 +1,8 @@
 // 定期実行の登録と再開は承認を通す。一時停止は即時。
 import { saveSchedule, type Schedule } from "./clock";
 import { domainPack } from "./domain";
-import { unattendedCaps, type UnattendedCaps } from "./pricing";
+import type { UnattendedCaps } from "./pricing";
+import { jstDate } from "./unattendedSpend";
 import type { Registries } from "./registry";
 import { AGENT_TURN_PROMPT_MAX, saveWorkflow, workflowEnded, type Workflow } from "./workflow";
 
@@ -15,6 +16,7 @@ export interface ScheduleState {
   registries: Registries;
   skillNames: ReadonlySet<string>;
   now: number;
+  caps: UnattendedCaps;
 }
 
 export interface ScheduleDraft {
@@ -62,7 +64,7 @@ export function scheduleTaskTool(state: ScheduleState, draft: ScheduleDraft, arg
   if (!saved.ok) return { ok: false, reason: saved.reason, detail: saved.detail };
   const pending: PendingWorkflow = { op: "create", workflow: saved.workflow };
   draft.pendingWorkflow = pending;
-  draft.planText = labelPendingWorkflow(pending, unattendedCaps(envBag()));
+  draft.planText = labelPendingWorkflow(pending, state.caps);
   return { ok: true, accepted: true, plan_pending: true, note: "承認待ち。承認されるまで実行しない" };
 }
 
@@ -86,7 +88,7 @@ export function setTaskEnabledTool(state: ScheduleState, draft: ScheduleDraft, a
   if (!schedule.ok) return invalid("enabled", schedule.detail.constraint);
   const pending: PendingWorkflow = { op: "resume", workflow: { ...found, enabled: true, schedule: schedule.schedule } };
   draft.pendingWorkflow = pending;
-  draft.planText = labelPendingWorkflow(pending, unattendedCaps(envBag()));
+  draft.planText = labelPendingWorkflow(pending, state.caps);
   return { ok: true, accepted: true, plan_pending: true, note: "承認待ち。承認されるまで再開しない" };
 }
 
@@ -135,12 +137,6 @@ export function monthYen(workflows: readonly Workflow[], now: number): number {
   return sumRuns(workflows, (at) => jstDate(at).slice(0, 7) === month);
 }
 
-/** 日本時間の今日の無人の費用の合計。 */
-export function dayYen(workflows: readonly Workflow[], now: number): number {
-  const day = jstDate(now);
-  return sumRuns(workflows, (at) => jstDate(at) === day);
-}
-
 function sumRuns(workflows: readonly Workflow[], keep: (at: number) => boolean): number {
   return workflows.reduce((total, workflow) => total + (workflow.runs ?? []).filter((run) => keep(run.at)).reduce((sum, run) => sum + run.yen, 0), 0);
 }
@@ -180,14 +176,6 @@ function endOf(
   return { ok: true, value: Object.keys(value).length > 0 ? value : null };
 }
 
-function jstDate(ms: number): string {
-  return new Date(ms + JST_OFFSET_MS).toISOString().slice(0, 10);
-}
-
 function invalid(field: string, constraint: string): unknown {
   return { ok: false, reason: "invalid_value", detail: { field, constraint } };
-}
-
-function envBag(): Record<string, string | undefined> {
-  return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 }

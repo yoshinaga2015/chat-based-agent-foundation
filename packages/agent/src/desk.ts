@@ -33,6 +33,8 @@ import { runTurn, type TurnResult } from "./turn";
 import { applyPendingWorkflow, type PendingWorkflow } from "./scheduleTools";
 import { fireDue, saveWorkflow, type FlowWorld, type QueuedAgentTurn, type Workflow } from "./workflow";
 import type { SealedVaultLogin } from "./vault";
+import type { UnattendedCaps } from "./pricing";
+import type { UnattendedSpend } from "./unattendedSpend";
 import type { Artifact } from "./artifacts";
 
 export const DEMO_JOB = "demo.ping";
@@ -45,6 +47,10 @@ export interface Desk {
   workflows: Workflow[];
   registries: Registries;
   sendEnabled: boolean;
+  /** 持ち主が画面で決めた、無人の回の費用の上限。null は配備の設定か既定。 */
+  unattendedCaps: UnattendedCaps | null;
+  /** 無人の回に使った費用。日ごと。 */
+  unattendedSpend: UnattendedSpend;
   posts: string[];
   last: TurnResult | null;
   ran: string[];
@@ -79,6 +85,8 @@ export function createDesk(): Desk {
     skills: materializeSkills({}),
     workflows: [],
     sendEnabled: false,
+    unattendedCaps: null,
+    unattendedSpend: {},
     posts: [],
     last: null,
     ran: [],
@@ -502,6 +510,10 @@ export function deskFireDue(desk: Desk, now: number): { desk: Desk; queued: Queu
     ran: out.ran,
     notice: calc ? calcNotice(calc) : job ? jobNotice(job) : out.ran.length === 0 ? "この時刻に実行対象のワークフローはありません" : null
   } };
+}
+
+export function deskSetUnattendedCaps(desk: Desk, unattendedCaps: UnattendedCaps): Desk {
+  return { ...desk, unattendedCaps, notice: null };
 }
 
 export function deskAllowSend(desk: Desk, sendEnabled: boolean): Desk {

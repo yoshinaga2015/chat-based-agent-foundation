@@ -161,6 +161,8 @@ export interface DomainTool {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  /** 無人の回（人がいない定期実行など）でも使えるか。書かなければ使えない。外へ届く操作には付けない。 */
+  unattended?: boolean;
   /** 活動表示の文言。 */
   activity: { kind: ActivityKind; running: string; ok: string; fail: string };
   /** context の pages と userText は、出典の確かめに使う（このターンに読んだページと、利用者の発話）。 */

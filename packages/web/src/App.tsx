@@ -26,6 +26,7 @@ import {
   CheckIcon,
   CaretLeftIcon,
   CaretRightIcon,
+  CurrencyJpyIcon,
   CircleDashedIcon,
   ClockIcon,
   DotsSixVerticalIcon,
@@ -126,6 +127,7 @@ import { pickSelectionText, placeSelectionText } from "./ui/parts";
 import { DashboardGallery, readDashboardGalleryQuery } from "./ui/DashboardGallery";
 import { FormsGallery, clearGallerySearchParam, readFormsGalleryQuery } from "./ui/FormsGallery";
 import { UiSurfaceError, UiSurfacePending } from "./ui/UiSurfacePending";
+import { UnattendedCostPage, yenText, type UnattendedCost } from "./UnattendedCostPage";
 import { renderUiParts } from "./ui/registry";
 import { FormInput, FormInputArea, FormSelect } from "./fields";
 import { FileDropZone } from "./FileDrop";
@@ -933,6 +935,7 @@ export function App() {
             capabilityGaps={view?.capabilityGaps ?? []}
             vaultSites={view?.vaultSites ?? []}
             sendEnabled={view?.sendEnabled === true}
+            unattendedCost={view?.unattendedCost ?? null}
             onMailEnabled={(enabled) => {
               void postMailEnabled(enabled).then((result) => {
                 if (result.ok) setView(result.view);
@@ -2612,6 +2615,7 @@ function SettingsPane(props: {
   capabilityGaps: NonNullable<ProductView["capabilityGaps"]>;
   vaultSites: { origin: string; account?: string }[];
   sendEnabled: boolean;
+  unattendedCost: UnattendedCost | null;
   onMailEnabled: (enabled: boolean) => void;
   developerMode: boolean;
   onDeveloperMode: (next: boolean) => void;
@@ -2620,7 +2624,7 @@ function SettingsPane(props: {
   onChange: (view: ProductView) => void;
 }) {
   const [dismissedGaps, setDismissedGaps] = useState(() => readDismissedCapabilityGaps(localStorage));
-  const [page, setPage] = useState<null | "vault" | CapabilityGapId>(null);
+  const [page, setPage] = useState<null | "vault" | "cost" | CapabilityGapId>(null);
   const openCapabilityGaps = props.capabilityGaps.filter(
     (gap) => !dismissedGaps.has(capabilityGapSignature(gap))
   );
@@ -2633,7 +2637,7 @@ function SettingsPane(props: {
   }
 
   const ready = readyCapabilities(capabilityCatalog(), props.capabilityGaps);
-  const opened = page && page !== "vault" ? ready.find((item) => item.id === page) : undefined;
+  const opened = page && page !== "vault" && page !== "cost" ? ready.find((item) => item.id === page) : undefined;
   if (page === "vault") {
     return (
       <VaultSettingsPage
@@ -2642,6 +2646,9 @@ function SettingsPane(props: {
         onChange={props.onChange}
       />
     );
+  }
+  if (page === "cost" && props.unattendedCost) {
+    return <UnattendedCostPage cost={props.unattendedCost} up={<SettingsUp onOpen={() => setPage(null)} />} onChange={props.onChange} />;
   }
   if (opened) {
     return <CapabilitySettingsPage label={opened.label} detail={opened.detail} onBack={() => setPage(null)} />;
@@ -2657,6 +2664,17 @@ function SettingsPane(props: {
       onActivate: () => setPage("vault"),
       action: <SettingsDirectoryMark />
     },
+    ...(props.unattendedCost
+      ? [{
+          id: "cost",
+          kind: "automation" as const,
+          title: "自動実行の費用",
+          detail: `今月 ${yenText(props.unattendedCost.monthYen)} / ${yenText(props.unattendedCost.caps.perMonthYen)}`,
+          icon: CurrencyJpyIcon,
+          onActivate: () => setPage("cost"),
+          action: <SettingsDirectoryMark />
+        }]
+      : []),
     ...ready.map((item) => ({
       id: item.id,
       kind: "automation" as const,
