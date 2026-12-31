@@ -1,8 +1,12 @@
 // 製品の手元セッション。評価卓の画面は使わない。desk と runTurn は同じ関数を通す。
 import { merge3 } from "./merge3";
 import {
+  canvasItemView,
   removeArtifact,
   upsertArtifact,
+  type AssetWorld,
+  type CanvasInput,
+  type CanvasItem,
   type ArtifactInput,
   deleteVaultLogin,
   createDesk,
@@ -150,10 +154,21 @@ export function browserHandoffResumeExpired(localOnly = false): string {
 /** @deprecated BROWSER_HANDOFF_RESUME_DONE を使う */
 export const BROWSER_HANDOFF_RESUME = BROWSER_HANDOFF_RESUME_DONE;
 
+/** 発言が指しているもの。kind と ref がアセット、canvas と item が置いてある所。 */
+export interface LineRef {
+  canvas: string;
+  item: string;
+  kind: CanvasItem["kind"];
+  ref: string;
+  title: string;
+}
+
 export interface ThreadLine {
   role: "user" | "assistant";
   text: string;
   attachments?: { name: string; media: string }[];
+  /** Canvas で選んでいた項目。送ったときの題を残す。 */
+  refs?: LineRef[];
   /** プレビュー無しの活動ラベル。 */
   activities?: ToolProgress[];
   /** Generative UI Phase 1。未知 kind はクライアントでスキップ。 */
@@ -385,8 +400,8 @@ export function addCard(session: Session, title: string, now: number, state?: st
 }
 
 /** Artifact を作るか書き直す。書けなければ理由を notice に出す。 */
-export function saveArtifact(session: Session, input: ArtifactInput, now: number): Session {
-  const saved = upsertArtifact(session.desk.artifacts, input, now);
+export function saveArtifact(session: Session, input: ArtifactInput, now: number, newId?: string): Session {
+  const saved = upsertArtifact(session.desk.artifacts, input, now, newId ? () => newId : undefined);
   if (!saved.ok) return { ...session, desk: { ...session.desk, notice: saved.detail.constraint } };
   return { ...session, desk: { ...session.desk, artifacts: saved.artifacts } };
 }
@@ -552,6 +567,9 @@ export type SpeakAdapters = {
   documentStore?: DocumentStore;
   /** Bot の一覧。渡したときだけ、チャットから Bot を扱える。 */
   bots?: readonly BotBrief[];
+  /** Canvas と、置ける書類の一覧。渡したときだけ、チャットから Canvas を扱える。 */
+  canvas?: CanvasInput;
+  documents?: AssetWorld["documents"];
   /** 進み具合の文（「資料を見ています（1/3）」など）。ツールを呼ぶ前の長い段で、画面に出す。 */
   onStatus?: (text: string) => void;
 };
@@ -579,7 +597,31 @@ export async function draftSpeak(
     adapters,
     { browserHeldElsewhere: owner !== null && owner !== threadId }
   );
-  return { ...drafted, next: stowThreadHitl(drafted.next, threadId ?? drafted.next.activeThreadId, now) };
+  return { ...drafted, next: withRefs(stowThreadHitl(drafted.next, threadId ?? drafted.next.activeThreadId, now), drafted.next.activeThreadId, selectedRefs(settled, adapters)) };
+}
+
+/** 選んでいた項目を、発言に残す形にする。 */
+function selectedRefs(session: Session, adapters: SpeakAdapters): LineRef[] {
+  const open = adapters.canvas?.open;
+  if (!open || open.selected.length === 0) return [];
+  const world: AssetWorld = { artifacts: session.desk.artifacts, board: session.desk.board, ledger: session.desk.ledger, threads: session.threads, domain: session.desk.domain, documents: adapters.documents ?? [] };
+  return open.items.filter((item) => open.selected.includes(item.id)).map((item) => {
+    const view = canvasItemView(item, world);
+    return { canvas: open.id, item: item.id, kind: item.kind, ref: item.kind === "snapshot" ? "" : item.ref, title: [...(view.title || view.excerpt)].slice(0, 80).join("") };
+  });
+}
+
+/** この返答の、利用者の発言に付ける。 */
+function withRefs(session: Session, threadId: string | null, refs: LineRef[]): Session {
+  if (refs.length === 0) return session;
+  return {
+    ...session,
+    threads: session.threads.map((thread) => {
+      if (thread.id !== threadId) return thread;
+      const at = thread.lines.map((line) => line.role).lastIndexOf("user");
+      return { ...thread, lines: thread.lines.map((line, index) => (index === at ? { ...line, refs } : line)) };
+    })
+  };
 }
 
 async function draftSpeakMounted(
@@ -750,6 +792,7 @@ async function draftSpeakMounted(
             threads: withFiles.threads.map((thread) => ({ id: thread.id, title: thread.title, model: thread.model ?? null, active: thread.id === withFiles.activeThreadId })),
             mailSending: withFiles.desk.sendEnabled,
             ...withCost(unattendedCostOf(withFiles.desk, now)),
+            ...(adapters.canvas ? { canvas: adapters.canvas, documents: adapters.documents ?? [] } : {}),
             ...(adapters.bots ? { bots: adapters.bots, heardOutside: attachments.length > 0 || heardOutside(withFiles) } : {}),
             artifacts: withFiles.desk.artifacts.map(({ id, title, body, source }) => ({ id, title, body, ...(source ? { source } : {}) }))
           }),
@@ -851,8 +894,8 @@ export function applySessionOps(session: Session, ops: readonly SessionOp[] | un
     } else if (op.kind === "mail_sending") {
       next = { ...next, desk: deskAllowSend(next.desk, op.enabled) };
     } else if (op.kind === "artifact_save") {
-      const { kind: _kind, ...input } = op;
-      next = saveArtifact(next, input, now);
+      const { kind: _kind, newId, ...input } = op;
+      next = saveArtifact(next, input, now, newId);
     } else if (op.kind === "artifact_delete") {
       next = deleteArtifact(next, op.id);
     }
@@ -898,7 +941,7 @@ function heardOutside(session: Session): boolean {
 function activeHistory(session: Session): { role: "user" | "assistant"; content: string }[] {
   const thread = session.threads.find((item) => item.id === session.activeThreadId);
   if (!thread) return [];
-  return thread.lines.slice(-HISTORY_LINES).map((line) => ({ role: line.role, content: line.text }));
+  return thread.lines.slice(-HISTORY_LINES).map((line) => ({ role: line.role, content: line.refs && line.refs.length > 0 ? `${line.text}\n（このとき Canvas で選んでいた項目: ${line.refs.map((ref) => `「${ref.title}」${ref.ref ? `${ref.kind}/${ref.ref}` : ref.item}`).join("、")}）` : line.text }));
 }
 
 function applyTurn(session: Session, turn: Awaited<ReturnType<typeof runLiveTurn>>): Session {

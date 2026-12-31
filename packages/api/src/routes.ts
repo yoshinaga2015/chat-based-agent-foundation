@@ -83,6 +83,7 @@ import { addTokens, loadTokensToday } from "./usage";
 import { sendConfirmedMail } from "./mail-send";
 import { readBotBriefs, readBotMarks } from "./bot-store";
 import { applyBotOps, botsRoute } from "./bots-route";
+import { applyCanvasOpsOf, canvasForTurn, canvasRoute, canvasSelection, withCanvasOutcome, type CanvasSelection } from "./canvas-route";
 import { tickClock } from "./clock";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
 import { sandboxCliRunner } from "./user-sandbox";
@@ -159,6 +160,7 @@ export async function handleApi(
       return domainDocumentResponse(env, decodeURIComponent(url.pathname.slice("/api/domain-documents/".length)));
     }
     if (url.pathname === "/api/bots" || url.pathname.startsWith("/api/bots/")) return botsRoute(request, url, env);
+    if (url.pathname === "/api/canvas" || url.pathname.startsWith("/api/canvas/")) return canvasRoute(request, url, env);
     const route = domainRoute(request.method, url.pathname);
     if (route) return apiDomainRoute(route, request, url, env, ctx);
     if (request.method === "GET" && url.pathname === "/api/mcp/oauth/callback") {
@@ -607,7 +609,8 @@ async function speak(
   const runId = newSpeakRunId();
   const originThreadId = committed.activeThreadId;
   await startSpeakRun(env, { runId, threadId: originThreadId, generation: mine, label: speakRunLabel(textValue, parsed.attachments) });
-  const turn: SpeakTurnInput = { runId, text: textValue, attachments: parsed.attachments, generation: mine, originThreadId, gapMs };
+  const canvas = canvasSelection(body["canvas"]);
+  const turn: SpeakTurnInput = { runId, text: textValue, attachments: parsed.attachments, generation: mine, originThreadId, gapMs, ...(canvas ? { canvas } : {}) };
   // 返答は、画面との接続から切り離して SessionDO の予約実行で最後まで走らせる。スマホの画面を閉じても打ち切られない。
   // 予約実行を使えない環境（手元など）では、これまでどおりこの要求の中で走らせる。
   if (!(await enqueueSpeakRun(env, turn))) {
@@ -632,6 +635,8 @@ export interface SpeakTurnInput {
   generation: number;
   originThreadId: string | null;
   gapMs: number;
+  /** Canvas を開いて送ったとき、その Canvas と、選んでいた項目と、見えていた範囲。 */
+  canvas?: CanvasSelection;
 }
 
 /** 返答を1回走らせ、進み具合と結果を SessionDO の記録に書く。base がなければ、走り始めた時点のセッションを読む。 */
@@ -646,7 +651,7 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
     ? { ...loaded, activeThreadId: originThreadId }
     : loaded;
   const tokenCap = resolveDailyTokenCap(process.env);
-  const [tokensToday, bots] = await Promise.all([loadTokensToday(env.DB, STUB_USER_ID), readBotBriefs(env.DB, STUB_USER_ID)]);
+  const [tokensToday, bots, canvas] = await Promise.all([loadTokensToday(env.DB, STUB_USER_ID), readBotBriefs(env.DB, STUB_USER_ID), canvasForTurn(env, input.canvas)]);
   let lastStatus = "考えています…";
   const push = async (name: string, data: unknown) => {
     if (name === "status" && data && typeof data === "object" && typeof (data as { text?: unknown }).text === "string") lastStatus = (data as { text: string }).text;
@@ -678,6 +683,7 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
       browserSession: productBrowserSessionFromWorker(env),
       documentStore: domainDocumentStore(env),
       bots,
+      ...canvas,
       onTool: (event) => {
         void push("tool", event);
         void push("status", { text: event.status === "running" ? event.label : "考えています…" });
@@ -706,12 +712,14 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
       }
       await push("token", { text });
     }
-    const latest = await loadFullSession(env);
     const pin = originThreadId ?? draft.next.activeThreadId;
+    // Canvas は先に当て、当てられなかった分を返答に書いてから保存する。
+    const spoken = withCanvasOutcome(draft.next, pin, await applyCanvasOpsOf(env, draft.sessionOps));
+    const latest = await loadFullSession(env);
     // ターンの間にほかが保存した記録（外の走らせ先の結果など）を、ターンを始めたときの状態で上書きしない。
     const next = await commitSession(
       env,
-      applySessionOps(pin ? mergeSpeakCommit(latest, draft.next, pin, committed) : mergeCommit(committed, draft.next, latest), draft.sessionOps, Date.now()),
+      applySessionOps(pin ? mergeSpeakCommit(latest, spoken, pin, committed) : mergeCommit(committed, spoken, latest), draft.sessionOps, Date.now()),
       latest
     );
     await applyBotOps(env, draft.sessionOps, Date.now());

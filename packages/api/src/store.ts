@@ -10,6 +10,7 @@ import {
   type SpeakRunStatus,
   type SpeakStreamEvent
 } from "session";
+import type { CanvasReply, CanvasRequest } from "./canvas-store";
 import { BOT_WATCH_HEADER, IF_REVISION_HEADER, REVISION_HEADER, STUB_USER_ID } from "./constants";
 import { importLedgerIfEmpty, ledgerSliceOf, type LedgerSlice } from "./d1";
 
@@ -117,6 +118,11 @@ async function wakeWatchers(env: Env, header: string | null, before: Session, af
   } catch (error) {
     console.warn(`bot watch failed: ${error instanceof Error ? error.message : "error"}`);
   }
+}
+
+/** Canvas を読むか直す。会話の保存とは別の表なので、版は照らさない。 */
+export async function canvasCall(env: Env, request: CanvasRequest): Promise<CanvasReply> {
+  return (await sessionStub(env).fetch("https://do/canvas", { method: "POST", body: JSON.stringify(request) }).then((r) => r.json())) as CanvasReply;
 }
 
 export async function setBotWatch(env: Env, botId: string, kinds: readonly string[]): Promise<void> {

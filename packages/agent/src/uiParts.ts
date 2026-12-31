@@ -373,6 +373,15 @@ type UiPartBody =
       id: string;
       text: string;
       people: RoomPerson[];
+    }
+  | {
+      /** 返答で変えた Canvas を開く入口。batch は、まとめて戻すときの名前。 */
+      kind: "canvas_card";
+      id: string;
+      title: string;
+      batch: string;
+      /** 変えた項目の数。0 は、作っただけ。 */
+      changed: number;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -761,6 +770,12 @@ function mapKanban(result: unknown): UiPart[] {
   return [{ kind: "kanban_snip", cards: [{ id, title, state }] }];
 }
 
+function mapCanvasCard(result: unknown): UiPart[] {
+  const canvas = isRecord(result) && result.ok === true && isRecord(result.canvas) ? result.canvas : null;
+  if (!canvas || typeof canvas.id !== "string" || typeof canvas.title !== "string" || typeof canvas.batch !== "string") return [];
+  return [{ kind: "canvas_card", id: canvas.id, title: canvas.title, batch: canvas.batch, changed: typeof canvas.changed === "number" ? canvas.changed : 0 }];
+}
+
 function roomPeople(raw: unknown): RoomPerson[] {
   return (Array.isArray(raw) ? raw : []).flatMap((row) => (isRecord(row) && typeof row.id === "string" && typeof row.name === "string" ? [{ id: row.id, name: row.name, face: readBotFace(row.face, row.id) }] : []));
 }
@@ -819,6 +834,9 @@ export function mapToolToUiParts(name: string, args: unknown, result: unknown): 
       break;
     case "manage_bot":
       parts = mapBotCard(result);
+      break;
+    case "canvas_edit":
+      parts = mapCanvasCard(result);
       break;
     default:
       return [];
@@ -908,7 +926,8 @@ const UI_KINDS = new Set([
   "file",
   "workspace_link",
   "bot_card",
-  "bot_room"
+  "bot_room",
+  "canvas_card"
 ]);
 
 /** hydrate 時: 不正 kind / 必須欠落を落とす。 */
@@ -945,6 +964,9 @@ export function sanitizeUiParts(raw: unknown): UiPart[] {
     }
     if (row.kind === "workspace_link") {
       if (typeof row.title !== "string" || typeof row.label !== "string" || typeof row.target !== "string" || !row.target.trim()) continue;
+    }
+    if (row.kind === "canvas_card") {
+      if (typeof row.id !== "string" || typeof row.title !== "string" || typeof row.batch !== "string") continue;
     }
     if (row.kind === "bot_room") {
       if (typeof row.id !== "string" || typeof row.text !== "string") continue;
@@ -1204,6 +1226,9 @@ export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   const rooms = new Map<string, Extract<UiPart, { kind: "bot_room" }>>();
   for (const part of parts) if (part.kind === "bot_room") rooms.set(part.id, part);
   out.push(...rooms.values());
+  const canvases = new Map<string, Extract<UiPart, { kind: "canvas_card" }>>();
+  for (const part of parts) if (part.kind === "canvas_card") canvases.set(part.id, part);
+  out.push(...canvases.values());
   return out.slice(0, UI_PART_MAX);
 }
 

@@ -5,6 +5,7 @@
  */
 import { CHAT_MODEL_CHOICES, isSelectableChatModel } from "./config";
 import { botBriefLines, type BotBrief, type BotOp } from "./botTools";
+import type { CanvasSessionOp } from "./canvasTools";
 import type { UnattendedCost } from "./pricing";
 
 export interface ThreadBrief {
@@ -20,9 +21,11 @@ export type SessionOp =
   | { kind: "thread_rename"; id: string; title: string }
   | { kind: "thread_model"; id: string; model: string }
   | { kind: "mail_sending"; enabled: boolean }
-  | { kind: "artifact_save"; id?: string; title: string; body: string; source?: string }
+  /** newId は、新しく作るときの id。同じ返答の中で、作ったものを Canvas に置けるようにする。 */
+  | { kind: "artifact_save"; id?: string; newId?: string; title: string; body: string; source?: string }
   | { kind: "artifact_delete"; id: string }
-  | { kind: "bot"; op: BotOp };
+  | { kind: "bot"; op: BotOp }
+  | ({ kind: "canvas" } & CanvasSessionOp);
 
 export const THREAD_TITLE_MAX = 80;
 

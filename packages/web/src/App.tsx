@@ -32,6 +32,7 @@ import {
   ClockIcon,
   DotsSixVerticalIcon,
   FlowArrowIcon,
+  FrameCornersIcon,
   HourglassMediumIcon,
   KanbanIcon,
   DesktopIcon,
@@ -62,6 +63,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import {
+  useCallback,
   Fragment,
   Suspense,
   useEffect,
@@ -201,6 +203,10 @@ import {
 } from "./types";
 import { BrandLogo } from "./brand";
 import { ArtifactsPane } from "./ArtifactsPane";
+import { CANVAS_CHANGED_EVENT, OPEN_CANVAS_EVENT, canvasWide, openCanvas, type CanvasFocus, type CanvasPick, type CanvasSpeak } from "./canvas";
+import { CanvasPane } from "./CanvasPane";
+import { CanvasPlace, placeableParts } from "./CanvasPlace";
+import { CanvasKindIcon } from "./ui/CanvasKindIcon";
 import { botActions } from "./bots";
 import { BotIcon } from "./ui/BotFace";
 import { livePick, skillUtterance } from "./skillPick";
@@ -222,7 +228,8 @@ export function App() {
       fromQuery === "settings" ||
       fromQuery === "workspace" ||
       fromQuery === "artifacts" ||
-      fromQuery === "bots"
+      fromQuery === "bots" ||
+      fromQuery === "canvas"
     ) {
       const url = new URL(window.location.href);
       url.searchParams.delete("pane");
@@ -250,6 +257,15 @@ export function App() {
   const [skillPick, setSkillPick] = useState<string | null>(null);
   const [artifactSelect, setArtifactSelect] = useState<{ id: string | null; nonce: number } | null>(null);
   const [botSelect, setBotSelect] = useState<{ id: string | null; room?: string; nonce: number } | null>(null);
+  const [canvasRequest, setCanvasRequest] = useState<{ id: string; item?: string; nonce: number } | null>(null);
+  /** Canvas で選んでいる項目。チャットの画面へ移っても、外すか送るまで添える。 */
+  const [canvasFocus, setCanvasFocus] = useState<CanvasFocus | null>(null);
+  const [canvasChat, setCanvasChat] = useState(true);
+  /** 返答が終わるたびに増やし、Canvas を読み直す。 */
+  const [canvasStamp, setCanvasStamp] = useState(0);
+  const canvasView = useRef<{ id: string; view: CanvasSpeak["view"] } | null>(null);
+  const canvasNow = useRef({ pane, focus: canvasFocus });
+  canvasNow.current = { pane, focus: canvasFocus };
   const [abilityFilterAsk, setAbilityFilterAsk] = useState<{ value: AbilityFilter; nonce: number } | null>(null);
   /** 走っている返答。続けて送った指示は、それぞれ別の返答として並んで走る。 */
   const [runs, setRunsState] = useState<SpeakRun[]>([]);
@@ -401,6 +417,7 @@ export function App() {
           } else {
             runAborts.current.delete(key);
             setRuns((prev) => removeRun(prev, key));
+            setCanvasStamp((count) => count + 1);
           }
         }
       });
@@ -467,7 +484,7 @@ export function App() {
   async function resumeSpeakRun(runId: string, threadId: string | null, line: ThreadLine | null) {
     if (runsRef.current.some((run) => run.runId === runId)) return;
     const { key, abort } = beginRun({ threadId, line, runId }, "再開しています…");
-    setPane("chat");
+    showChat();
     let response: Response;
     try {
       response = await openSpeakStream(runId, { signal: abort.signal });
@@ -482,7 +499,25 @@ export function App() {
     await attachSpeakStream(response, key);
   }
 
-  async function send(text: string, payloads: SpeakAttachPayload[], started?: { key: string; abort: AbortController }) {
+  /** 会話を見える所に出す。Canvas の横に並べられる幅なら、Canvas を開いたままにする。 */
+  function showChat() {
+    if (canvasNow.current.pane === "canvas" && canvasWide()) setCanvasChat(true);
+    else setPane("chat");
+  }
+
+  /**
+   * 発話に添える Canvas。選んだ項目は、チップが見えている入力欄から送ったときだけ添える（written）。
+   * ほかの画面のボタンや、候補を押した発話には、開いている Canvas だけを伝える。
+   */
+  function canvasForSpeak(written: boolean): { speak: CanvasSpeak; picks: CanvasPick[] } | null {
+    const { pane: at, focus: held } = canvasNow.current;
+    const focus = held && !written ? { ...held, picks: [] } : held;
+    if (!focus || (at !== "canvas" && focus.picks.length === 0)) return null;
+    const seen = canvasView.current;
+    return { speak: { id: focus.id, selected: focus.picks.map((pick) => pick.id), view: seen?.id === focus.id ? seen.view : { x: 0, y: 0, w: 0, h: 0 } }, picks: focus.picks };
+  }
+
+  async function send(text: string, payloads: SpeakAttachPayload[], started?: { key: string; abort: AbortController }, written = false) {
     const utterance = text.trim();
     if (!utterance && payloads.length === 0) {
       if (started) dropRun(started.key);
@@ -494,21 +529,25 @@ export function App() {
     }
     // 走っている返答があっても止めない。この指示は別の返答として並んで走る。
     const originThreadId = viewRef.current?.activeThreadId ?? null;
+    const canvas = canvasForSpeak(written);
     setError("");
     setDraft("");
     setAttachments([]);
-    setPane("chat");
+    // Canvas を開いている間は、選んだままにする。離れていれば、添えるのは1回だけ。
+    if (written && canvasNow.current.pane !== "canvas") setCanvasFocus((focus) => (focus ? { ...focus, picks: [] } : null));
+    showChat();
     const line: ThreadLine = {
       role: "user",
       text: utterance || "（添付のみ）",
       ...(payloads.length > 0 ? { attachments: payloads.map((payload) => ({ name: payload.name, media: payload.media })) } : {}),
+      ...(canvas && canvas.picks.length > 0 ? { refs: canvas.picks.map((pick) => ({ canvas: canvas.speak.id, item: pick.id, kind: pick.kind, ref: "", title: pick.title })) } : {}),
       at: Date.now()
     };
     const { key, abort } = started ?? beginRun({ threadId: originThreadId, line });
     if (started) setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, line, status: "送っています…" })));
     let response: Response;
     try {
-      response = await openSpeak(utterance, payloads, { signal: abort.signal });
+      response = await openSpeak(utterance, payloads, { signal: abort.signal, ...(canvas ? { canvas: canvas.speak } : {}) });
     } catch {
       const aborted = abort.signal.aborted;
       dropRun(key);
@@ -592,6 +631,23 @@ export function App() {
     return () => window.removeEventListener(OPEN_BOT_EVENT, onOpen);
   }, []);
   useEffect(() => {
+    // 返答の入口（canvas_card）と本文のリンクから、Canvas とその項目を開く。
+    const onOpen = (event: Event) => {
+      const { id, item } = (event as CustomEvent<{ id?: unknown; item?: unknown }>).detail ?? {};
+      if (typeof id !== "string") return;
+      setCanvasRequest({ id, ...(typeof item === "string" ? { item } : {}), nonce: Date.now() });
+      setCanvasStamp((count) => count + 1);
+      setPane("canvas");
+    };
+    const onChanged = () => setCanvasStamp((count) => count + 1);
+    window.addEventListener(OPEN_CANVAS_EVENT, onOpen);
+    window.addEventListener(CANVAS_CHANGED_EVENT, onChanged);
+    return () => {
+      window.removeEventListener(OPEN_CANVAS_EVENT, onOpen);
+      window.removeEventListener(CANVAS_CHANGED_EVENT, onChanged);
+    };
+  }, []);
+  useEffect(() => {
     // 返答の入口（workspace_link）から、ワークスペースの画面のその場所を開く。
     const onOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ target?: unknown }>).detail;
@@ -606,7 +662,7 @@ export function App() {
   async function completeHandoff(outcome: "done" | "failed" = "done") {
     const originThreadId = viewRef.current?.activeThreadId ?? null;
     setError("");
-    setPane("chat");
+    showChat();
     const { key, abort } = beginRun({ threadId: originThreadId, line: null });
     let response: Response;
     try {
@@ -634,7 +690,7 @@ export function App() {
       return;
     }
     setSkillPick(null);
-    void send(utterance, attachments);
+    void send(utterance, attachments, undefined, true);
   }
 
   /** 返答を止める。key を渡せばその返答だけ、なければ今の会話で走っている返答をすべて。ほかの会話の返答は止めない。 */
@@ -703,8 +759,135 @@ export function App() {
 
   function focusComposer() {
     leaveGallery();
-    setPane("chat");
+    showChat();
     setComposerFocusNonce((n) => n + 1);
+  }
+
+  const onCanvasView = useCallback((id: string, rect: CanvasSpeak["view"]) => {
+    canvasView.current = { id, view: rect };
+  }, []);
+
+  /** 会話の画面。Canvas の横にも、同じものを並べる。 */
+  function chatPane(view: ProductView) {
+    return (
+      <ChatPane
+        threadId={view.activeThreadId}
+        lines={view.lines}
+        cards={view.cards}
+        runs={runsInThread(runs, view.activeThreadId)}
+        notice={view.notice}
+        tokenCapReached={view.tokenCapReached}
+        tokenCapMessage={view.tokenCapMessage}
+        planPending={view.planPending}
+        pendingPlan={view.pendingPlan}
+        pendingHeld={view.pendingHeld === true}
+        pendingDelete={view.pendingDelete}
+        pendingMcp={view.pendingMcp}
+        pendingWorkflow={view.pendingWorkflow}
+        pendingAgentWrite={view.pendingAgentWrite}
+        pendingBrowserHandoff={view.pendingBrowserHandoff}
+        draft={draft}
+        error={error}
+        onDismissError={() => setError("")}
+        attachments={attachments}
+        last={view.last}
+        focusNonce={composerFocusNonce}
+        model={view.model}
+        modelChoices={view.modelChoices ?? []}
+        onModel={(model) => {
+          const threadId = view.activeThreadId;
+          const target = threadId
+            ? Promise.resolve(threadId)
+            : postJson("/api/thread", {}).then((next) => next.activeThreadId);
+          void target.then(async (id) => {
+            if (!id) return;
+            const next = await postJson("/api/thread", { id, model });
+            if (Array.isArray(next.threads)) setView(next);
+            else setError("このモデルは選択できません");
+          });
+        }}
+        onDraft={setDraft}
+        onKeyDown={onDraftKey}
+        onSend={sendDraft}
+        onStop={(key) => {
+          void stopSpeaking(key);
+        }}
+        onDismissNotice={() => {
+          void postJson("/api/notice", { scope: "notice" }).then(setView);
+        }}
+        onPlan={(decision) => {
+          // 削除とパックの保留は承認時に卓が適用済み。「続けて。」だと、済んだ操作をもう一度承認待ちと言い直す。
+          const skipContinue = decision === "approve" && (view.pendingDelete !== null || view.pendingMcp !== null || view.pendingWorkflow !== null || view.pendingHeld === true);
+          void postJson("/api/plan", { decision, threadId: view.activeThreadId }).then((next) => {
+            setView(next);
+            if (decision === "approve" && !skipContinue) void send("続けて。", []);
+          });
+        }}
+        onPick={(text) => {
+          void send(text, []);
+        }}
+        onCardAction={(item) => {
+          const request = cardActionRequest(item);
+          if (!request) {
+            void send(pickSelectionText(item), []);
+            return;
+          }
+          void runCardAction(request).then((result) => {
+            if (result.kind === "view") setView(result.view);
+            else if (result.kind === "confirm") setActionAsk({ request, confirm: result.confirm });
+            else setError(result.message);
+          });
+        }}
+        actionDone={view.actionDone ?? []}
+        sendEnabled={view.sendEnabled === true}
+        onMailSend={async (payload, address) => {
+          const result = await postMail(payload, address);
+          if (result.ok) setView(result.view);
+          return result.ok ? { ok: true } : { ok: false, reason: result.reason, ...(result.detail ? { detail: result.detail } : {}) };
+        }}
+        onFormCommit={(values, speakSummary, path) => {
+          if (speakSummary) {
+            void send(`前提を更新します。${speakSummary}`, []);
+            return;
+          }
+          // パックの経路へ直接送る。登録したワークスペースが許した経路だけ。
+          const request = path ? { path, body: values as Record<string, unknown> } : null;
+          if (!request || registeredWorkspace()?.allowAction?.(request) !== true) {
+            setError("このフォームは送れません");
+            return;
+          }
+          void postJson(request.path, request.body).then(setView);
+        }}
+        onBrowserHandoffComplete={(outcome) => {
+          void completeHandoff(outcome ?? "done");
+        }}
+        onBrowserHandoffType={async (value) => {
+          await postBrowserHandoffType(value);
+        }}
+        onAttach={async (files) => {
+          const read = await readSpeakFiles(files, attachments);
+          if (!read.ok) {
+            setError(read.error);
+            return;
+          }
+          setError("");
+          setAttachments((current) => [...current, ...read.payloads]);
+        }}
+        picks={canvasFocus?.picks ?? []}
+        onRemovePick={(id) => setCanvasFocus((focus) => (focus ? { ...focus, picks: focus.picks.filter((pick) => pick.id !== id) } : null))}
+        onRemoveAttach={(index) => setAttachments((current) => current.filter((_, at) => at !== index))}
+        skills={view.skills}
+        skillPick={livePick(skillPick, view.skills)}
+        onSkillPick={(name) => {
+          setSkillPick(name);
+          setComposerFocusNonce((n) => n + 1);
+        }}
+        onManageSkills={() => {
+          setAbilityFilterAsk((current) => ({ value: "skill", nonce: (current?.nonce ?? 0) + 1 }));
+          setPane("ability");
+        }}
+      />
+    );
   }
 
   return (
@@ -827,120 +1010,24 @@ export function App() {
             <Loader />
             <span className="sr-only">読み込み中</span>
           </div>
-        ) : pane === "chat" ? (
-          <ChatPane
-            threadId={view.activeThreadId}
-            lines={view.lines}
-            cards={view.cards}
-            runs={runsInThread(runs, view.activeThreadId)}
-            notice={view.notice}
-            tokenCapReached={view.tokenCapReached}
-            tokenCapMessage={view.tokenCapMessage}
-            planPending={view.planPending}
-            pendingPlan={view.pendingPlan}
-            pendingHeld={view.pendingHeld === true}
-            pendingDelete={view.pendingDelete}
-            pendingMcp={view.pendingMcp}
-            pendingWorkflow={view.pendingWorkflow}
-            pendingAgentWrite={view.pendingAgentWrite}
-            pendingBrowserHandoff={view.pendingBrowserHandoff}
-            draft={draft}
-            error={error}
-            onDismissError={() => setError("")}
-            attachments={attachments}
-            last={view.last}
-            focusNonce={composerFocusNonce}
-            model={view.model}
-            modelChoices={view.modelChoices ?? []}
-            onModel={(model) => {
-              const threadId = view.activeThreadId;
-              const target = threadId
-                ? Promise.resolve(threadId)
-                : postJson("/api/thread", {}).then((next) => next.activeThreadId);
-              void target.then(async (id) => {
-                if (!id) return;
-                const next = await postJson("/api/thread", { id, model });
-                if (Array.isArray(next.threads)) setView(next);
-                else setError("このモデルは選択できません");
-              });
-            }}
-            onDraft={setDraft}
-            onKeyDown={onDraftKey}
-            onSend={sendDraft}
-            onStop={(key) => {
-              void stopSpeaking(key);
-            }}
-            onDismissNotice={() => {
-              void postJson("/api/notice", { scope: "notice" }).then(setView);
-            }}
-            onPlan={(decision) => {
-              // 削除とパックの保留は承認時に卓が適用済み。「続けて。」だと、済んだ操作をもう一度承認待ちと言い直す。
-              const skipContinue = decision === "approve" && (view.pendingDelete !== null || view.pendingMcp !== null || view.pendingWorkflow !== null || view.pendingHeld === true);
-              void postJson("/api/plan", { decision, threadId: view.activeThreadId }).then((next) => {
-                setView(next);
-                if (decision === "approve" && !skipContinue) void send("続けて。", []);
-              });
-            }}
-            onPick={(text) => {
-              void send(text, []);
-            }}
-            onCardAction={(item) => {
-              const request = cardActionRequest(item);
-              if (!request) {
-                void send(pickSelectionText(item), []);
-                return;
-              }
-              void runCardAction(request).then((result) => {
-                if (result.kind === "view") setView(result.view);
-                else if (result.kind === "confirm") setActionAsk({ request, confirm: result.confirm });
-                else setError(result.message);
-              });
-            }}
-            actionDone={view.actionDone ?? []}
-            sendEnabled={view.sendEnabled === true}
-            onMailSend={async (payload, address) => {
-              const result = await postMail(payload, address);
-              if (result.ok) setView(result.view);
-              return result.ok ? { ok: true } : { ok: false, reason: result.reason, ...(result.detail ? { detail: result.detail } : {}) };
-            }}
-            onFormCommit={(values, speakSummary, path) => {
-              if (speakSummary) {
-                void send(`前提を更新します。${speakSummary}`, []);
-                return;
-              }
-              // パックの経路へ直接送る。登録したワークスペースが許した経路だけ。
-              const request = path ? { path, body: values as Record<string, unknown> } : null;
-              if (!request || registeredWorkspace()?.allowAction?.(request) !== true) {
-                setError("このフォームは送れません");
-                return;
-              }
-              void postJson(request.path, request.body).then(setView);
-            }}
-            onBrowserHandoffComplete={(outcome) => {
-              void completeHandoff(outcome ?? "done");
-            }}
-            onBrowserHandoffType={async (value) => {
-              await postBrowserHandoffType(value);
-            }}
-            onAttach={async (files) => {
-              const read = await readSpeakFiles(files, attachments);
-              if (!read.ok) {
-                setError(read.error);
-                return;
-              }
-              setError("");
-              setAttachments((current) => [...current, ...read.payloads]);
-            }}
-            onRemoveAttach={(index) => setAttachments((current) => current.filter((_, at) => at !== index))}
-            skills={view.skills}
-            skillPick={livePick(skillPick, view.skills)}
-            onSkillPick={(name) => {
-              setSkillPick(name);
-              setComposerFocusNonce((n) => n + 1);
-            }}
-            onManageSkills={() => {
-              setAbilityFilterAsk((current) => ({ value: "skill", nonce: (current?.nonce ?? 0) + 1 }));
-              setPane("ability");
+        ) : pane === "chat" ? chatPane(view) : pane === "canvas" ? (
+          <CanvasPane
+            request={canvasRequest}
+            onRequestDone={() => setCanvasRequest(null)}
+            stamp={canvasStamp}
+            focus={canvasFocus}
+            onFocus={setCanvasFocus}
+            onView={onCanvasView}
+            product={view}
+            chat={chatPane(view)}
+            chatOpen={canvasChat}
+            onChatOpen={setCanvasChat}
+            onTalk={focusComposer}
+            onPane={setPane}
+            onThread={openThread}
+            onArtifact={(id) => {
+              setArtifactSelect((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 }));
+              setPane("artifacts");
             }}
           />
         ) : pane === "workspace" && registeredWorkspace() ? null : pane === "artifacts" ? (
@@ -1197,6 +1284,18 @@ function SidebarPaneButtons(props: {
         onClick={() => openPane("artifacts")}
       >
         <ArticleIcon size={16} aria-hidden />
+      </Button>
+      <Button
+        size="sm"
+        shape="square"
+        variant={props.pane === "canvas" ? "secondary" : "ghost"}
+        type="button"
+        aria-label="Canvas"
+        title="Canvas"
+        aria-pressed={props.pane === "canvas"}
+        onClick={() => openPane("canvas")}
+      >
+        <FrameCornersIcon size={16} aria-hidden />
       </Button>
       <Button
         size="sm"
@@ -1531,6 +1630,9 @@ function ChatPane(props: {
   onBrowserHandoffType: (text: string) => Promise<void>;
   onAttach: (files: File[]) => void | Promise<void>;
   onRemoveAttach: (index: number) => void;
+  /** Canvas で選んだ、次の発話に添える項目。 */
+  picks: readonly CanvasPick[];
+  onRemovePick: (id: string) => void;
   skills: SkillView[];
   skillPick: string | null;
   onSkillPick: (name: string | null) => void;
@@ -1646,6 +1748,7 @@ function ChatPane(props: {
                 : undefined
             }
             threadLineKey={`line-${index}`}
+            threadId={props.threadId}
             cardTitles={cardTitles}
             sendEnabled={props.sendEnabled}
             onMailSend={props.onMailSend}
@@ -1698,6 +1801,19 @@ function ChatPane(props: {
             title={props.tokenCapMessage || "本日の利用上限に達しました。明日以降に再度ご利用ください。"}
             onDismiss={() => setTokenCapHidden(true)}
           />
+        ) : null}
+        {props.picks.length > 0 ? (
+          <ul className="m-0 flex max-h-24 list-none flex-wrap gap-1.5 overflow-y-auto p-0.5" aria-label="Canvas で選んだ項目">
+            {props.picks.map((pick) => (
+              <li key={pick.id} className="flex max-w-full items-center gap-1.5 rounded-full py-0.5 pr-1 pl-2.5 text-xs ring ring-kumo-line">
+                <CanvasKindIcon kind={pick.kind} size={12} />
+                <span className="max-w-48 truncate">{pick.title}</span>
+                <button type="button" aria-label={`${pick.title} を外す`} title="外す" className="flex size-5 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-kumo-subtle hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-kumo-brand" onClick={() => props.onRemovePick(pick.id)}>
+                  <XIcon size={10} aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
         ) : null}
         {props.attachments.length > 0 ? (
           <ul className="flex flex-col gap-1 px-1" aria-label="添付する資料">
@@ -3939,6 +4055,7 @@ function Message({
   actionDone = [],
   onFormCommit,
   threadLineKey,
+  threadId,
   cardTitles,
   sendEnabled = false,
   onMailSend,
@@ -3965,6 +4082,8 @@ function Message({
   actionDone?: readonly string[];
   onFormCommit?: (values: Record<string, FormValue>, speakSummary?: string, path?: string) => void;
   threadLineKey?: string;
+  /** この返答のある会話。 */
+  threadId?: string | null;
   cardTitles?: Record<string, string>;
   sendEnabled?: boolean;
   onMailSend?: (
@@ -3974,6 +4093,7 @@ function Message({
   speaking?: boolean;
 }) {
   const mine = line.role === "user";
+  const placeable = mine ? [] : placeableParts(line.ui);
   const activities = liveTools ?? line.activities;
   const historyPreview = !liveTools
     ? [...(line.activities ?? [])].reverse().find((row) => row.preview)?.preview
@@ -4045,6 +4165,18 @@ function Message({
               {line.attachments.map((item) => item.name).join(", ")}
             </Text>
           ) : null}
+          {line.refs && line.refs.length > 0 ? (
+            <ul aria-label="Canvas で選んだ項目" className="m-0 mb-1 flex list-none flex-wrap gap-1 p-0">
+              {line.refs.map((ref) => (
+                <li key={ref.item} className="max-w-full">
+                  <button type="button" className="flex max-w-full cursor-pointer items-center gap-1 rounded-full border-0 bg-kumo-base px-2 py-0.5 text-xs text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand" title="Canvas で見る" onClick={() => openCanvas(ref.canvas, ref.item)}>
+                    <CanvasKindIcon kind={ref.kind} size={12} />
+                    <span className="truncate">{ref.title}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {showText ? (
             statusPending ? (
               <p className="fudo-status-shimmer m-0 text-sm text-kumo-default">{line.text}</p>
@@ -4113,6 +4245,7 @@ function Message({
         {!mine && (typeof line.at === "number" || (onReport && !statusPending)) ? (
           <div className="flex min-h-6.5 items-center gap-2 px-3.5">
             {typeof line.at === "number" ? <MessageTime at={line.at} /> : null}
+            {onReport && !statusPending && placeable.length > 0 ? <CanvasPlace parts={placeable} threadId={threadId ?? null} /> : null}
             {onReport && !statusPending ? (
               <Button
                 type="button"

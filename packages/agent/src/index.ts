@@ -475,6 +475,7 @@ export {
 export {
   BUDGET_STOP_TEXT,
   TIME_STOP_TEXT,
+  linkRecords,
   runLiveTurn,
   runTurn,
   type ExtraTool,
@@ -489,6 +490,10 @@ export {
 } from "./turn";
 export { groundedUrls } from "./linkGrounding";
 export * from "./pageWatch";
+export * from "./assets";
+export * from "./canvas";
+export * from "./canvasLayout";
+export * from "./canvasTools";
 export * from "./botFace";
 export * from "./botRoom";
 export * from "./botTalk";
@@ -559,7 +564,7 @@ export { ZERO_USAGE, addUsage } from "./pricing";
 export { addSpend, jstDate, mergeSpend, readSpend, spendOfWorkflows, spentDayYen, spentMonthYen, type UnattendedSpend } from "./unattendedSpend";
 export { UNATTENDED_ALLOWED_TOOLS, isUnattendedTool } from "./unattendedTools";
 export { labelPendingWorkflow, scheduleLabel, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
-export { groundRecordLinks, RECORD_LINK_PROMPT, WORKSPACE_HREF_PREFIX, workspaceHref } from "./recordLinks";
+export { CANVAS_HREF_PREFIX, groundCanvasLinks, groundRecordLinks, RECORD_LINK_PROMPT, WORKSPACE_HREF_PREFIX, workspaceHref } from "./recordLinks";
 export {
   ARTIFACT_BODY_MAX,
   ARTIFACT_MAX,

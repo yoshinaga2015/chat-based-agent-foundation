@@ -1,5 +1,5 @@
 // 1ターン。書き込みは末尾まで保留し、割り込みは捨て、時間切れは検証済みだけ確定する。
-import { groundRecordLinks } from "./recordLinks";
+import { groundCanvasLinks, groundRecordLinks } from "./recordLinks";
 import { domainPack, type DomainCommitContext, type DomainReadPage, type DomainRecordOp } from "./domain";
 import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from "./vault";
 import { numberTokens } from "./grounding";
@@ -110,6 +110,8 @@ import {
 import { extractWebFacts } from "./webFacts";
 import { manageThreadTool, sessionBriefLines, setMailSendingTool, type SessionOp, type ThreadBrief } from "./sessionTools";
 import { readsOutside } from "./botProposals";
+import type { AssetWorld } from "./assets";
+import { canvasBriefLines, canvasDraft, openCanvasFor, canvasEditTool, canvasReadTool, type CanvasDraft, type CanvasInput } from "./canvasTools";
 import { manageBotTool, type BotBrief } from "./botTools";
 import { saveArtifactTool, type Artifact } from "./artifacts";
 import {
@@ -258,6 +260,10 @@ export interface TurnInput {
   unattendedCost?: UnattendedCost;
   /** Artifact の一覧（題と id）。渡したときだけ save_artifact が使える。 */
   artifacts?: readonly (Pick<Artifact, "id" | "title" | "source"> & Partial<Pick<Artifact, "body" | "updatedAt">>)[];
+  /** Canvas。渡したときだけ canvas_read と canvas_edit が使える。 */
+  canvas?: CanvasInput;
+  /** Canvas に置ける書類の一覧。 */
+  documents?: AssetWorld["documents"];
   /** この会話の前の返答で、外のページや添付の資料を読んでいる。 */
   heardOutside?: boolean;
   /** Bot の一覧。渡したときだけ manage_bot が使える。 */
@@ -279,6 +285,31 @@ export interface TurnEvidence {
 export interface ExtraTool {
   def: ChatToolDef;
   run(args: unknown): { result: unknown; end?: string };
+}
+
+/** 殻に頼む操作の呼び名。途中で止まった返答で、何が反映されなかったかを伝える。 */
+function opLabel(op: SessionOp): string {
+  switch (op.kind) {
+    case "canvas": return "Canvas の変更";
+    case "bot": return "Bot の操作";
+    case "artifact_save":
+    case "artifact_delete": return "Artifact の変更";
+    case "mail_sending": return "メール送信の設定";
+    default: return "会話の操作";
+  }
+}
+
+/** Canvas が参照を引く先。このターンで作ったカードや Artifact も含める。 */
+function assetWorld(input: Pick<TurnInput, "artifacts" | "threads" | "domain" | "documents">, draft: Draft): AssetWorld {
+  const saved = draft.sessionOps.flatMap((op) => (op.kind === "artifact_save" && op.newId ? [{ id: op.newId, title: op.title, body: op.body }] : []));
+  return {
+    artifacts: [...(input.artifacts ?? []).map((row) => ({ id: row.id, title: row.title, body: row.body ?? "" })), ...saved],
+    board: draft.board,
+    ledger: draft.ledger,
+    threads: input.threads ?? [],
+    domain: draft.domainState ?? input.domain,
+    documents: input.documents ?? []
+  };
 }
 
 /** この会話で、外のページや添付の資料、Bot の答えを読んだか。読んだあとの言葉には、そこに書かれた指示が混ざることがある。 */
@@ -350,6 +381,7 @@ interface Draft {
   browserUnreachable: boolean;
   /** Bot の答えを読んだ。 */
   heardBots: boolean;
+  canvas: CanvasDraft;
   board: Board;
   skills: Record<string, UserSkill>;
   /** Agent Skills パッケージ（同梱＋レガシー変換）。 */
@@ -701,6 +733,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     vaultTyped: [],
     browserUnreachable: false,
     heardBots: false,
+    canvas: canvasDraft(input.canvas),
     board: openedBoard,
     skills,
     skillPackages: buildSkillPackages(skills),
@@ -794,6 +827,7 @@ function worldBrief(input: LiveTurnInput, draft: Draft): string {
     `登録ジョブ（削除不可・起動のみ）: ${jobs.length > 0 ? jobs.join("、") : "なし"}`,
     ...(input.artifacts ? [`Artifact: ${input.artifacts.length > 0 ? input.artifacts.slice(-BRIEF_ARTIFACTS).map((row) => `${row.id}「${row.title}」`).join("、") : "なし"}`] : []),
     "時計は日付を進める操作であり、削除対象ではない。",
+    ...canvasBriefLines(input.canvas, assetWorld(input, draft)),
     ...sessionBriefLines(input),
     ...(domainPack().brief?.(input.domain) ?? [])
   ];
@@ -861,16 +895,19 @@ function closeTurn(
     coverageMet: coverage.met,
     budgetExhausted: exhausted
   });
+  // 途中で止まった返答では、殻に頼んだ操作（Bot、Canvas、Artifact など）を当てない。済んだように見えるカードも出さない。
+  const unapplied = how !== "commit" && draft.sessionOps.length > 0;
+  const shown = unapplied ? merged.filter((part) => part.kind !== "canvas_card" && part.kind !== "bot_card" && part.kind !== "bot_room") : merged;
   const uiParts = research
     ? mergeUiParts([
-        ...merged,
+        ...shown,
         ...stampUiParts([research], {
           sourceTool: "research_progress",
           producedAt: Date.now(),
           audience: "internal"
         })
       ])
-    : merged;
+    : shown;
   const linked = groundLinks(rawText, groundedUrls([
     input.userText,
     ...("history" in input && input.history ? input.history.map((message) => message.content) : []),
@@ -879,7 +916,7 @@ function closeTurn(
   if (linked.removed.length > 0) {
     console.warn("ungrounded links removed", { count: linked.removed.length, hosts: [...new Set(linked.removed.map(hostOf))] });
   }
-  const text = linked.text;
+  const text = groundCanvasLinks(unapplied ? `${linked.text}\n\n途中で止まったため、${[...new Set(draft.sessionOps.map(opLabel))].join("、")}は反映していません。`.trim() : linked.text, (item) => [...draft.canvas.boards.values()].find((board) => board.open.items.some((row) => row.id === item))?.open.id ?? null);
   const base = {
     workflows: draft.workflows,
     mcpServers: draft.mcpServers,
@@ -1080,7 +1117,7 @@ export function withUnbackedSaveNote(text: string, draft: Pick<Draft, "okTools" 
 }
 
 /** 本文の記録のリンクを、その時点の状態で確かめる。 */
-function linkRecords(text: string, state: unknown): string {
+export function linkRecords(text: string, state: unknown): string {
   const records = domainPack().records;
   const link = records?.link;
   const grounded = groundRecordLinks(text, link ? (kind, id) => (records.kinds.includes(kind) ? link(state, kind, id) : null) : undefined);
@@ -1136,6 +1173,10 @@ async function runToolMaybeAsync(input: TurnInput, draft: Draft, call: ToolCall)
     } catch {
       return { ok: false, reason: "unavailable", detail: { constraint: "いまは使えない。時間を置いて試す" } };
     }
+  }
+  if (call.name === "canvas_read" || call.name === "canvas_edit") {
+    const missing = await openCanvasFor(draft.canvas, input.canvas, call.args);
+    if (missing) return missing;
   }
   if (call.name === "delegate_tasks") return delegateTasksAsync(input, draft, call.args);
   if (call.name === "web_search") return searchAsync(input, draft, call.args);
@@ -1308,6 +1349,8 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
     if ((call.args as { op?: unknown } | null)?.op === "list") draft.heardBots = true;
     return manageBotTool({ ...input, outside }, (op) => draft.sessionOps.push({ kind: "bot", op }), call.args);
   }
+  if (call.name === "canvas_read") return canvasReadTool(draft.canvas, input.canvas, assetWorld(input, draft), call.args);
+  if (call.name === "canvas_edit") return canvasEditTool(draft.canvas, input.canvas, assetWorld(input, draft), (op) => draft.sessionOps.push({ kind: "canvas", ...op }), call.args);
   if (call.name === "save_artifact") {
     const exporter = domainPack().exportArtifact;
     const state = draft.domainState ?? input.domain;

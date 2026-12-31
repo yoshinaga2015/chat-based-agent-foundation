@@ -30,7 +30,9 @@ import {
   judgeDone,
   newRunNotes,
   outcomeOf,
+  linkRecords,
   plainAnswer,
+  plainReport,
   productBrowserFetch,
   productBrowserSession,
   productRenderedRead,
@@ -326,8 +328,8 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
   const ids = [...next.desk.board.cards.keys(), ...next.desk.ledger.notes.keys(), ...next.desk.artifacts.map((row) => row.id), ...peers.map((peer) => peer.id), ...writes.map((call) => String(call.args["id"] ?? ""))];
   /** 答えのツールを呼ばずに文だけで終えたら、その文を答えとみなす。 */
   const said = notes.answer?.text ?? (talk && !stopped && (!notes.ask || brief.askFirst) ? plainAnswer(turn.text) : "");
-  const answer = talk && said ? { kind: notes.answer?.kind ?? ("reply" as const), text: hideIds(said, ids) } : null;
-  let summary = hideIds(turn.text.trim(), ids) || (talk ? "" : "報告を書かずに終わりました。");
+  const answer = talk && said ? { kind: notes.answer?.kind ?? ("reply" as const), text: hideIds(linkRecords(said, next.desk.domain), ids) } : null;
+  let summary = hideIds(plainReport(turn.text), ids) || (talk ? "" : "報告を書かずに終わりました。");
   if (applied && applied.failed.length > 0) {
     summary = `${summary}\n反映できなかった書き込みがあります: ${applied.failed.map((row) => `${describeCall(world, writes[row.index]!).title}${row.reason ? `（${row.reason}）` : ""}`).join("、")}`;
   }
