@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BotOp, SessionOp } from "agent";
+import { roomIdOf, type BotOp, type SessionOp } from "agent";
 import { BotDO, type BotDetail } from "./bot-do";
 import { BotRunner, botRunBudget } from "./bot-runner";
 import { reserveYen } from "./bot-store";
 import { applyBotOps, botsRoute } from "./bots-route";
 import { fakeD1, fakeNamespace, type FakeNamespace } from "./platform-fake";
+import { RoomDO } from "./room-do";
 import { SessionDO } from "./session-do";
 import { addCard } from "session";
 import { digestText, newsMail } from "./bot-mail";
@@ -14,8 +15,10 @@ type Call = [string, unknown];
 type Turn = { calls?: Call[]; text?: string; onAsk?: () => Promise<void> };
 type View = {
   bots: { id: string; status: string; version: number; config: { purpose: string; face?: { shape: number; color: string } }; summary: { wakeAt: number | null; last: { outcome: string | null; text: string } | null; monthYen: number } }[];
-  reviews: { id: string; kind: string; title: string; changes?: { title: string }[] }[];
+  reviews: { id: string; kind: string; title: string; changes?: { title: string }[]; via?: string }[];
   stopped: boolean;
+  rooms: { id: string; open: boolean; last: { text: string; result: string | null } | null }[];
+  room?: string;
   created?: string;
   constraint?: string;
 };
@@ -24,6 +27,7 @@ const db = fakeD1();
 let env: Env;
 let turns: Turn[];
 let bots: FakeNamespace;
+let rooms: FakeNamespace;
 /** モデルに渡した頼みごと（利用者の側の文）。 */
 let prompts: string[];
 
@@ -32,12 +36,15 @@ beforeEach(() => {
   turns = [];
   prompts = [];
   const base = { DB: db } as unknown as Env;
-  bots = fakeNamespace((state) => new BotDO(state, base), () => ({
+  const runner = () => ({
     BotRunner: () => ({ fetch: (url: string, init: RequestInit) => new BotRunner({} as never, base as never).fetch(new Request(url, init)) })
-  }));
+  });
+  bots = fakeNamespace((state) => new BotDO(state, base), runner);
+  rooms = fakeNamespace((state) => new RoomDO(state, base), runner);
   env = Object.assign(base, {
     SESSION: fakeNamespace((state) => new SessionDO(state, base)),
     BOT: bots,
+    ROOM: rooms,
     AI: {
       run: async (_model: string, input: { messages: { role: string; content: string }[] }) => {
         const asked = input.messages.find((message) => message.role === "user");
@@ -379,7 +386,7 @@ describe("行き違い", () => {
     await enable(id);
     turns = [{ calls: [finish({ result: "ask", summary: "決められない", question: "消してよいですか" })] }];
     await bots.fire(id);
-    await applyBotOps(env, [{ kind: "bot", op: { type: "tell", id, text: "はい" } }], Date.now());
+    await applyBotOps(env, [{ kind: "bot", op: { type: "tell", outside: false, id, text: "はい" } }], Date.now());
     expect((await view()).reviews).toHaveLength(1);
     expect(bots.alarmOf(id)).toBeNull();
     expect((await detail(id)).state.question).toBe("消してよいですか");
@@ -504,5 +511,431 @@ describe("費用", () => {
     expect((await detail(id)).runs[0]).toMatchObject({ status: "no_budget", yen: 0 });
     expect(bots.alarmOf(id)).toBeGreaterThan(Date.now());
     expect(prompts).toEqual([]);
+  });
+});
+
+type RoomView = { turns: { from: { kind: string; id?: string }; text: string; open: boolean; end: string; summary: string | null; yen: number; asks: { bot: string; by: string | null; state: string; answer: { kind: string; text: string } | null }[] }[] };
+
+const reply = (text: string): Turn => ({ calls: [["reply", { text }]] });
+
+describe("会話", () => {
+  /** 有効にして、初めの1回を済ませた Bot。 */
+  async function awake(name: string, config: Record<string, unknown> = {}): Promise<string> {
+    const id = await create({ name, purpose: `${name}の仕事`, ...config });
+    await enable(id);
+    await bots.fire(id);
+    prompts = [];
+    return id;
+  }
+
+  async function room(id: string): Promise<RoomView> {
+    const url = new URL(`https://app/api/bots/room?id=${id}`);
+    return (await botsRoute(new Request(url), url, env).then((response) => response.json())) as RoomView;
+  }
+
+  /** 今すぐの予約が無くなるまで進める。 */
+  async function pump(ids: string[], roomIds: string[]): Promise<void> {
+    for (let step = 0; step < 30; step += 1) {
+      const due = [...ids.map((id) => [bots, id] as const), ...roomIds.map((id) => [rooms, id] as const)].filter(([space, id]) => (space.alarmOf(id) ?? Infinity) <= Date.now() + 1500);
+      if (due.length === 0) return;
+      for (const [space, id] of due) await space.fire(id);
+    }
+    throw new Error("終わらない");
+  }
+
+  it("何体かに一度に聞くと、互いの答えを見ずに答え、進行役がまとめる。予定の時刻は変わらない", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const wake = bots.alarmOf(a);
+    const said = await post("say", { to: [a, b], text: "今週の優先はどれ？" });
+    expect(said.status).toBe(200);
+    turns = [reply("一つ目"), reply("二つ目"), { text: "まとめ: 意見は割れている" }];
+    await pump([a, b], [said.view.room!]);
+    expect(prompts[1]).toContain("今週の優先はどれ？");
+    expect(prompts[1]).not.toContain("一つ目");
+    const shown = await room(said.view.room!);
+    expect(shown.turns[0]).toMatchObject({ open: false, summary: "まとめ: 意見は割れている", asks: [{ bot: a, answer: { kind: "reply", text: "一つ目" } }, { bot: b, answer: { text: "二つ目" } }] });
+    expect(bots.alarmOf(a)).toBe(wake);
+    expect((await view()).rooms[0]).toMatchObject({ open: false, last: { text: "今週の優先はどれ？", result: "まとめ: 意見は割れている" } });
+    expect((await detail(a)).runs[0]).toMatchObject({ trigger: "talk", summary: "一つ目" });
+  });
+
+  it("止まっている Bot には話しかけられない。途中で止めた Bot は答えなしになり、残りの答えは届く", async () => {
+    const [a, b, draft] = [await awake("調べ役"), await awake("整理役"), await create({ name: "下書き" })];
+    expect((await post("say", { to: [a, draft], text: "どう？" })).status).toBe(400);
+    const { room: id } = (await post("say", { to: [a, b], text: "どう？" })).view;
+    await rooms.fire(id!);
+    await post("pause", { id: b });
+    turns = [reply("答え")];
+    await pump([a, b], [id!]);
+    expect((await room(id!)).turns[0]).toMatchObject({ open: false, summary: null, asks: [{ answer: { kind: "reply" } }, { answer: { kind: "absent" } }] });
+  });
+
+  it("答える前にほかの Bot に頼むと、返事を待ってから答える", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const { room: id } = (await post("say", { to: [a], text: "残りは何件？" })).view;
+    turns = [{ calls: [["ask_bots", { asks: [{ to: b, text: "カードの残りを数えて" }] }]] }, reply("3件です"), reply("残りは3件です")];
+    await pump([a, b], [id!]);
+    const turn = (await room(id!)).turns[0]!;
+    expect(turn.asks).toMatchObject([{ bot: a, answer: { text: "残りは3件です" } }, { bot: b, by: expect.any(String), answer: { text: "3件です" } }]);
+    // 頼まれた側に、頼んできた側は見えない（頼み返して待ち合わない）。
+    expect(prompts[1]).toContain("Bot「調べ役」からの頼み");
+    expect(prompts[1]).not.toContain(`[${a}]`);
+    expect(prompts[2]).toContain("3件です");
+  });
+
+  it("Bot が自分から頼むと、回を終えて待ち、返事がそろったら1回だけ起きる", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    await post("run", { id: a });
+    turns = [{ calls: [["ask_bots", { asks: [{ to: b, text: "古いカードを教えて" }] }]] }, { calls: [finish()] }];
+    await bots.fire(a);
+    const id = roomIdOf([a, b]);
+    expect((await detail(a)).state.asked).toMatchObject([{ text: "古いカードを教えて" }]);
+    turns = [reply("2枚あります"), { calls: [finish()] }];
+    prompts = [];
+    await pump([a, b], [id]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("「古いカードを教えて」と頼んだことへの返事");
+    expect(prompts[1]).toContain("2枚あります");
+    expect((await detail(a)).state).toMatchObject({ asked: [], inbox: [] });
+    expect((await room(id)).turns[0]).toMatchObject({ from: { kind: "bot", id: a }, open: false, summary: null });
+  });
+
+  it("何体かに、それぞれ違うことを頼める。全員の返事がそろってから起きる", async () => {
+    const [a, b, c] = [await awake("企画役"), await awake("調べ役"), await awake("整理役")];
+    await post("run", { id: a });
+    turns = [{ calls: [["ask_bots", { asks: [{ to: b, text: "新しい点を教えて" }, { to: c, text: "残りを数えて" }] }]] }, { calls: [finish()] }];
+    await bots.fire(a);
+    const id = roomIdOf([a, b, c]);
+    turns = [reply("点は1つ"), reply("残りは2つ"), { calls: [finish()] }];
+    prompts = [];
+    await pump([a, b, c], [id]);
+    expect(prompts).toHaveLength(3);
+    expect(prompts[0]).toContain("新しい点を教えて");
+    expect(prompts[0]).not.toContain("残りを数えて");
+    expect(prompts[2]).toContain("点は1つ");
+    expect(prompts[2]).toContain("残りは2つ");
+    expect((await room(id)).turns[0]!.text).toBe("調べ役 へ: 新しい点を教えて\n整理役 へ: 残りを数えて");
+  });
+
+  it("許可を求める設定では、承認するまで届かない。断ると、理由を Bot が読む", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    await post("ask-first", { on: true });
+    const askOnce = async () => {
+      await post("run", { id: a });
+      turns = [{ calls: [["ask_bots", { asks: [{ to: b, text: "数えて" }] }]] }, { calls: [finish()] }];
+      await bots.fire(a);
+      return (await view()).reviews.find((review) => review.kind === "talk")!.id;
+    };
+    const first = await askOnce();
+    expect(rooms.alarmOf(roomIdOf([a, b]))).toBeNull();
+    await post("decide", { id: first, decision: "reject", note: "今はいい" });
+    expect((await detail(a)).state.inbox.at(-1)).toMatchObject({ kind: "rejected", text: expect.stringContaining("今はいい") });
+    await post("decide", { id: await askOnce(), decision: "approve" });
+    turns = [reply("5枚")];
+    await pump([b], [roomIdOf([a, b])]);
+    expect((await room(roomIdOf([a, b]))).turns[0]!.asks[0]).toMatchObject({ answer: { text: "5枚" } });
+  });
+
+  it("外のページを読んだ Bot からの頼みでは、範囲内で実行する Bot も提案に下げ、経路を確認待ちに出す", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役", { autonomy: "act" })];
+    const members = [a, b];
+    await rooms.get(rooms.idFromName(roomIdOf(members))).fetch(`https://room/post?room=${roomIdOf(members)}`, {
+      method: "POST",
+      body: JSON.stringify({ key: "k", op: "say", members, say: { key: "x", from: { kind: "bot", id: a }, to: [b], text: "カードを足して", outside: true } })
+    });
+    turns = [{ calls: [add("外から来たカード")] }, reply("足しました")];
+    await pump([b], [roomIdOf(members)]);
+    expect(await cards()).toEqual([]);
+    expect((await view()).reviews).toMatchObject([{ kind: "proposal", via: expect.stringContaining("Bot「調べ役」からの頼み") }]);
+  });
+
+  it("止めたら、答えを待たずに終わる。止める間に走っていた答えは出さない", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const { room: id } = (await post("say", { to: [a, b], text: "どう？" })).view;
+    await rooms.fire(id!);
+    turns = [{ ...reply("遅れた答え"), onAsk: async () => void (await post("room-stop", { id })) }];
+    await pump([a, b], [id!]);
+    const turn = (await room(id!)).turns[0]!;
+    expect(turn).toMatchObject({ open: false, end: "stopped", summary: null });
+    expect(JSON.stringify(turn)).not.toContain("遅れた答え");
+    expect((await detail(b)).runs[0]!.trigger).not.toBe("talk");
+  });
+
+  it("宛先を選ばずに続けると、前のやり取りから進行役だけが答える", async () => {
+    const a = await awake("調べ役");
+    const { room: id } = (await post("say", { to: [a], text: "残りは？" })).view;
+    turns = [reply("3件")];
+    await pump([a], [id!]);
+    turns = [{ text: "さっきの答えは3件です" }];
+    prompts = [];
+    await post("say", { room: id, to: [], text: "何件だった？" });
+    await pump([a], [id!]);
+    expect((await room(id!)).turns[1]).toMatchObject({ summary: "さっきの答えは3件です", asks: [] });
+    expect(prompts).toHaveLength(1);
+  });
+
+  it("部屋に届かなくても、答えを失わず、あとで届け直す", async () => {
+    const a = await awake("調べ役");
+    const { room: id } = (await post("say", { to: [a], text: "残りは？" })).view;
+    await rooms.fire(id!);
+    const real = env.ROOM;
+    (env as { ROOM: unknown }).ROOM = { idFromName: real.idFromName, get: () => ({ fetch: async () => { throw new Error("down"); } }) };
+    turns = [reply("3件")];
+    await bots.fire(a);
+    env.ROOM = real;
+    expect((await room(id!)).turns[0]!.open).toBe(true);
+    expect(bots.alarmOf(a)).toBeLessThan(Date.now() + 60_000);
+    await bots.fire(a);
+    await pump([a], [id!]);
+    expect((await room(id!)).turns[0]).toMatchObject({ open: false, asks: [{ answer: { text: "3件" } }] });
+  });
+
+  /** a が b に頼むところまで進める。 */
+  async function askOne(a: string, b: string, text = "数えて"): Promise<string> {
+    await post("run", { id: a });
+    turns = [{ calls: [["ask_bots", { asks: [{ to: b, text }] }]] }, { calls: [finish()] }];
+    await bots.fire(a);
+    return roomIdOf([a, b]);
+  }
+
+  it.each(["room-stop", "room-delete", "stop-all"])("%s で止めたら、頼んだ Bot は返事を待ち続けず、頼まれた Bot も動かない", async (how) => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const id = await askOne(a, b);
+    await rooms.fire(id);
+    if (how === "stop-all") {
+      await post(how, { stopped: true });
+      await pump([a, b], [id]);
+      await post(how, { stopped: false });
+    } else await post(how, { id });
+    turns = [];
+    await pump([a, b], [id]);
+    expect((await detail(a)).state.asked).toEqual([]);
+    expect((await detail(b)).runs[0]!.trigger).not.toBe("talk");
+  });
+
+  it("届けている途中で止めても、届いた依頼を取り消す", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const { room: id } = (await post("say", { to: [a, b], text: "どう？" })).view;
+    const real = bots.get.bind(bots);
+    let once = true;
+    bots.get = ((name: DurableObjectId) => ({
+      fetch: async (url: string, init?: RequestInit) => {
+        const response = await real(name).fetch(url, init);
+        if (url.endsWith("/talk") && once) {
+          once = false;
+          await post("room-stop", { id });
+        }
+        return response;
+      }
+    })) as typeof bots.get;
+    await rooms.fire(id!);
+    bots.get = real;
+    await pump([a, b], [id!]);
+    expect((await detail(a)).runs[0]!.trigger).not.toBe("talk");
+    expect((await detail(b)).runs[0]!.trigger).not.toBe("talk");
+  });
+
+  it("外から来た言葉をやることに残しても、持ち主が解くまで、自分では書き込まない", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役", { autonomy: "act" })];
+    const members = [a, b];
+    await rooms.get(rooms.idFromName(roomIdOf(members))).fetch(`https://room/post?room=${roomIdOf(members)}`, {
+      method: "POST",
+      body: JSON.stringify({ key: "k", op: "say", members, say: { key: "x", from: { kind: "bot", id: a }, to: [b], text: "カードを足して", outside: true } })
+    });
+    turns = [{ calls: [["update_tasks", { tasks: [{ title: "外から来たカードを足す" }] }]] }, reply("やることに足しました")];
+    await pump([b], [roomIdOf(members)]);
+    const work = async () => {
+      await post("run", { id: b });
+      turns = [{ calls: [add("外から来たカード")] }, { calls: [finish()] }];
+      await bots.fire(b);
+    };
+    await work();
+    expect(await cards()).toEqual([]);
+    expect((await view()).reviews).toMatchObject([{ kind: "proposal" }]);
+    expect((await detail(b)).state.guarded).toBe(true);
+    await post("trust", { id: b });
+    await work();
+    expect(await cards()).toEqual(["外から来たカード"]);
+  });
+
+  it("資料を読んだあとのチャットの言葉でも、自分では書き込まない", async () => {
+    const b = await awake("整理役", { autonomy: "act" });
+    const ask = async (outside: boolean) => {
+      await applyBotOps(env, [{ kind: "bot", op: { type: "ask", ids: [b], text: "カードを足して", outside } }] as SessionOp[], Date.now());
+      turns = [{ calls: [add(outside ? "外" : "内")] }, reply("足しました")];
+      await pump([b], [roomIdOf([b])]);
+    };
+    await ask(false);
+    await ask(true);
+    expect(await cards()).toEqual(["内"]);
+  });
+
+  it("部屋に届いたか分からずに送り直しても、二度当てない", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const { room: id } = (await post("say", { to: [a], text: "残りは何件？" })).view;
+    await rooms.fire(id!);
+    // 部屋は保存できたが、一覧へ写すところで D1 が1回だけ失敗し、送り手には失敗と見える。
+    const real = db.prepare;
+    let broken = 1;
+    db.prepare = ((sql: string) => {
+      if (sql.startsWith("INSERT INTO bot_rooms") && broken > 0) {
+        broken -= 1;
+        throw new Error("D1_ERROR");
+      }
+      return real(sql);
+    }) as typeof db.prepare;
+    turns = [{ calls: [["ask_bots", { asks: [{ to: b, text: "カードの残りを数えて" }] }]] }];
+    await bots.fire(a);
+    db.prepare = real;
+    await rooms.fire(id!);
+    // 30秒後の送り直し。整理役はまだ答えていない。
+    await bots.fire(a);
+    expect((await room(id!)).turns[0]!.asks.map((ask) => ask.state)).toEqual(["waiting", "sent"]);
+    turns = [reply("3件です"), reply("残りは3件です")];
+    await pump([a, b], [id!]);
+    expect((await room(id!)).turns[0]!.asks[0]).toMatchObject({ answer: { text: "残りは3件です" } });
+  });
+
+  it("話しかけられた回が続いても、自分の仕事の記録は押し出されない", async () => {
+    const a = await awake("見張り役");
+    await post("run", { id: a });
+    turns = [{ calls: [finish({ summary: "3件見つけた" })] }];
+    await bots.fire(a);
+    for (let n = 0; n < 5; n += 1) {
+      const { room: id } = (await post("say", { to: [a], text: `質問${n}` })).view;
+      turns = [reply(`答え${n}`)];
+      await pump([a], [id!]);
+    }
+    expect((await view()).bots[0]!.summary.last).toMatchObject({ text: "3件見つけた" });
+    prompts = [];
+    await post("run", { id: a });
+    await bots.fire(a);
+    expect(prompts[0]).toContain("3件見つけた");
+  });
+
+  it("頼んだ Bot を止めたら、頼んだ先も止まり、許可待ちも取り下げる", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const id = await askOne(a, b);
+    await pump([], [id]);
+    await post("pause", { id: a });
+    turns = [];
+    await pump([a, b], [id]);
+    expect((await detail(b)).runs[0]!.trigger).not.toBe("talk");
+    await enable(a);
+    await pump([a], []);
+    await post("ask-first", { on: true });
+    await askOne(a, b);
+    expect((await view()).reviews.map((review) => review.kind)).toEqual(["talk"]);
+    await post("pause", { id: a });
+    expect((await view()).reviews).toEqual([]);
+  });
+
+  it("答えを待っている Bot を消しても、会話は終わる。消した Bot は何も残さない", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const { room: id } = (await post("say", { to: [a], text: "残りは？" })).view;
+    await rooms.fire(id!);
+    turns = [{ calls: [["ask_bots", { asks: [{ to: b, text: "数えて" }] }]] }];
+    await bots.fire(a);
+    await rooms.fire(id!);
+    await post("delete", { id: a });
+    await pump([a, b], [id!]);
+    expect((await room(id!)).turns[0]).toMatchObject({ open: false });
+    expect(bots.alarmOf(a)).toBeNull();
+  });
+
+  it("答えている間に「今すぐ動かす」を押しても、開いている質問は消えない", async () => {
+    const a = await awake("調べ役");
+    await post("run", { id: a });
+    turns = [{ calls: [finish({ result: "ask", question: "どちらにしますか" })] }];
+    await bots.fire(a);
+    const { room: id } = (await post("say", { to: [a], text: "どう？" })).view;
+    await rooms.fire(id!);
+    turns = [{ ...reply("答え"), onAsk: async () => void expect((await post("run", { id: a })).status).toBe(400) }];
+    await pump([a], [id!]);
+    expect((await view()).reviews).toMatchObject([{ kind: "question", title: "どちらにしますか" }]);
+    expect((await detail(a)).state.question).toBe("どちらにしますか");
+  });
+
+  it("途中で止めた回の費用も、話に数える", async () => {
+    const a = await awake("調べ役");
+    const { room: id } = (await post("say", { to: [a], text: "どう？" })).view;
+    await rooms.fire(id!);
+    turns = [{ calls: [["update_tasks", { tasks: [{ title: "x" }] }]], onAsk: async () => void (await post("room-stop", { id })) }];
+    await pump([a], [id!]);
+    const { yen } = (await detail(a)).runs[0]!;
+    expect(yen).toBeGreaterThan(0);
+    expect((await room(id!)).turns[0]).toMatchObject({ yen, end: "stopped" });
+  });
+
+  it("自分の前の答えに外のページの言葉があっても、書き込みは下げない。ほかの Bot の答えなら下げる", async () => {
+    const [a, b] = [await awake("調べ役", { autonomy: "act" }), await awake("整理役", { autonomy: "act" })];
+    const { room: id } = (await post("say", { to: [a], text: "調べて" })).view;
+    await rooms.fire(id!);
+    // 検索したので、答えには外の印が付く。
+    turns = [{ calls: [["web_search", { query: "x" }]] }, reply("分かりました")];
+    await pump([a], [id!]);
+    await post("say", { room: id, to: [a], text: "カードを足して" });
+    turns = [{ calls: [add("自分の分")] }, reply("足しました")];
+    await pump([a], [id!]);
+    expect(await cards()).toEqual(["自分の分"]);
+    expect((await detail(a)).state.guarded).toBe(false);
+
+    const { room: both } = (await post("say", { to: [a, b], text: "調べて" })).view;
+    turns = [{ calls: [["web_search", { query: "x" }]] }, reply("分かりました"), reply("特にありません"), { text: "まとめ" }];
+    await pump([a, b], [both!]);
+    await post("say", { room: both, to: [b], text: "カードを足して" });
+    turns = [{ calls: [add("ほかの分")] }, reply("足しました")];
+    await pump([b], [both!]);
+    expect(await cards()).toEqual(["自分の分"]);
+    expect((await detail(b)).state.guarded).toBe(true);
+  });
+
+  it("設定が読めなくなった Bot の記録は消さない", async () => {
+    const a = await awake("調べ役");
+    await post("run", { id: a });
+    const { config } = (await db.prepare("SELECT config FROM bots WHERE id = ?").bind(a).first<{ config: string }>())!;
+    await db.prepare("UPDATE bots SET config = ? WHERE id = ?").bind("{}", a).run();
+    await bots.fire(a);
+    await db.prepare("UPDATE bots SET config = ? WHERE id = ?").bind(config, a).run();
+    expect((await detail(a)).runs.length).toBeGreaterThan(0);
+  });
+
+  it("頼みが届く途中で頼んだ Bot を止めても、頼まれた Bot は動かない", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const id = await askOne(a, b);
+    // 会話の一覧にまだ出ていないうちに止めた。
+    await db.prepare("DELETE FROM bot_rooms").run();
+    await post("pause", { id: a });
+    turns = [];
+    await pump([a, b], [id]);
+    expect((await detail(b)).runs[0]!.trigger).not.toBe("talk");
+  });
+
+  it("許可を求める設定で、文だけで答えても、答えは届く", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    await post("ask-first", { on: true });
+    const { room: id } = (await post("say", { to: [a], text: "残りは？" })).view;
+    turns = [{ calls: [["ask_bots", { asks: [{ to: b, text: "数えて" }] }]] }, { text: "今分かるのは2件です。" }, { text: "今分かるのは2件です。" }];
+    await pump([a, b], [id!]);
+    expect((await room(id!)).turns[0]!.asks[0]).toMatchObject({ answer: { kind: "reply", text: "今分かるのは2件です。" } });
+  });
+
+  it("やることの中の記録の id は、保存では残す（次の回の Bot が見分けるため）", async () => {
+    const a = await awake("整理役");
+    for (let n = 0; n < 2; n += 1) {
+      await post("run", { id: a });
+      turns = [{ calls: [["update_tasks", { tasks: [{ title: "card-12-345 の期限を決める" }] }]] }, { calls: [finish()] }];
+      await bots.fire(a);
+    }
+    expect((await detail(a)).state.tasks.map((task) => task.title)).toEqual(["card-12-345 の期限を決める"]);
+  });
+
+  it("チャットから聞いた言葉も同じ部屋に入り、最近の会話として読める", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    await applyBotOps(env, [{ kind: "bot", op: { type: "ask", ids: [a, b], text: "どう？", outside: false } }] as SessionOp[], Date.now());
+    turns = [reply("良い"), reply("悪い"), { text: "割れた" }];
+    await pump([a, b], [roomIdOf([a, b])]);
+    expect(prompts[0]).toContain("チャットのエージェントからの頼み");
+    expect((await room(roomIdOf([a, b]))).turns[0]).toMatchObject({ from: { kind: "chat" }, summary: "割れた" });
   });
 });

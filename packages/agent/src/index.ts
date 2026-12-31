@@ -490,6 +490,8 @@ export {
 export { groundedUrls } from "./linkGrounding";
 export * from "./pageWatch";
 export * from "./botFace";
+export * from "./botRoom";
+export * from "./botTalk";
 export * from "./bots";
 export * from "./botState";
 export * from "./botProposals";

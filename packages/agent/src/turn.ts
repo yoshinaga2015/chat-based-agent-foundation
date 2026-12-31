@@ -109,6 +109,7 @@ import {
 } from "./browser";
 import { extractWebFacts } from "./webFacts";
 import { manageThreadTool, sessionBriefLines, setMailSendingTool, type SessionOp, type ThreadBrief } from "./sessionTools";
+import { readsOutside } from "./botProposals";
 import { manageBotTool, type BotBrief } from "./botTools";
 import { saveArtifactTool, type Artifact } from "./artifacts";
 import {
@@ -257,6 +258,8 @@ export interface TurnInput {
   unattendedCost?: UnattendedCost;
   /** Artifact の一覧（題と id）。渡したときだけ save_artifact が使える。 */
   artifacts?: readonly (Pick<Artifact, "id" | "title" | "source"> & Partial<Pick<Artifact, "body" | "updatedAt">>)[];
+  /** この会話の前の返答で、外のページや添付の資料を読んでいる。 */
+  heardOutside?: boolean;
   /** Bot の一覧。渡したときだけ manage_bot が使える。 */
   bots?: readonly BotBrief[];
   /** 前のターンで読んだもの。パックが書き込みの出典を確かめるときに、このターンで読んだものと同じに扱う。 */
@@ -276,6 +279,11 @@ export interface TurnEvidence {
 export interface ExtraTool {
   def: ChatToolDef;
   run(args: unknown): { result: unknown; end?: string };
+}
+
+/** この会話で、外のページや添付の資料、Bot の答えを読んだか。読んだあとの言葉には、そこに書かれた指示が混ざることがある。 */
+function heardOutside(input: Pick<TurnInput, "heardOutside">, draft: Draft): boolean {
+  return input.heardOutside === true || draft.heardBots || draft.searches + draft.browserFetches + draft.browserActs + draft.delegates > 0 || draft.pages.length > 0 || draft.packToolResults.length > 0 || draft.okTools.some(readsOutside);
 }
 
 export type LiveTurnInput = Omit<TurnInput, "steps"> & {
@@ -340,6 +348,8 @@ interface Draft {
   vaultTyped: string[];
   /** このターンで到達不能（timeout/522/ERR_）を一度でも見た。handoff ではなく本文案内。 */
   browserUnreachable: boolean;
+  /** Bot の答えを読んだ。 */
+  heardBots: boolean;
   board: Board;
   skills: Record<string, UserSkill>;
   /** Agent Skills パッケージ（同梱＋レガシー変換）。 */
@@ -690,6 +700,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     browserOpened: input.browserOpened === true || Boolean(input.pendingBrowserHandoff),
     vaultTyped: [],
     browserUnreachable: false,
+    heardBots: false,
     board: openedBoard,
     skills,
     skillPackages: buildSkillPackages(skills),
@@ -1292,7 +1303,11 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   if (call.name === "set_task_enabled") return setTaskEnabledTool(scheduleState(input, draft), draft, call.args);
   if (call.name === "manage_thread") return manageThreadTool({ threads: input.threads, env: envBag() }, draft.sessionOps, call.args);
   if (call.name === "set_mail_sending") return setMailSendingTool(input, draft.sessionOps, call.args);
-  if (call.name === "manage_bot") return manageBotTool(input, (op) => draft.sessionOps.push({ kind: "bot", op }), call.args);
+  if (call.name === "manage_bot") {
+    const outside = heardOutside(input, draft);
+    if ((call.args as { op?: unknown } | null)?.op === "list") draft.heardBots = true;
+    return manageBotTool({ ...input, outside }, (op) => draft.sessionOps.push({ kind: "bot", op }), call.args);
+  }
   if (call.name === "save_artifact") {
     const exporter = domainPack().exportArtifact;
     const state = draft.domainState ?? input.domain;

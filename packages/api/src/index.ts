@@ -14,6 +14,7 @@ export { SpeakRunner } from "./speak-runner";
 export { SpeakRunDO } from "./speak-run-do";
 export { BotDO } from "./bot-do";
 export { BotRunner } from "./bot-runner";
+export { RoomDO } from "./room-do";
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

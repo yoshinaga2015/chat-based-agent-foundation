@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { botConfigInput, type BotConfig } from "./bots";
+import { hideIds, hideRecordIds } from "./botRun";
+import { plainAnswer } from "./botTalk";
 import {
   BOT_EVENT_DELAY_MS,
   addBotEvent,
@@ -151,5 +153,24 @@ describe("質問と持ち主の言葉の行き違い", () => {
   it("失敗が続いたときは、言葉が残っていても起き続けない", () => {
     const out = settleBotRun({ ...told, failures: 2 }, config(), { outcome: null, stopped: "lost", taken: [] }, now);
     expect(out.state).toMatchObject({ wakeAt: null, failures: 3 });
+  });
+});
+
+describe("持ち主に見せる文", () => {
+  it("記録の id と、id が無いと開けないリンク、id だけの見出しを消す", () => {
+    expect(hideIds("- card-123456: 整理する\n[直す](record:card/card-123456)（card-123456）", ["card-123456"])).toBe("- 整理する\n直す");
+  });
+
+  it("やることの中の id は、見せるときだけ隠す", () => {
+    expect(hideRecordIds("card-15-1798032206194「屋根」の期限を決める（art-7e19f4d3）")).toBe("「屋根」の期限を決める");
+    expect(hideRecordIds("bot-management と card-payment の記事を読む")).toBe("bot-management と card-payment の記事を読む");
+  });
+
+  it("文の中に書かれたツールの呼び出しを、答えに出さない", () => {
+    expect(plainAnswer('3件です。\n\n<reply text="3件です。"/>')).toBe("3件です。");
+    expect(plainAnswer('<reply text="3件です。" />')).toBe("3件です。");
+    expect(plainAnswer('reply(text="Artifact は 5 件です。")')).toBe("Artifact は 5 件です。");
+    expect(plainAnswer('reply{"text": "3件です。", "not_mine": false}')).toBe("3件です。");
+    expect(plainAnswer("返事は3件です。")).toBe("返事は3件です。");
   });
 });

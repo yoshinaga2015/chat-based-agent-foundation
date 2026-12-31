@@ -32,8 +32,8 @@ export const BOT_OUTCOME_LABEL: Readonly<Record<BotOutcome, string>> = {
   ask: "判断が必要"
 };
 
-/** owner と answer は、持ち主が画面で書いた言葉。relay は、チャットのエージェントが取り次いだ言葉。change は、見張っている記録が変わった。 */
-export type BotEventKind = "owner" | "answer" | "relay" | "approved" | "rejected" | "failed" | "change";
+/** owner と answer は、持ち主が画面で書いた言葉。relay は、チャットのエージェントが取り次いだ言葉。change は、見張っている記録が変わった。peer は、ほかの Bot に頼んだことへの返事。 */
+export type BotEventKind = "owner" | "answer" | "relay" | "approved" | "rejected" | "failed" | "change" | "peer";
 
 /** 前の回から今までにあったこと。次の回の初めに渡す。 */
 export interface BotEvent {
@@ -41,17 +41,39 @@ export interface BotEvent {
   at: number;
   kind: BotEventKind;
   text: string;
-  /** answer のとき、答えた質問。Bot が書いた文なので、持ち主の言葉（text）と分けておく。 */
+  /** answer のときは答えた質問、peer のときは頼んだこと。Bot が書いた文なので、text と分けておく。 */
   about?: string;
+  /** peer のとき。返事を受けて話が続いている回数、外のページを読んで書いた返事か、返事をくれた Bot が開いたページ。 */
+  round?: number;
+  outside?: boolean;
+  urls?: string[];
 }
 
-export type BotTrigger = "schedule" | "self" | "event" | "manual" | "trial";
+/** ほかの Bot に頼んで、返事を待っていること。 */
+/** これより古い頼みの返事は、もう来ない。話の期限は15分。 */
+const ASKED_KEEP_MS = HOUR_MS;
+
+/** 返事の来ない頼みを、いつまでも待たない。 */
+export function dropStaleAsked(state: BotState, now: number): BotState {
+  const asked = state.asked.filter((item) => now - item.at < ASKED_KEEP_MS);
+  return asked.length === state.asked.length ? state : { ...state, asked };
+}
+
+export interface BotAsked {
+  id: string;
+  at: number;
+  to: string[];
+  text: string;
+}
+
+export type BotTrigger = "schedule" | "self" | "event" | "manual" | "trial" | "talk";
 export const BOT_TRIGGER_LABEL: Readonly<Record<BotTrigger, string>> = {
   schedule: "予定",
   self: "自分で決めた時刻",
   event: "出来事",
   manual: "手で動かした",
-  trial: "試運転"
+  trial: "試運転",
+  talk: "話しかけられた"
 };
 
 export interface BotState {
@@ -69,6 +91,14 @@ export interface BotState {
   idle: number;
   /** モデルの呼び出しなど、一時的な失敗が続いた数。 */
   failures: number;
+  asked: BotAsked[];
+  /** 作業メモややること一覧に、外のページやほかの Bot の言葉をもとに書いたことがある。 */
+  outside: boolean;
+  /**
+   * 外のページを読んで書かれた言葉を、ほかの Bot から受け取った。記録、作業メモ、やること一覧に残るので、その回だけでなく、
+   * 持ち主が解くまで、自分で書き込ませない（提案に下げる）。
+   */
+  guarded: boolean;
 }
 
 export const BOT_TASK_MAX = 40;
@@ -77,6 +107,8 @@ export const BOT_TASK_NOTE_MAX = 400;
 export const BOT_MEMO_MAX = 4000;
 export const BOT_INBOX_MAX = 50;
 export const BOT_EVENT_CHARS = 2000;
+/** 何体かの返事を1つにまとめて渡すので、長めにする。 */
+const BOT_PEER_CHARS = 6000;
 /** 前進のない回がこれだけ続いたら、持ち主に聞く。 */
 export const BOT_IDLE_MAX = 3;
 export const BOT_FAILURE_MAX = 3;
@@ -94,7 +126,7 @@ export const BOT_EVENT_DELAY_MS = 2 * 60 * 1000;
 export const BOT_CHANGE_DELAY_MS = 10 * 60 * 1000;
 
 export function emptyBotState(): BotState {
-  return { tasks: [], taskSeq: 0, memo: "", inbox: [], wakeAt: null, wakeFor: null, question: null, idle: 0, failures: 0 };
+  return { tasks: [], taskSeq: 0, memo: "", inbox: [], wakeAt: null, wakeFor: null, question: null, idle: 0, failures: 0, asked: [], outside: false, guarded: false };
 }
 
 export function openTasks(tasks: readonly BotTask[]): BotTask[] {
@@ -153,7 +185,7 @@ export function applyTaskUpdates(state: Pick<BotState, "tasks" | "taskSeq">, raw
 
 /** 出来事を足す。持ち主の言葉と返事は、すぐ起こす。承認と却下は、続けて来る分を待ってから1回だけ起こす。 */
 export function addBotEvent(state: BotState, event: BotEvent, now: number, awake: boolean): BotState {
-  const text = clip(event.text, BOT_EVENT_CHARS);
+  const text = clip(event.text, event.kind === "peer" ? BOT_PEER_CHARS : BOT_EVENT_CHARS);
   // 同じ変化が続けて来たら、1つにする。
   const before = event.kind === "change" ? state.inbox.filter((item) => item.kind !== "change" || item.text !== text) : state.inbox;
   const inbox = keepOwnerWords([...before, { ...event, text }]);
@@ -161,7 +193,7 @@ export function addBotEvent(state: BotState, event: BotEvent, now: number, awake
   const next: BotState = { ...state, inbox, ...(answered ? { question: null, idle: 0, failures: 0 } : {}) };
   // 質問への返事を待っているあいだは、持ち主が画面で書いた言葉のほかでは起こさない。
   if (!awake || next.question !== null) return next;
-  const at = answered || event.kind === "relay" ? now : now + (event.kind === "change" ? BOT_CHANGE_DELAY_MS : BOT_EVENT_DELAY_MS);
+  const at = answered || event.kind === "relay" || event.kind === "peer" ? now : now + (event.kind === "change" ? BOT_CHANGE_DELAY_MS : BOT_EVENT_DELAY_MS);
   return next.wakeAt !== null && next.wakeAt <= at ? next : { ...next, wakeAt: at, wakeFor: "event" };
 }
 
@@ -191,6 +223,10 @@ export interface BotRunEnd {
   nextInHours?: number;
   tasks?: Pick<BotState, "tasks" | "taskSeq">;
   memo?: string;
+  /** 外のページやほかの Bot の言葉を読んだ。 */
+  outside?: boolean;
+  /** 外のページを読んで書かれた言葉を、ほかの Bot から受け取った。 */
+  guarded?: boolean;
   /** その回に渡した出来事。結果に反映したので消す。 */
   taken: readonly string[];
 }
@@ -220,6 +256,8 @@ function settleOnce(state: BotState, config: BotConfig, end: BotRunEnd, now: num
     ...state,
     ...(end.tasks ?? {}),
     ...(end.memo !== undefined ? { memo: clip(end.memo, BOT_MEMO_MAX) } : {}),
+    outside: state.outside || end.outside === true,
+    guarded: state.guarded || end.guarded === true,
     wakeAt: null,
     wakeFor: null
   };
@@ -294,6 +332,11 @@ export function jstMonthStart(now: number): number {
 function nextJstMonth(now: number): number {
   const date = new Date(now + JST_OFFSET_MS);
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1, 0, 5) - JST_OFFSET_MS;
+}
+
+/** 話しかけられて答えた回の結果を当てる。予定、質問、失敗の数、作業メモには触れない。 */
+export function settleBotTalk(state: BotState, end: Pick<BotRunEnd, "tasks" | "outside" | "guarded">): BotState {
+  return { ...state, ...(end.tasks ?? {}), outside: state.outside || end.outside === true, guarded: state.guarded || end.guarded === true };
 }
 
 /** 保存から読んだ状態。無い項目は初めの値にする。 */

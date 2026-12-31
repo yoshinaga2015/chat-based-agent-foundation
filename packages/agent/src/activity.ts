@@ -351,7 +351,7 @@ export function describeToolActivity(
           : op === "trial" ? ["Bot の試運転を頼んでいます", "Bot の試運転を頼んだ"]
             : op === "run" ? ["Bot を動かしています", "Bot を動かした"]
               : op === "pause" ? ["Bot を止めています", "Bot を止めた"]
-                : op === "tell" ? ["Bot に伝えています", "Bot に伝えた"] : ["Bot の一覧を見ています", "Bot の一覧を見た"];
+                : op === "tell" ? ["Bot に伝えています", "Bot に伝えた"] : op === "ask" ? ["Bot に聞いています", "Bot に聞いた"] : ["Bot の一覧を見ています", "Bot の一覧を見た"];
       return { kind, label: status === "running" ? words[0]! : status === "ok" ? words[1]! : "Bot の操作に失敗" };
     }
     case "propose_plan":

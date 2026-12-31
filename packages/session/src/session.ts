@@ -62,6 +62,7 @@ import {
   type DomainRouteRequest,
   formatMcpProbeReason,
   resolveDailyTokenCap,
+  readsOutside,
   runLiveTurn,
   snapshot,
   TOKEN_CAP_MESSAGE,
@@ -749,7 +750,7 @@ async function draftSpeakMounted(
             threads: withFiles.threads.map((thread) => ({ id: thread.id, title: thread.title, model: thread.model ?? null, active: thread.id === withFiles.activeThreadId })),
             mailSending: withFiles.desk.sendEnabled,
             ...withCost(unattendedCostOf(withFiles.desk, now)),
-            ...(adapters.bots ? { bots: adapters.bots } : {}),
+            ...(adapters.bots ? { bots: adapters.bots, heardOutside: attachments.length > 0 || heardOutside(withFiles) } : {}),
             artifacts: withFiles.desk.artifacts.map(({ id, title, body, source }) => ({ id, title, body, ...(source ? { source } : {}) }))
           }),
       onTool: (event) => {
@@ -885,10 +886,19 @@ async function autoTitleIfNeeded(
   };
 }
 
+/** 対話モデルに渡す、前の発言の数。 */
+const HISTORY_LINES = 12;
+
+/** 前の返答のうち、モデルに渡すものの中で、外のページや添付の資料を読んでいるか。 */
+function heardOutside(session: Session): boolean {
+  const lines = session.threads.find((item) => item.id === session.activeThreadId)?.lines.slice(-HISTORY_LINES) ?? [];
+  return lines.some((line) => (line.attachments ?? []).length > 0 || (line.activities ?? []).some((activity) => readsOutside(activity.name)));
+}
+
 function activeHistory(session: Session): { role: "user" | "assistant"; content: string }[] {
   const thread = session.threads.find((item) => item.id === session.activeThreadId);
   if (!thread) return [];
-  return thread.lines.slice(-12).map((line) => ({ role: line.role, content: line.text }));
+  return thread.lines.slice(-HISTORY_LINES).map((line) => ({ role: line.role, content: line.text }));
 }
 
 function applyTurn(session: Session, turn: Awaited<ReturnType<typeof runLiveTurn>>): Session {

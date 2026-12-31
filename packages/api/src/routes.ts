@@ -81,7 +81,7 @@ import {
 } from "./store";
 import { addTokens, loadTokensToday } from "./usage";
 import { sendConfirmedMail } from "./mail-send";
-import { countOpenReviews, readBotBriefs } from "./bot-store";
+import { readBotBriefs, readBotMarks } from "./bot-store";
 import { applyBotOps, botsRoute } from "./bots-route";
 import { tickClock } from "./clock";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
@@ -558,14 +558,14 @@ async function mutate(env: Env, fn: (session: Session) => Session | Promise<Sess
 async function productView(env: Env, session: Session, tokensToday?: number, running?: Awaited<ReturnType<typeof runningSpeakRuns>>): Promise<unknown> {
   const tokenCap = resolveDailyTokenCap(process.env);
   // 互いに待つ必要がないので並べる。
-  const [today, activeSpeaks, botReviews] = await Promise.all([
+  const [today, activeSpeaks, botMarks] = await Promise.all([
     tokensToday ?? loadTokensToday(env.DB, STUB_USER_ID),
     running ?? runningSpeakRuns(env),
-    countOpenReviews(env.DB, STUB_USER_ID)
+    readBotMarks(env.DB, STUB_USER_ID)
   ]);
   return {
     ...(viewOf(session, { tokensToday: today, tokenCap }) as object),
-    botReviews,
+    ...botMarks,
     activeSpeak: activeSpeaks.at(-1) ?? null,
     activeSpeaks,
     documentsEnabled: Boolean(env.DOCS),

@@ -1,8 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { UNATTENDED_MODEL, addSpend, aiChat, checkPages, installedAi, openTasks, productBrowserFetch, spentDayYen, spentMonthYen, unattendedCaps, type UnattendedCaps, type UnattendedSpend } from "agent";
+import { UNATTENDED_MODEL, addSpend, costYen, roomNote, type BotPeer, type TokenUsage, aiChat, checkPages, installedAi, openTasks, productBrowserFetch, spentDayYen, spentMonthYen, unattendedCaps, type UnattendedCaps, type UnattendedSpend } from "agent";
 import { mergeCommit, runBot, settleDeskHitl, type Session } from "session";
 import type { BotRunJob, BotRunReport } from "./bot-do";
-import { openReviewsOf, readBot, reserveYen } from "./bot-store";
+import { readBotOverview, reservedYen, reserveYen } from "./bot-store";
 import { botBrowserSession } from "./browser-act-do";
 import { STUB_USER_ID } from "./constants";
 import { applyAi, applyProcessEnv } from "./env";
@@ -39,6 +39,7 @@ export class BotRunner extends WorkerEntrypoint {
     const env = this.env as Env;
     applyProcessEnv(env);
     applyAi(env);
+    if (new URL(request.url).pathname === "/note") return Response.json(await runRoomNote(env, (await request.json()) as RoomNoteJob));
     const job = (await request.json()) as BotRunJob;
     return Response.json(await runBotJob(env, job));
   }
@@ -47,17 +48,19 @@ export class BotRunner extends WorkerEntrypoint {
 type RanReport = Extract<BotRunReport, { kind: "ran" }>;
 
 function report(end: RanReport["end"], summary: string): RanReport {
-  return { kind: "ran", end, summary, yen: 0, steps: [], sources: [], notify: false, proposal: null };
+  return { kind: "ran", end, summary, yen: 0, steps: [], sources: [], notify: false, proposal: null, ask: null, answer: null };
 }
 
 export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport> {
-  const row = await readBot(env.DB, STUB_USER_ID, job.botId);
+  const { bots, reviews, askFirst } = await readBotOverview(env.DB, STUB_USER_ID);
+  const row = bots.find((item) => item.bot.id === job.botId);
   // 始める間際に、設定が変わったか止められた。
   if (!row || row.bot.version !== job.version || (job.trigger !== "trial" && row.bot.status !== "active")) return { kind: "stopped", yen: 0 };
   const ai = installedAi();
   if (!ai) return report({ outcome: null, stopped: "failed" }, "対話モデルに接続できないため、動きませんでした。");
   const { config } = row.bot;
-  const pages = config.pages.length > 0 ? await checkPages(config.pages, job.pages, productBrowserFetch(process.env), process.env) : null;
+  const { talk } = job;
+  const pages = config.pages.length > 0 && !talk ? await checkPages(config.pages, job.pages, productBrowserFetch(process.env), process.env) : null;
   // 時刻が来ただけで、新しい出来事も残りの仕事もなく、見張っているページも同じなら、モデルを呼ばない。
   const idle = (job.trigger === "schedule" || job.trigger === "self") && job.state.inbox.length === 0 && openTasks(job.state.tasks).length === 0;
   if (pages && idle && pages.failed.length === config.pages.length) return report({ outcome: null, stopped: "failed" }, `見張っているページを読めませんでした（${pages.failed.join("、")}）。`);
@@ -65,12 +68,15 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
 
   // 上限を読み、取り置いてから、使った額を読み直す。取り置く前に終わった回の費用を見落とさないため。
   const caps = unattendedCaps(process.env, (await loadFullSession(env)).desk.unattendedCaps);
-  const others = await reserveYen(env.DB, STUB_USER_ID, job.botId, caps.perRunYen);
+  const perRunYen = Math.min(caps.perRunYen, talk?.capYen ?? caps.perRunYen);
+  const others = await reserveYen(env.DB, STUB_USER_ID, job.botId, perRunYen);
   const base = settleDeskHitl(await loadFullSession(env), job.at);
-  const budget = botRunBudget(caps, base.desk.unattendedSpend, { monthYen: job.monthYen, capYen: config.monthYen }, others, job.at);
+  const budget = botRunBudget({ ...caps, perRunYen }, base.desk.unattendedSpend, { monthYen: job.monthYen, capYen: config.monthYen }, others, job.at);
   if (!budget.ok) return report({ outcome: null, stopped: budget.until }, "");
 
-  const waiting = await openReviewsOf(env.DB, STUB_USER_ID, job.botId);
+  const waiting = reviews.filter((review) => review.botId === job.botId);
+  // 頼めるのは、動いている Bot だけ。話しかけられた回では、頼んできた側には頼み返せない。
+  const peers: BotPeer[] = job.canAsk ? bots.filter(({ bot }) => bot.status === "active" && bot.id !== job.botId && !talk?.chain.includes(bot.id)).map(({ bot }) => ({ id: bot.id, name: bot.config.name, purpose: bot.config.purpose })) : [];
   const stub = env.BOT.get(env.BOT.idFromName(job.botId));
   const wanted = async () => ((await stub.fetch(`https://bot/wanted?run=${encodeURIComponent(job.runId)}`).then((response) => response.json())) as { wanted?: boolean }).wanted === true;
   const browserSession = botBrowserSession(env, job.botId);
@@ -80,7 +86,10 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
       bot: row.bot,
       state: job.state,
       recent: job.recent,
-      waiting: waiting.filter((review) => review.payload.kind === "proposal").map((review) => review.title),
+      waiting: waiting.filter((review) => review.payload.kind === "proposal" || review.payload.kind === "talk").map((review) => review.title),
+      peers,
+      askFirst,
+      ...(talk ? { talk } : {}),
       trial: job.trigger === "trial",
       knownUrls: job.knownUrls,
       ...(pages ? { pageNotes: pages.notes } : {}),
@@ -99,9 +108,41 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
     return { ...report({ outcome: null, stopped: "failed" }, "結果を保存できませんでした。"), yen: out.yen };
   }
   if (out.kind === "stopped" || !keep) return { kind: "stopped", yen: out.yen };
-  const { kind, end, summary, yen, steps, sources, notify, proposal } = out;
+  const { kind, end, summary, yen, steps, sources, notify, proposal, ask, answer } = out;
   // 失敗した回では、ページの変化を読めていないかもしれないので、比べる元を進めない。
-  return { kind, end, summary, yen, steps, sources, notify, proposal, ...(pages && end.stopped === undefined ? { pages: pages.marks } : {}) };
+  return { kind, end, summary, yen, steps, sources, notify, proposal, ask, answer, ...(pages && end.stopped === undefined ? { pages: pages.marks } : {}) };
+}
+
+export interface RoomNoteJob {
+  messages: { role: "system" | "user"; content: string }[];
+  at: number;
+}
+
+export interface RoomNoteReport {
+  summary: string | null;
+  yen: number;
+}
+
+/** 進行役のまとめ。費用は、Bot の回と同じ上限から引く。残りがなければ、まとめない。 */
+export async function runRoomNote(env: Env, job: RoomNoteJob): Promise<RoomNoteReport> {
+  const none = { summary: null, yen: 0 };
+  const ai = installedAi();
+  if (!ai) return none;
+  const base = await loadFullSession(env);
+  const caps = unattendedCaps(process.env, base.desk.unattendedCaps);
+  const budget = botRunBudget(caps, base.desk.unattendedSpend, { monthYen: 0, capYen: Number.POSITIVE_INFINITY }, await reservedYen(env.DB, STUB_USER_ID), job.at);
+  if (!budget.ok) return none;
+  const chat = aiChat({ model: UNATTENDED_MODEL, ai });
+  let usage: TokenUsage = { input: 0, output: 0 };
+  const summary = await roomNote(async (request) => {
+    const out = await chat(request);
+    usage = out.usage ?? { input: 0, output: Math.max(0, out.tokens ?? 0) };
+    return out;
+  }, job.messages);
+  const yen = costYen(UNATTENDED_MODEL, usage) ?? 0;
+  const latest = await loadFullSession(env);
+  await commitSession(env, { ...latest, desk: { ...latest.desk, unattendedSpend: addSpend(latest.desk.unattendedSpend, job.at, yen) } }, latest);
+  return { summary, yen };
 }
 
 /** 回の間にほかが保存した記録と併合して保存する。費用は、日ごとの記録に足す。 */

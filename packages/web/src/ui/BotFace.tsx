@@ -1,5 +1,5 @@
 /** Bot の顔。形と色で誰かを、目で今の様子を見せる。文字の名前と様子は、いつも横にあるので、読み上げには出さない。 */
-import type { BotColor, BotFace as BotFaceConfig } from "agent";
+import type { BotColor, BotFace as BotFaceConfig, RoomPerson } from "agent";
 import { BOT_ICON, BOT_SHAPES } from "../botShapes";
 
 /** awake は待っている、working は動いている、asking は持ち主を待っている、asleep は動かない。 */
@@ -31,6 +31,17 @@ export function BotFace(props: { face: BotFaceConfig; mood?: BotMood; size?: num
         )}
       </g>
     </svg>
+  );
+}
+
+/** 何体かの顔を重ねて出す。 */
+export function Faces(props: { people: readonly RoomPerson[]; size: number }) {
+  const shown = props.people.slice(0, 3);
+  return (
+    <span className="flex shrink-0 items-center" aria-hidden>
+      {shown.map((person, index) => <BotFace key={person.id} face={person.face} size={props.size} className={index > 0 ? "-ml-2" : ""} />)}
+      {props.people.length > shown.length ? <span className="ml-0.5 text-xs text-kumo-subtle tabular-nums">+{props.people.length - shown.length}</span> : null}
+    </span>
   );
 }
 

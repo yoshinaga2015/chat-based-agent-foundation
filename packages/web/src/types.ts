@@ -1,4 +1,4 @@
-import type { BotFace } from "agent";
+import type { BotFace, RoomPerson } from "agent";
 
 export interface ThreadActivity {
   id: string;
@@ -306,6 +306,13 @@ type UiPartBody =
       name: string;
       purpose: string;
       face: BotFace;
+    }
+  | {
+      /** Bot に聞いた会話を開く入口。 */
+      kind: "bot_room";
+      id: string;
+      text: string;
+      people: RoomPerson[];
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -455,6 +462,8 @@ export interface ProductView {
   unattendedCost?: { caps: UnattendedCaps; dayYen: number; monthYen: number };
   /** Bot の提案と質問のうち、持ち主の確認を待っている件数。 */
   botReviews?: number;
+  /** Bot がほかの Bot に頼む前に、持ち主の許可を求める。 */
+  botAskFirst?: boolean;
   /** 設定が足りずに使えない能力。設定ページに出す。値は出さず、足りない名前だけ。 */
   capabilityGaps?: { id: string; label: string; missing: string[] }[];
   /** 保存済みサイト。ユーザーIDは出す。パスワードは返さない。 */

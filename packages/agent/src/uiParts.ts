@@ -1,6 +1,7 @@
 /** Generative UI: ツール結果 → チャットに載せる UiPart（決定的マッパ）。 */
 
 import { readBotFace, type BotFace } from "./botFace";
+import type { RoomPerson } from "./botRoom";
 import { domainPack } from "./domain";
 import {
   mediaFromUnknown,
@@ -365,6 +366,13 @@ type UiPartBody =
       name: string;
       purpose: string;
       face: BotFace;
+    }
+  | {
+      /** Bot に聞いた会話を開く入口。 */
+      kind: "bot_room";
+      id: string;
+      text: string;
+      people: RoomPerson[];
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -753,8 +761,14 @@ function mapKanban(result: unknown): UiPart[] {
   return [{ kind: "kanban_snip", cards: [{ id, title, state }] }];
 }
 
+function roomPeople(raw: unknown): RoomPerson[] {
+  return (Array.isArray(raw) ? raw : []).flatMap((row) => (isRecord(row) && typeof row.id === "string" && typeof row.name === "string" ? [{ id: row.id, name: row.name, face: readBotFace(row.face, row.id) }] : []));
+}
+
 /** 1ツール結果 → 0個以上の UiPart（上限前）。 */
 function mapBotCard(result: unknown): UiPart[] {
+  const room = isRecord(result) && isRecord(result.room) ? result.room : null;
+  if (room && typeof room.id === "string" && typeof room.text === "string") return [{ kind: "bot_room", id: room.id, text: room.text, people: roomPeople(room.people) }];
   const bot = isRecord(result) && isRecord(result.bot) ? result.bot : null;
   if (!bot || typeof bot.id !== "string" || typeof bot.name !== "string" || typeof bot.purpose !== "string") return [];
   return [{ kind: "bot_card", id: bot.id, name: bot.name, purpose: bot.purpose, face: readBotFace(bot.face, bot.id) }];
@@ -893,7 +907,8 @@ const UI_KINDS = new Set([
   "mail_card",
   "file",
   "workspace_link",
-  "bot_card"
+  "bot_card",
+  "bot_room"
 ]);
 
 /** hydrate 時: 不正 kind / 必須欠落を落とす。 */
@@ -930,6 +945,12 @@ export function sanitizeUiParts(raw: unknown): UiPart[] {
     }
     if (row.kind === "workspace_link") {
       if (typeof row.title !== "string" || typeof row.label !== "string" || typeof row.target !== "string" || !row.target.trim()) continue;
+    }
+    if (row.kind === "bot_room") {
+      if (typeof row.id !== "string" || typeof row.text !== "string") continue;
+      out.push({ ...(row as Extract<UiPart, { kind: "bot_room" }>), people: roomPeople(row.people) });
+      if (out.length >= UI_PART_MAX) break;
+      continue;
     }
     if (row.kind === "bot_card") {
       if (typeof row.id !== "string" || typeof row.name !== "string" || typeof row.purpose !== "string") continue;
@@ -1180,6 +1201,9 @@ export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   const bots = new Map<string, Extract<UiPart, { kind: "bot_card" }>>();
   for (const part of parts) if (part.kind === "bot_card") bots.set(part.id, part);
   out.push(...bots.values());
+  const rooms = new Map<string, Extract<UiPart, { kind: "bot_room" }>>();
+  for (const part of parts) if (part.kind === "bot_room") rooms.set(part.id, part);
+  out.push(...rooms.values());
   return out.slice(0, UI_PART_MAX);
 }
 

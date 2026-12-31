@@ -144,6 +144,8 @@ declare namespace Cloudflare {
     SPEAK_RUN?: DurableObjectNamespace;
     /** Bot 1体ごとの置き場（BotDO）。 */
     BOT: DurableObjectNamespace;
+    /** Bot との会話1つごとの置き場（RoomDO）。 */
+    ROOM: DurableObjectNamespace;
     USER_SANDBOX: DurableObjectNamespace;
     DB: D1Database;
     AI: WorkerAi;
