@@ -57,6 +57,13 @@ export function toolEffect(call: ToolCall): ToolEffect {
   return "write";
 }
 
+const OUTSIDE_TOOLS: ReadonlySet<string> = new Set(["web_search", "run_agent", "delegate_tasks"]);
+
+/** 外のページや、外の仕組みの返事を読むツールか。パックのツールは、外の情報を読むものが混ざるので、すべて外とみなす。 */
+export function readsOutside(name: string): boolean {
+  return OUTSIDE_TOOLS.has(name) || name.startsWith("browser_") || name.startsWith("mcp_") || domainPack().tools?.some((tool) => tool.name === name) === true;
+}
+
 /**
  * 承認したときに同じ対象へ当たるよう、呼び出しを整える。カードの id は動かすたびに振り直されるので、振られた id を書いておく。
  */

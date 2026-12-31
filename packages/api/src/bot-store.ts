@@ -2,7 +2,7 @@
  * Bot の一覧、設定の版、持ち主の確認待ち（D1）。やること一覧や回の記録は、Bot ごとの BotDO が持つ。
  * 一覧に出す要約（次に起きる時刻、前の回の結果、今月の費用）は、BotDO が回の終わりにここへ写す。画面を開くたびに全部の BotDO を起こさないため。
  */
-import { readBotConfig, type Bot, type BotBrief, type BotConfig, type BotOutcome, type BotProposal, type BotStatus, type DomainChange } from "agent";
+import { readBotConfig, type Bot, type BotBrief, type BotConfig, type BotOutcome, type BotProposal, type BotStatus, type DomainChange, type RoomLast, type RoomPerson } from "agent";
 
 const TABLES = [
   `CREATE TABLE IF NOT EXISTS bots (
@@ -42,6 +42,17 @@ const TABLES = [
   user_id TEXT NOT NULL PRIMARY KEY,
   stopped INTEGER NOT NULL DEFAULT 0,
   digest_at INTEGER
+)`,
+  `CREATE TABLE IF NOT EXISTS bot_rooms (
+  user_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, id)
+)`,
+  `CREATE TABLE IF NOT EXISTS bot_rules (
+  user_id TEXT NOT NULL PRIMARY KEY,
+  ask_first INTEGER NOT NULL DEFAULT 0
 )`
 ];
 
@@ -72,11 +83,13 @@ export interface BotRow {
   summary: BotSummary;
 }
 
-/** notice は、頼まれた知らせ。読んだら閉じるだけ。 */
-export type ReviewKind = "proposal" | "question" | "config" | "notice";
+/** notice は、頼まれた知らせ。読んだら閉じるだけ。talk は、ほかの Bot に頼む許可。 */
+export type ReviewKind = "proposal" | "question" | "config" | "notice" | "talk";
 /** 一覧で見せる分だけ。提案の呼び出しと裏付けは大きいので、承認するときだけ読む（proposal の列）。 */
 export type ReviewPayload =
-  | { kind: "proposal"; changes: DomainChange[] }
+  /** via は、ほかの Bot や会話から頼まれた書き込みのとき、その経路。 */
+  | { kind: "proposal"; changes: DomainChange[]; via?: string }
+  | { kind: "talk"; to: string[]; names: string[]; text: string; texts: Record<string, string>; round: number; outside: boolean; urls: string[] }
   | { kind: "question"; question: string }
   | { kind: "notice" }
   | { kind: "config"; base: number; config: BotConfig; changes: DomainChange["lines"] };
@@ -114,45 +127,80 @@ const applyingBefore = (now: number) => now - APPLY_STUCK_MS;
 const BOT_COLUMNS = "id, version, status, config, summary, created_at, updated_at";
 const REVIEW_COLUMNS = "id, bot_id, title, payload, created_at";
 
+/** 一覧に出す会話。やり取りの全文は RoomDO が持つ。 */
+export interface RoomRow {
+  id: string;
+  members: RoomPerson[];
+  /** まだ答えを待っている。 */
+  open: boolean;
+  last: RoomLast | null;
+}
+
+const ROOMS_SHOWN = 30;
+
 export interface BotOverview {
   bots: BotRow[];
   reviews: BotReview[];
   stopped: boolean;
+  /** ほかの Bot に頼む前に、持ち主の許可を求める。 */
+  askFirst: boolean;
+  /** 新しい順。 */
+  rooms: RoomRow[];
 }
 
 /** 画面の一覧に要るものを、1回の往復で読む。 */
 export async function readBotOverview(db: D1Database, userId: string): Promise<BotOverview> {
   await ensureBotSchema(db);
-  const [bots, reviews, settings] = (await db.batch([
+  const [bots, reviews, settings, rules, rooms] = (await db.batch([
     db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? ORDER BY created_at`).bind(userId),
     db.prepare(`SELECT ${REVIEW_COLUMNS} FROM bot_reviews WHERE user_id = ? AND ${OPEN} ORDER BY created_at`).bind(userId, applyingBefore(Date.now())),
-    db.prepare("SELECT stopped FROM bot_settings WHERE user_id = ?").bind(userId)
-  ])) as [D1Result<RawBot>, D1Result<RawReview>, D1Result<{ stopped: number }>];
-  return { bots: bots.results.flatMap(rowOf), reviews: reviews.results.map(reviewOf), stopped: settings.results[0]?.stopped === 1 };
+    db.prepare("SELECT stopped FROM bot_settings WHERE user_id = ?").bind(userId),
+    db.prepare("SELECT ask_first FROM bot_rules WHERE user_id = ?").bind(userId),
+    db.prepare(`SELECT id, payload FROM bot_rooms WHERE user_id = ? ORDER BY updated_at DESC LIMIT ${ROOMS_SHOWN}`).bind(userId)
+  ])) as [D1Result<RawBot>, D1Result<RawReview>, D1Result<{ stopped: number }>, D1Result<{ ask_first: number }>, D1Result<{ id: string; payload: string }>];
+  return {
+    bots: bots.results.flatMap(rowOf),
+    reviews: reviews.results.map(reviewOf),
+    stopped: settings.results[0]?.stopped === 1,
+    askFirst: rules.results[0]?.ask_first === 1,
+    rooms: rooms.results.map((row) => ({ ...(JSON.parse(row.payload) as Omit<RoomRow, "id">), id: row.id }))
+  };
 }
 
 /** チャットに渡す一覧。 */
 export async function readBotBriefs(db: D1Database, userId: string): Promise<BotBrief[]> {
-  const { bots, reviews } = await readBotOverview(db, userId);
+  const { bots, reviews, rooms, stopped } = await readBotOverview(db, userId);
   return bots.map(({ bot, summary }) => ({
     bot,
     wakeAt: summary.wakeAt,
     waiting: reviews.filter((review) => review.botId === bot.id).length,
     last: summary.last?.text ?? null,
+    held: stopped,
+    talks: rooms.filter((room) => room.last !== null && room.members.some((member) => member.id === bot.id)).slice(0, 2).map((room) => ({ with: room.members.filter((member) => member.id !== bot.id).map((member) => member.name), open: room.open, ...room.last! })),
     ...(reviews.some((review) => review.botId === bot.id && review.payload.kind === "question") ? { question: reviews.find((review) => review.botId === bot.id && review.payload.kind === "question")!.title } : {})
   }));
 }
 
-export async function countOpenReviews(db: D1Database, userId: string): Promise<number> {
+/** どの画面でも使う、確認待ちの数と、設定の画面に出す決まり。 */
+export async function readBotMarks(db: D1Database, userId: string): Promise<{ botReviews: number; botAskFirst: boolean }> {
   await ensureBotSchema(db);
-  const row = await db.prepare(`SELECT COUNT(*) AS n FROM bot_reviews WHERE user_id = ? AND ${OPEN}`).bind(userId, applyingBefore(Date.now())).first<{ n: number }>();
-  return row?.n ?? 0;
+  const [reviews, rules] = (await db.batch([
+    db.prepare(`SELECT COUNT(*) AS n FROM bot_reviews WHERE user_id = ? AND ${OPEN}`).bind(userId, applyingBefore(Date.now())),
+    db.prepare("SELECT ask_first FROM bot_rules WHERE user_id = ?").bind(userId)
+  ])) as [D1Result<{ n: number }>, D1Result<{ ask_first: number }>];
+  return { botReviews: reviews.results[0]?.n ?? 0, botAskFirst: rules.results[0]?.ask_first === 1 };
 }
 
 export async function readBot(db: D1Database, userId: string, id: string): Promise<BotRow | null> {
   await ensureBotSchema(db);
   const raw = await db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? AND id = ?`).bind(userId, id).first<RawBot>();
   return raw ? rowOf(raw)[0] ?? null : null;
+}
+
+/** 行があるか。設定が読めないだけの Bot も、ある。 */
+export async function botExists(db: D1Database, userId: string, id: string): Promise<boolean> {
+  await ensureBotSchema(db);
+  return (await db.prepare("SELECT id FROM bots WHERE user_id = ? AND id = ?").bind(userId, id).first()) !== null;
 }
 
 export async function insertBot(db: D1Database, userId: string, id: string, config: BotConfig, now: number): Promise<void> {
@@ -236,12 +284,6 @@ export async function readOpenReview(db: D1Database, userId: string, id: string)
   return raw ? { review: reviewOf(raw), proposal: raw.proposal ? (JSON.parse(raw.proposal) as BotProposal) : null } : null;
 }
 
-export async function openReviewsOf(db: D1Database, userId: string, botId: string): Promise<BotReview[]> {
-  await ensureBotSchema(db);
-  const rows = await db.prepare(`SELECT ${REVIEW_COLUMNS} FROM bot_reviews WHERE user_id = ? AND bot_id = ? AND ${OPEN} ORDER BY created_at`).bind(userId, botId, applyingBefore(Date.now())).all<RawReview>();
-  return rows.results.map(reviewOf);
-}
-
 /**
  * 確認待ちを終える。もう終わっていれば false（二度押しで、同じ書き込みを二度当てない）。
  * applying は、承認した提案を当てている途中。当て終えたら finishReview で決める。途中で落ちたら、少しあとに開いたままへ戻る。
@@ -265,6 +307,37 @@ export async function withdrawReviews(db: D1Database, userId: string, botId: str
   await ensureBotSchema(db);
   const base = "UPDATE bot_reviews SET status = 'withdrawn', decided_at = ? WHERE user_id = ? AND bot_id = ? AND status = 'open'";
   await (kind ? db.prepare(`${base} AND kind = ?`).bind(now, userId, botId, kind) : db.prepare(base).bind(now, userId, botId)).run();
+}
+
+export async function saveRoomRow(db: D1Database, userId: string, room: RoomRow, now: number): Promise<void> {
+  await ensureBotSchema(db);
+  const { id, ...payload } = room;
+  await db
+    .prepare("INSERT INTO bot_rooms (user_id, id, payload, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at")
+    .bind(userId, id, JSON.stringify(payload), now)
+    .run();
+}
+
+export async function readRoomRow(db: D1Database, userId: string, id: string): Promise<RoomRow | null> {
+  await ensureBotSchema(db);
+  const row = await db.prepare("SELECT payload FROM bot_rooms WHERE user_id = ? AND id = ?").bind(userId, id).first<{ payload: string }>();
+  return row ? { ...(JSON.parse(row.payload) as Omit<RoomRow, "id">), id } : null;
+}
+
+export async function deleteRoomRow(db: D1Database, userId: string, id: string): Promise<void> {
+  await ensureBotSchema(db);
+  await db.prepare("DELETE FROM bot_rooms WHERE user_id = ? AND id = ?").bind(userId, id).run();
+}
+
+export async function readAskFirst(db: D1Database, userId: string): Promise<boolean> {
+  await ensureBotSchema(db);
+  const row = await db.prepare("SELECT ask_first FROM bot_rules WHERE user_id = ?").bind(userId).first<{ ask_first: number }>();
+  return row?.ask_first === 1;
+}
+
+export async function setAskFirst(db: D1Database, userId: string, on: boolean): Promise<void> {
+  await ensureBotSchema(db);
+  await db.prepare("INSERT INTO bot_rules (user_id, ask_first) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET ask_first = excluded.ask_first").bind(userId, on ? 1 : 0).run();
 }
 
 /** 自動で動くものを、すべて止めているか。 */

@@ -17,6 +17,7 @@ import {
   type BotConfig
 } from "./bots";
 import { BOT_COLORS, BOT_COLOR_LABEL, BOT_SHAPE_COUNT, nextBotFace, type BotFace } from "./botFace";
+import { ROOM_BOTS_MAX, ROOM_TEXT_MAX, roomIdOf, type RoomLast } from "./botRoom";
 import { botBriefLine } from "./botRun";
 
 export interface BotBrief {
@@ -28,6 +29,10 @@ export interface BotBrief {
   question?: string;
   /** 前の回の結果の要約。 */
   last: string | null;
+  /** 自動で動くものを、すべて止めている。 */
+  held?: boolean;
+  /** 最近の会話。新しい順。 */
+  talks?: (RoomLast & { with: string[]; open: boolean })[];
 }
 
 export type BotOp =
@@ -36,13 +41,15 @@ export type BotOp =
   | { type: "trial"; id: string }
   | { type: "run"; id: string }
   | { type: "pause"; id: string }
-  | { type: "tell"; id: string; text: string };
+  /** outside は、外のページや資料を読んだあとの言葉。 */
+  | { type: "tell"; id: string; text: string; outside: boolean }
+  | { type: "ask"; ids: string[]; text: string; outside: boolean };
 
 export const BOT_TELL_MAX = 2000;
 
 type Refusal = { ok: false; reason: "invalid_value" | "record_not_found" | "unavailable"; detail: Record<string, unknown> & { constraint: string } };
 
-const OPS = ["list", "create", "edit", "trial", "run", "pause", "tell"] as const;
+const OPS = ["list", "create", "edit", "trial", "run", "pause", "tell", "ask"] as const;
 
 /** モデルに見せる引数の名前と、設定の項目。 */
 const CONFIG_KEYS: Readonly<Record<string, keyof BotConfig>> = {
@@ -67,16 +74,18 @@ export function manageBotDef(): { description: string; parameters: Record<string
   const watches = botWatches();
   return {
     description: [
-      "Bot（目的を持ち、利用者がいないあいだも自分で起きて一手ずつ進めるエージェント）を扱う。op: create で下書きを作る、edit で設定を直す、trial で試運転する、run で今すぐ1回動かす、pause で止める、tell で Bot に言葉を伝える、list で一覧。",
+      "Bot（目的を持ち、利用者がいないあいだも自分で起きて一手ずつ進めるエージェント）を扱う。op: create で下書きを作る、edit で設定を直す、trial で試運転する、run で今すぐ1回動かす、pause で止める、tell で Bot に言葉を伝える、ask で何体かに一度に聞く、list で一覧と最近の会話。",
       "使う: 「見張って」「任せたい」「目標に向けて進めておいて」のように、続けて自分で考えて動く役を頼まれたとき。決まった文を決まった時刻に繰り返すだけなら schedule_task。",
       "create の前に、目的がひとことで言えるか、いつ終わるか（終わらない見張りか）を確かめ、分からなければ1つだけ聞く。目的は利用者の言葉で、対象と範囲が分かるように書く。",
+      "ask の答えは、この返答には間に合わない。Bot の画面の会話に、それぞれの答えとまとめが出る。答えを聞かれたら list で見て、届いた分を伝える。まだなら、待っていることだけを伝え、tell や ask で聞き直さない。答えの中身を想像して書かない。",
       "有効にする操作と、Bot の質問に答える操作は無い。どちらも利用者が Bot の画面で行う。動いている Bot の設定の変更は、利用者の確認を待ってから変わる。"
     ].join(" "),
     parameters: {
       type: "object",
       properties: {
         op: { type: "string", enum: [...OPS] },
-        id: { type: "string", description: "create と list のほかで要る。画面状態の Bot の id" },
+        id: { type: "string", description: "create、ask、list のほかで要る。画面状態の Bot の id" },
+        ids: { type: "array", items: { type: "string" }, description: `ask で聞く Bot の id。${ROOM_BOTS_MAX}体まで。有効な Bot だけ` },
         name: { type: "string", description: "Bot の名前。役割が分かる短い名前" },
         face: {
           type: "object",
@@ -106,7 +115,7 @@ export function manageBotDef(): { description: string; parameters: Record<string
         pages: { type: "array", items: { type: "string" }, description: `見張るページの https の URL（${BOT_PAGE_MAX}件まで）。変わっていなければ費用をかけずに終える。更新を見張る目的で、ページが決まっているときに使う` },
         mail: { type: "boolean", description: "提案、質問、知らせをメールで送るか。既定は true" },
         month_yen: { type: "integer", description: "この Bot の1か月の費用の上限（円）。利用者が言ったときだけ" },
-        text: { type: "string", description: "tell で伝える言葉" }
+        text: { type: "string", description: "tell で伝える言葉、ask で聞くこと。利用者の言葉で、対象が分かるように書く" }
       },
       required: ["op"]
     }
@@ -114,7 +123,7 @@ export function manageBotDef(): { description: string; parameters: Record<string
 }
 
 export function manageBotTool(
-  input: { bots?: readonly BotBrief[]; now: number },
+  input: { bots?: readonly BotBrief[]; now: number; outside?: boolean },
   push: (op: BotOp) => void,
   args: unknown,
   newId: () => string = () => `bot-${crypto.randomUUID().slice(0, 8)}`
@@ -133,7 +142,8 @@ export function manageBotTool(
         purpose: row.bot.config.purpose,
         wakes: botWakeText(row.bot.config),
         ...(row.waiting > 0 ? { waiting_for_owner: row.waiting } : {}),
-        ...(row.last ? { last_run: row.last } : {})
+        ...(row.last ? { last_run: row.last } : {}),
+        ...(row.talks && row.talks.length > 0 ? { recent_talks: row.talks.map((talk) => ({ with: talk.with, from: talk.from, asked: talk.text, answer: talk.result ?? "まだ1つも届いていない", ...(talk.open ? { waiting: "まだ全員の答えはそろっていない" } : {}) })) } : {})
       }))
     };
   }
@@ -145,6 +155,18 @@ export function manageBotTool(
     const id = newId();
     push({ type: "create", id, config: checked.config });
     return { ok: true, accepted: true, ...cardOf(id, checked.config), note: "下書きを作った。まだ動かない。利用者が Bot の画面で試運転し、有効にする" };
+  }
+  if (op === "ask") {
+    const ids = Array.isArray(record["ids"]) ? [...new Set(record["ids"].filter((item): item is string => typeof item === "string"))] : [];
+    const asked = ids.flatMap((item) => bots.filter((row) => row.bot.id === item));
+    const text = typeof record["text"] === "string" ? record["text"].trim() : "";
+    if (ids.length === 0 || ids.length > ROOM_BOTS_MAX || asked.length < ids.length) return { ok: false, reason: "invalid_value", detail: { constraint: `ids は画面状態の Bot の一覧にある id を${ROOM_BOTS_MAX}体まで` } };
+    const idle = asked.filter((row) => row.bot.status !== "active").map((row) => row.bot.config.name);
+    if (idle.length > 0) return { ok: false, reason: "invalid_value", detail: { constraint: `答えられるのは有効な Bot だけ。${idle.join("、")} は有効ではない` } };
+    if (!text || [...text].length > ROOM_TEXT_MAX) return { ok: false, reason: "invalid_value", detail: { constraint: `text に聞くことを${ROOM_TEXT_MAX}文字までで入れる` } };
+    if (asked.some((row) => row.held)) return { ok: false, reason: "unavailable", detail: { constraint: "自動実行をすべて止めているので、Bot は答えられない。再開は利用者が Bot の画面で行う" } };
+    push({ type: "ask", ids, text, outside: input.outside === true });
+    return { ok: true, accepted: true, room: { id: roomIdOf(ids), text, people: asked.map((row) => ({ id: row.bot.id, name: row.bot.config.name, face: row.bot.config.face })) }, note: "聞いた。答えは Bot の画面の会話に出る。この返答では、聞いたことだけを伝える" };
   }
   const id = typeof record["id"] === "string" ? record["id"].trim() : "";
   const found = bots.find((row) => row.bot.id === id)?.bot;
@@ -164,7 +186,7 @@ export function manageBotTool(
   if (op === "tell") {
     const text = typeof record["text"] === "string" ? record["text"].trim() : "";
     if (!text || [...text].length > BOT_TELL_MAX) return { ok: false, reason: "invalid_value", detail: { constraint: `text に伝える言葉を${BOT_TELL_MAX}文字までで入れる` } };
-    push({ type: "tell", id, text });
+    push({ type: "tell", id, text, outside: input.outside === true });
     const asking = bots.find((row) => row.bot.id === id)?.question;
     const note = asking ? `伝えた。Bot は質問（${asking}）への返事を待っている。返事は、利用者が Bot の画面で書く` : found.status === "active" ? "伝えた。Bot はすぐに1回動く" : "伝えた。Bot は止まっているので、動かしたときに読む";
     return { ok: true, accepted: true, ...cardOf(id, found.config), note };

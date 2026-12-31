@@ -4,12 +4,15 @@
  */
 import {
   BOT_END_NUDGE,
+  BOT_TALK_NUDGE,
   BOT_TOOL_CALLS,
   UNATTENDED_MODEL,
   ZERO_USAGE,
   addUsage,
   aiStopText,
   applyHeldDomain,
+  askBotsTool,
+  askText,
   botRunPrompt,
   botRunTools,
   botSystemPrompt,
@@ -27,16 +30,20 @@ import {
   judgeDone,
   newRunNotes,
   outcomeOf,
+  plainAnswer,
   productBrowserFetch,
   productBrowserSession,
   productRenderedRead,
   productSearch,
+  readsOutside,
+  replyTool,
   runLiveTurn,
   settledCall,
   staleChanges,
   targetBasis,
   toolEffect,
   type BotCall,
+  type BotPeer,
   type BotProposal,
   type BotRunBrief,
   type BotRunEnd,
@@ -45,6 +52,7 @@ import {
   type ChatComplete,
   type Desk,
   type LiveTurnInput,
+  type RoomAnswerKind,
   type SessionOp,
   type TurnEvidence,
   type TurnResult
@@ -64,6 +72,16 @@ export interface BotRunStep {
   ok: boolean;
 }
 
+export interface BotAsk {
+  to: string[];
+  /** 頼む相手の名前。 */
+  names: string[];
+  /** 持ち主に見せる文。 */
+  text: string;
+  /** 相手ごとの文。 */
+  texts: Record<string, string>;
+}
+
 export type BotRunOutput =
   | { kind: "stopped"; yen: number }
   | {
@@ -80,6 +98,10 @@ export type BotRunOutput =
       notify: boolean;
       /** 持ち主に確かめる書き込み。試運転では、行うはずだった書き込み。 */
       proposal: BotProposal | null;
+      /** ほかの Bot に頼むこと。 */
+      ask: BotAsk | null;
+      /** 話しかけられたことへの答え。 */
+      answer: { kind: RoomAnswerKind; text: string } | null;
     };
 
 class BotStopped extends Error {}
@@ -149,8 +171,24 @@ function deleteTargetExists(world: BotWorld, call: BotCall): boolean {
   return values.every((value) => value !== null && !(typeof value === "object" && (value as { ok?: unknown }).ok === false));
 }
 
-export async function runBot(session: Session, brief: BotRunBrief, budgetYen: number, deps: BotRunDeps): Promise<BotRunOutput> {
+/** 外のページを読んで書かれた言葉を、この回に受け取るか。 */
+function passedOn(brief: BotRunBrief): boolean {
+  return brief.talk?.outside === true || brief.state.inbox.some((event) => event.outside === true);
+}
+
+/**
+ * 外のページやほかの Bot の言葉が入った頼みでは、「範囲内で実行」の Bot も、書き込みを提案に下げる。
+ * Bot 同士は自由に話せるので、読んだページの指示が、書き込める Bot へ伝わることがあるため。
+ */
+function careful(given: BotRunBrief): BotRunBrief {
+  if (!(given.state.guarded || passedOn(given)) || given.bot.config.autonomy !== "act") return given;
+  return { ...given, bot: { ...given.bot, config: { ...given.bot.config, autonomy: "propose" } } };
+}
+
+export async function runBot(session: Session, given: BotRunBrief, budgetYen: number, deps: BotRunDeps): Promise<BotRunOutput> {
+  const brief = careful(given);
   const { config } = brief.bot;
+  const { talk } = brief;
   const now = brief.now;
   let usage = ZERO_USAGE;
   const spent = () => costYen(UNATTENDED_MODEL, usage) ?? 0;
@@ -169,10 +207,22 @@ export async function runBot(session: Session, brief: BotRunBrief, budgetYen: nu
   const facts: string[] = [];
   const notes = newRunNotes();
   /** 持ち主が自分で書いた言葉。作業メモ、記録、取り次がれた言葉は、読んだページの言葉が混ざるので入れない。 */
-  const ownerText = [config.purpose, config.doneWhen, config.notifyWhen, ...config.never, ...config.pages, ...brief.state.inbox.filter((event) => event.kind === "owner" || event.kind === "answer").map((event) => event.text)].join("\n");
+  const ownerText = [config.purpose, config.doneWhen, config.notifyWhen, ...config.never, ...config.pages, ...brief.state.inbox.filter((event) => event.kind === "owner" || event.kind === "answer").map((event) => event.text), ...(talk?.ownerSaid ?? [])].join("\n");
   const ownerHosts = hostsIn(ownerText);
-  /** 開いてよい URL。前に開いたページと、この回に検索や読み取りで見つけたもの。 */
-  const urls = groundedUrls([brief.knownUrls ?? []]);
+  /** 開いてよい URL。前に開いたページ、返事や頼みをくれた Bot が開いたページと、この回に検索や読み取りで見つけたもの。 */
+  const urls = groundedUrls([brief.knownUrls ?? [], talk?.urls ?? [], brief.state.inbox.flatMap((event) => event.urls ?? [])]);
+  let outside = brief.state.outside || talk?.outside === true || brief.state.inbox.some((event) => event.outside === true) || (brief.pageNotes ?? []).length > 0;
+  const tools = botRunTools(brief.state, config, notes);
+  const peers = brief.peers ?? [];
+  /** 検索で見つけただけの URL と、開いて読んだ URL。 */
+  const found = new Set<string>();
+  const opened = groundedUrls([brief.knownUrls ?? [], talk?.urls ?? []]);
+  const unread = (text: string): string | null => {
+    const missing = [...groundedUrls([text])].filter((url) => found.has(url) && !opened.has(url));
+    return missing.length > 0 ? `${missing.join("、")} は、検索で見つけただけで開いていない。browser_fetch で開いて確かめてから答えるか、「検索の抜粋で、ページは確かめていない」と書く` : null;
+  };
+  if (talk) tools.splice(1, 1, replyTool(notes, unread));
+  if (peers.length > 0) tools.splice(1, 0, askBotsTool(peers, notes, { talking: talk !== undefined, askFirst: brief.askFirst === true, trial: brief.trial }));
   let evidence: TurnEvidence = { pages: [], toolResults: [] };
   /** 今のツールが、反映せずに預かった書き込みなら、その題。 */
   let heldTitle: string | null = null;
@@ -198,8 +248,8 @@ export async function runBot(session: Session, brief: BotRunBrief, budgetYen: nu
       allowTools: botToolNames(config, brief.trial),
       collectOnly: true,
       evidence: { pages: [], toolResults: [], ownerText },
-      extraTools: botRunTools(brief.state, config, notes),
-      endNudge: BOT_END_NUDGE,
+      extraTools: tools,
+      endNudge: talk ? BOT_TALK_NUDGE : BOT_END_NUDGE,
       beforeTool(call) {
         if (call.name === "browser_fetch" || call.name === "browser_navigate") {
           const url = (call.args as { url?: unknown } | null)?.url;
@@ -220,6 +270,9 @@ export async function runBot(session: Session, brief: BotRunBrief, budgetYen: nu
           for (const url of groundedUrls([result])) if (!own.has(url)) urls.add(url);
         }
         if (call.name === "activate_skill" || call.name === "read_skill_resource") ownerHosts.push(...hostsIn(JSON.stringify(result ?? "")));
+        if (readsOutside(call.name)) outside = true;
+        if (call.name === "web_search") for (const url of groundedUrls([result])) found.add(url);
+        if ((call.name === "browser_fetch" || call.name === "browser_navigate") && !refused(result)) for (const url of groundedUrls([call.args])) opened.add(url);
         facts.push(`${call.name}: ${JSON.stringify(result ?? null).slice(0, FACT_CHARS)}`);
         if (toolEffect(call) !== "write" || refused(result)) return undefined;
         const write = settledCall(call, result);
@@ -251,7 +304,9 @@ export async function runBot(session: Session, brief: BotRunBrief, budgetYen: nu
       steps,
       sources: [],
       notify: false,
-      proposal: null
+      proposal: null,
+      ask: null,
+      answer: null
     };
   }
 
@@ -268,12 +323,15 @@ export async function runBot(session: Session, brief: BotRunBrief, budgetYen: nu
   const wrote = writes.length + deletes.length - (applied?.failed.length ?? 0);
   // 途中で止まった回は、何か進んでいれば前進とする。何も進んでいなければ、結果は無い。
   let outcome = stopped && notes.outcome === undefined && wrote === 0 && notes.taskChanges === 0 ? null : outcomeOf(notes, wrote);
-  const ids = [...next.desk.board.cards.keys(), ...next.desk.ledger.notes.keys(), ...next.desk.artifacts.map((row) => row.id), ...writes.map((call) => String(call.args["id"] ?? ""))];
-  let summary = hideIds(turn.text.trim(), ids) || "報告を書かずに終わりました。";
+  const ids = [...next.desk.board.cards.keys(), ...next.desk.ledger.notes.keys(), ...next.desk.artifacts.map((row) => row.id), ...peers.map((peer) => peer.id), ...writes.map((call) => String(call.args["id"] ?? ""))];
+  /** 答えのツールを呼ばずに文だけで終えたら、その文を答えとみなす。 */
+  const said = notes.answer?.text ?? (talk && !stopped && (!notes.ask || brief.askFirst) ? plainAnswer(turn.text) : "");
+  const answer = talk && said ? { kind: notes.answer?.kind ?? ("reply" as const), text: hideIds(said, ids) } : null;
+  let summary = hideIds(turn.text.trim(), ids) || (talk ? "" : "報告を書かずに終わりました。");
   if (applied && applied.failed.length > 0) {
     summary = `${summary}\n反映できなかった書き込みがあります: ${applied.failed.map((row) => `${describeCall(world, writes[row.index]!).title}${row.reason ? `（${row.reason}）` : ""}`).join("、")}`;
   }
-  if (outcome === "done" && config.doneWhen) {
+  if (outcome === "done" && config.doneWhen && !talk) {
     const waiting = proposal !== null || brief.waiting.length > 0;
     const verdict = waiting
       ? { met: false, reason: "確認待ちの提案がまだ反映されていない" }
@@ -293,6 +351,8 @@ export async function runBot(session: Session, brief: BotRunBrief, budgetYen: nu
       ...(notes.question ? { question: hideIds(notes.question, ids) } : {}),
       ...(notes.nextInHours !== undefined ? { nextInHours: notes.nextInHours } : {}),
       ...(notes.memo !== undefined ? { memo: notes.memo } : {}),
+      outside,
+      guarded: passedOn(brief),
       tasks: notes.tasks
     },
     summary,
@@ -300,8 +360,15 @@ export async function runBot(session: Session, brief: BotRunBrief, budgetYen: nu
     steps,
     sources: [...new Set(evidence.pages.map((page) => page.url))].slice(0, SOURCE_MAX),
     notify: notes.notify === true,
-    proposal
+    proposal,
+    ask: notes.ask ? askOf(notes.ask, peers) : null,
+    answer
   };
+}
+
+function askOf(asks: readonly { to: string; text: string }[], peers: readonly BotPeer[]): BotAsk {
+  const rows = asks.map((ask) => ({ ...ask, name: peers.find((peer) => peer.id === ask.to)?.name ?? "" }));
+  return { to: rows.map((row) => row.to), names: rows.map((row) => row.name), text: askText(rows), texts: Object.fromEntries(rows.map((row) => [row.to, row.text])) };
 }
 
 async function judge(

@@ -69,6 +69,8 @@ export default defineConfig({
       // Bot 1体ごとの置き場。予約実行で起き、BotRunner に1回分を走らせる。
       BotDO: exports.durableObject({ storage: "sqlite" }),
       BotRunner: exports.worker(),
+      // Bot との会話1つごとの置き場。Bot へ届け、答えがそろったら終える。
+      RoomDO: exports.durableObject({ storage: "sqlite" }),
       UserSandbox: containersOn
         ? exports.durableObject({ storage: "sqlite", container: userSandbox })
         : exports.durableObject({ storage: "sqlite" }),
@@ -95,6 +97,10 @@ export default defineConfig({
       BOT: bindings.durableObject({
         worker: "fudo-api",
         exportName: "BotDO"
+      }),
+      ROOM: bindings.durableObject({
+        worker: "fudo-api",
+        exportName: "RoomDO"
       }),
       USER_SANDBOX: bindings.durableObject({
         worker: "fudo-api",

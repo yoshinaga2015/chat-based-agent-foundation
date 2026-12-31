@@ -201,6 +201,7 @@ import {
 } from "./types";
 import { BrandLogo } from "./brand";
 import { ArtifactsPane } from "./ArtifactsPane";
+import { botActions } from "./bots";
 import { BotIcon } from "./ui/BotFace";
 import { livePick, skillUtterance } from "./skillPick";
 import { AiTrail, ContextTrail, TouchedContext, useAiTouched } from "ai-glow";
@@ -248,7 +249,7 @@ export function App() {
   /** チャット欄の下で選んだスキル。次に送る発言に添える。 */
   const [skillPick, setSkillPick] = useState<string | null>(null);
   const [artifactSelect, setArtifactSelect] = useState<{ id: string | null; nonce: number } | null>(null);
-  const [botSelect, setBotSelect] = useState<{ id: string | null; nonce: number } | null>(null);
+  const [botSelect, setBotSelect] = useState<{ id: string | null; room?: string; nonce: number } | null>(null);
   const [abilityFilterAsk, setAbilityFilterAsk] = useState<{ value: AbilityFilter; nonce: number } | null>(null);
   /** 走っている返答。続けて送った指示は、それぞれ別の返答として並んで走る。 */
   const [runs, setRunsState] = useState<SpeakRun[]>([]);
@@ -580,11 +581,11 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    // 返答の入口（bot_card）から、Bot の画面のその Bot を開く。
+    // 返答の入口（bot_card、bot_room）から、Bot の画面のその Bot か会話を開く。
     const onOpen = (event: Event) => {
-      const id = (event as CustomEvent<{ id?: unknown }>).detail?.id;
-      if (typeof id !== "string") return;
-      setBotSelect({ id, nonce: Date.now() });
+      const { id, room } = (event as CustomEvent<{ id?: unknown; room?: unknown }>).detail ?? {};
+      if (typeof id !== "string" && typeof room !== "string") return;
+      setBotSelect({ id: typeof id === "string" ? id : null, ...(typeof room === "string" ? { room } : {}), nonce: Date.now() });
       setPane("bots");
     };
     window.addEventListener(OPEN_BOT_EVENT, onOpen);
@@ -956,6 +957,10 @@ export function App() {
             vaultSites={view?.vaultSites ?? []}
             sendEnabled={view?.sendEnabled === true}
             unattendedCost={view?.unattendedCost ?? null}
+            botAskFirst={view?.botAskFirst === true}
+            onBotAskFirst={(on) => {
+              void botActions.askFirst(on).then(() => getSession()).then(setView).catch(() => undefined);
+            }}
             onMailEnabled={(enabled) => {
               void postMailEnabled(enabled).then((result) => {
                 if (result.ok) setView(result.view);
@@ -2665,6 +2670,8 @@ function SettingsPane(props: {
   vaultSites: { origin: string; account?: string }[];
   sendEnabled: boolean;
   unattendedCost: UnattendedCost | null;
+  botAskFirst: boolean;
+  onBotAskFirst: (on: boolean) => void;
   onMailEnabled: (enabled: boolean) => void;
   developerMode: boolean;
   onDeveloperMode: (next: boolean) => void;
@@ -2790,6 +2797,11 @@ function SettingsPane(props: {
             label="対外送信"
             checked={props.sendEnabled}
             onCheckedChange={(checked) => props.onMailEnabled(checked === true)}
+          />
+          <Switch
+            label="Bot がほかの Bot に頼む前に、許可を求める"
+            checked={props.botAskFirst}
+            onCheckedChange={(checked) => props.onBotAskFirst(checked === true)}
           />
           <Switch
             label="開発者モード"

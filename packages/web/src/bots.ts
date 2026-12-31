@@ -1,5 +1,5 @@
 /** Bot の画面が読む形と、/api/bots の呼び出し。 */
-import type { Bot, BotAutonomy, BotFace, BotOutcome, BotTask, BotTrigger, BotWatch, DomainChange } from "agent";
+import type { Bot, BotAutonomy, BotFace, BotOutcome, BotTask, BotTrigger, BotWatch, DomainChange, RoomAnswerKind, RoomAsk, RoomEnd, RoomFrom, RoomLast, RoomPerson } from "agent";
 import { apiFetch } from "./api";
 
 export interface BotView extends Bot {
@@ -16,10 +16,52 @@ export interface BotView extends Bot {
 export interface BotReviewView {
   id: string;
   botId: string;
-  kind: "proposal" | "question" | "config" | "notice";
+  kind: "proposal" | "question" | "config" | "notice" | "talk";
   title: string;
   at: number;
   changes?: DomainChange[];
+  /** ほかの Bot や会話から頼まれた書き込みのとき、その経路。 */
+  via?: string;
+  /** ほかの Bot に頼む許可。outside は、外のページを読んで書いた頼み。 */
+  talk?: { names: string[]; text: string; outside: boolean };
+}
+
+/** 一覧に出す会話。 */
+export interface RoomRow {
+  id: string;
+  members: RoomPerson[];
+  open: boolean;
+  last: RoomLast | null;
+}
+
+export interface RoomAskView {
+  id: string;
+  bot: string;
+  by: string | null;
+  text: string;
+  state: RoomAsk["state"];
+  answer: { kind: RoomAnswerKind; text: string; sources: string[] } | null;
+}
+
+export interface RoomTurnView {
+  id: string;
+  at: number;
+  from: RoomFrom;
+  text: string;
+  open: boolean;
+  /** 答えがそろい、まとめているところ。 */
+  closing: boolean;
+  end: RoomEnd;
+  summary: string | null;
+  yen: number;
+  asks: RoomAskView[];
+}
+
+export interface RoomView {
+  id: string;
+  members: RoomPerson[];
+  people: RoomPerson[];
+  turns: RoomTurnView[];
 }
 
 export interface BotsView {
@@ -30,6 +72,9 @@ export interface BotsView {
   /** 変わったら動けるもの。 */
   watches: { id: BotWatch; label: string }[];
   created?: string;
+  rooms: RoomRow[];
+  /** 話しかけた会話。 */
+  room?: string;
 }
 
 export type BotRunStatus = "running" | "finished" | "budget" | "timeout" | "failed" | "lost" | "stopped" | "no_budget";
@@ -49,10 +94,12 @@ export interface BotRunView {
   plan?: string[];
   question?: string;
   notified?: true;
+  talk?: { from: string; text: string };
+  asked?: { names: string[]; text: string };
 }
 
 export interface BotDetailView {
-  state: { tasks: BotTask[]; memo: string; question: string | null; inbox: { id: string }[] };
+  state: { tasks: BotTask[]; memo: string; question: string | null; inbox: { id: string }[]; guarded: boolean };
   runs: BotRunView[];
 }
 
@@ -67,6 +114,13 @@ export async function getBots(): Promise<BotsView> {
 export async function getBotDetail(id: string): Promise<BotDetailView | null> {
   const response = await apiFetch(`/api/bots/detail?id=${encodeURIComponent(id)}`);
   return response.ok ? ((await response.json()) as BotDetailView) : null;
+}
+
+export async function getRoom(id: string): Promise<RoomView | null> {
+  const response = await apiFetch(`/api/bots/room?id=${encodeURIComponent(id)}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`room_${response.status}`);
+  return (await response.json()) as RoomView;
 }
 
 async function post(path: string, body: Record<string, unknown>): Promise<BotsResult> {
@@ -87,10 +141,17 @@ export const botActions = {
   pause: (id: string) => post("/api/bots/pause", { id }),
   run: (id: string) => post("/api/bots/run", { id }),
   tell: (id: string, text: string) => post("/api/bots/tell", { id, text }),
+  /** 外の言葉を受け取って提案に下げていたのを、解く。 */
+  trust: (id: string) => post("/api/bots/trust", { id }),
   remove: (id: string) => post("/api/bots/delete", { id }),
   /** picked は、提案のうち承認する書き込みの番号。省くと全部。 */
   decide: (id: string, decision: "approve" | "reject", more: { note?: string; picked?: number[] } = {}) => post("/api/bots/decide", { id, decision, ...more }),
-  stopAll: (stopped: boolean) => post("/api/bots/stop-all", { stopped })
+  stopAll: (stopped: boolean) => post("/api/bots/stop-all", { stopped }),
+  /** room が null なら、選んだ顔ぶれの会話になる。 */
+  say: (room: string | null, to: readonly string[], text: string) => post("/api/bots/say", { ...(room ? { room } : {}), to, text }),
+  stopRoom: (id: string) => post("/api/bots/room-stop", { id }),
+  removeRoom: (id: string) => post("/api/bots/room-delete", { id }),
+  askFirst: (on: boolean) => post("/api/bots/ask-first", { on })
 };
 
 /** 画面の入力。数や並びも、打っている途中の文字のまま持つ。 */

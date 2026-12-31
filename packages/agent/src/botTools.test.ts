@@ -33,6 +33,17 @@ describe("manage_bot", () => {
     expect(call({ op: "create", name: "整理役", purpose: "カードを整える", face: { color: "plum" } }, [other]).result).toMatchObject({ bot: { face: { color: "plum" } } });
   });
 
+  it("何体かに聞けるのは有効な Bot だけ。外のページを読んだあとの言葉には印を付ける", () => {
+    const ask = (bots: BotBrief[], more: { outside?: boolean } = {}) => {
+      const ops: BotOp[] = [];
+      const result = manageBotTool({ bots, now, ...more }, (op) => ops.push(op), { op: "ask", ids: ["bot-1"], text: "どう？" });
+      return { result, ops };
+    };
+    expect(ask([brief("active")], { outside: true }).ops).toEqual([{ type: "ask", ids: ["bot-1"], text: "どう？", outside: true }]);
+    expect(ask([brief("draft")]).result).toMatchObject({ ok: false });
+    expect(ask([{ ...brief("active"), held: true }]).result).toMatchObject({ ok: false, reason: "unavailable" });
+  });
+
   it("有効にする、承認する、消す操作は無い", () => {
     for (const op of ["enable", "approve", "delete"]) {
       const out = call({ op, id: "bot-1" }, [brief("draft")]);
