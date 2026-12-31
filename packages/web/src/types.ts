@@ -1,4 +1,4 @@
-import type { BotFace, RoomPerson } from "agent";
+import type { BotFace, CanvasItem, RoomPerson } from "agent";
 
 export interface ThreadActivity {
   id: string;
@@ -313,6 +313,14 @@ type UiPartBody =
       id: string;
       text: string;
       people: RoomPerson[];
+    }
+  | {
+      /** 返答で変えた Canvas を開く入口。batch は、まとめて戻すときの名前。 */
+      kind: "canvas_card";
+      id: string;
+      title: string;
+      batch: string;
+      changed: number;
     };
 
 export type UiPart = UiPartBody & UiPartMeta;
@@ -320,7 +328,7 @@ export type UiPart = UiPartBody & UiPartMeta;
 export type PickItem = Extract<UiPart, { kind: "picks" }>["items"][number];
 export type PlaceItem = Extract<UiPart, { kind: "place_list" }>["items"][number];
 
-export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings" | "workspace" | "artifacts" | "bots";
+export type Pane = "chat" | "kanban" | "ability" | "documents" | "settings" | "workspace" | "artifacts" | "bots" | "canvas";
 
 /** 会話の外に残す文書。本文は Markdown。 */
 export interface ArtifactView {
@@ -348,6 +356,8 @@ export interface ThreadLine {
   role: "user" | "assistant";
   text: string;
   attachments?: { name: string; media: string }[];
+  /** Canvas で選んでいた項目。 */
+  refs?: { canvas: string; item: string; kind: CanvasItem["kind"]; ref: string; title: string }[];
   activities?: ThreadActivity[];
   /** Generative UI Phase 1。 */
   ui?: UiPart[];

@@ -63,6 +63,12 @@ body {
     padding-bottom: 0;
   }
 
+  /* 盤面は指で動かすので、文書のスクロールに乗せず、上の帯の下に収める。 */
+  .fudo-canvas {
+    flex: none;
+    height: calc(100dvh - 3rem - env(safe-area-inset-top));
+  }
+
   /*
    * 入力欄は画面の下端に貼り付ける。下の inset（ホームバー）はここにだけ付ける。
    * --kb は、キーボードが見た目のビューポートを覆っている高さ（keyboardInset.ts）。

@@ -48,6 +48,7 @@ import {
   type BotRow,
   type RoomRow
 } from "./bot-store";
+import { aboutItems } from "./canvas-route";
 import { STUB_USER_ID } from "./constants";
 import { postRoom, readRoom, tellRoom } from "./room-do";
 import { commitSession, loadFullSession, setBotWatch } from "./store";
@@ -190,10 +191,12 @@ async function relayToBot(env: Env, id: string, text: string, outside: boolean):
  * 何体かに一度に話しかける。それぞれが、互いの答えを見ずに答え、そろったら進行役がまとめる。
  * to が空なら、その部屋の前のやり取りから、進行役だけが答える。
  */
-async function sayToBots(env: Env, input: { from: RoomFrom; room: string; to: readonly string[]; text: string; outside?: boolean }, now: number): Promise<Done | { room: string }> {
-  const { text } = input;
+async function sayToBots(env: Env, input: { from: RoomFrom; room: string; to: readonly string[]; text: string; outside?: boolean; about?: unknown }, now: number): Promise<Done | { room: string }> {
+  const about = await aboutItems(env, input.about);
+  const text = about && input.text ? `${input.text}\n（${about.shown}について）` : input.text;
   const to = [...new Set(input.to)];
-  if (!text || [...text].length > ROOM_TEXT_MAX) return invalid(`話しかける言葉は1文字以上${ROOM_TEXT_MAX}文字まで`);
+  // 数えるのは、利用者が書いた分だけ。
+  if (!input.text || [...input.text].length > ROOM_TEXT_MAX) return invalid(`話しかける言葉は1文字以上${ROOM_TEXT_MAX}文字まで`);
   if (to.length > ROOM_BOTS_MAX) return invalid(`一度に話しかけられるのは${ROOM_BOTS_MAX}体まで`);
   const { bots, stopped } = await readBotOverview(env.DB, STUB_USER_ID);
   if (stopped) return invalid("自動実行をすべて止めています。再開してから話しかけてください");
@@ -205,7 +208,7 @@ async function sayToBots(env: Env, input: { from: RoomFrom; room: string; to: re
   if (idle.length > 0) return invalid(`答えられるのは有効な Bot だけです（${idle.map((id) => bots.find(({ bot }) => bot.id === id)?.bot.config.name ?? "消した Bot").join("、")}）`);
   const members = room ? room.members.map((member) => member.id) : to;
   const roomId = room?.id ?? roomIdOf(members);
-  await postRoom(env, roomId, { op: "say", members, say: { key: `s${now.toString(36)}-${crypto.randomUUID().slice(0, 4)}`, from: input.from, to, text, outside: input.outside === true } });
+  await postRoom(env, roomId, { op: "say", members, say: { key: `s${now.toString(36)}-${crypto.randomUUID().slice(0, 4)}`, from: input.from, to, text, ...(about ? { texts: Object.fromEntries(to.map((id) => [id, input.text])), note: about.told } : {}), outside: input.outside === true } });
   return { room: roomId };
 }
 
@@ -432,7 +435,7 @@ async function handle(env: Env, path: string, id: string, text: (key: string) =>
     case "/api/bots/tell":
       return tellBot(env, id, text("text"), now);
     case "/api/bots/say":
-      return sayToBots(env, { from: { kind: "owner" }, room: text("room"), to: Array.isArray(body["to"]) ? body["to"].filter((item): item is string => typeof item === "string") : [], text: text("text") }, now);
+      return sayToBots(env, { from: { kind: "owner" }, room: text("room"), to: Array.isArray(body["to"]) ? body["to"].filter((item): item is string => typeof item === "string") : [], text: text("text"), about: body["about"] }, now);
     case "/api/bots/room-stop":
       await tellRoom(env, id, "/stop");
       return DONE;

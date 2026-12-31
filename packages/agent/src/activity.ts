@@ -45,6 +45,8 @@ const KIND_BY_TOOL: Record<string, ActivityKind> = {
   save_skill: "skill",
   start_job: "automation",
   manage_bot: "automation",
+  canvas_read: "memory",
+  canvas_edit: "memory",
   mcp_list_tools: "mcp",
   mcp_call: "mcp",
   mcp_configure: "mcp",
@@ -343,6 +345,17 @@ export function describeToolActivity(
       if (str(args, "op") === "list") return { kind, label: status === "running" ? "Artifact の一覧を見ています" : "Artifact の一覧を見た" };
       if (str(args, "op") === "delete") return { kind, label: status === "running" ? "Artifact を消しています" : status === "ok" ? "Artifact を消した" : "Artifact を消せなかった" };
       return { kind, target: title || undefined, label: `${doc}${status === "running" ? "を書いています" : status === "ok" ? "を書いた" : "を書けなかった"}` };
+    }
+    case "canvas_read":
+      return { kind, label: status === "running" ? "Canvas を見ています" : status === "ok" ? "Canvas を見た" : "Canvas を読めなかった" };
+    case "canvas_edit": {
+      const op = str(args, "op");
+      const words = op === "undo" ? ["Canvas を元に戻しています", "Canvas を元に戻した"]
+        : op === "rename" ? ["Canvas の題を変えています", "Canvas の題を変えた"]
+        : op === "create" ? ["Canvas を作っています", "Canvas を作った"]
+        : op === "remove" ? ["Canvas から外しています", "Canvas から外した"]
+          : op === "add" || op === "text" ? ["Canvas に置いています", "Canvas に置いた"] : ["Canvas を並べています", "Canvas を並べた"];
+      return { kind, label: status === "running" ? words[0]! : status === "ok" ? words[1]! : "Canvas を直せなかった" };
     }
     case "manage_bot": {
       const op = str(args, "op");

@@ -90,6 +90,13 @@ describe("TypeScript / TSX の抽出と検査", () => {
     );
   });
 
+  it("型引数の付いた部品の中と後ろも読む", () => {
+    const tsx = ["export function Board() {", '  return <div><Flow<Item> nodes={nodes} label="値が無い"><p>計算核</p></Flow></div>;', "}", 'const after = "技能書";'].join("\n");
+    assert.deepEqual(lintText(tsx, "packages/web/src/Board.tsx").map((f) => f.match), ["が無い", "計算核", "技能書"]);
+    // 読めないタグがあっても、止まらずに先へ進む。
+    assert.ok(extractCodeSpans("const x = <p>1 <2 と</p>;", { jsx: true }).length > 0);
+  });
+
   it("行コメントによる抑止が効く", () => {
     const ts = [
       "// ja-lint-disable-next-line copy/ga-nai-kanji",

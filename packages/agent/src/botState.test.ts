@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { botConfigInput, type BotConfig } from "./bots";
 import { hideIds, hideRecordIds } from "./botRun";
-import { plainAnswer } from "./botTalk";
+import { plainAnswer, plainReport } from "./botTalk";
 import {
   BOT_EVENT_DELAY_MS,
   addBotEvent,
@@ -172,5 +172,7 @@ describe("持ち主に見せる文", () => {
     expect(plainAnswer('reply(text="Artifact は 5 件です。")')).toBe("Artifact は 5 件です。");
     expect(plainAnswer('reply{"text": "3件です。", "not_mine": false}')).toBe("3件です。");
     expect(plainAnswer("返事は3件です。")).toBe("返事は3件です。");
+    expect(plainReport('2件を確かめた。\n\nfinish_run(result="progress", summary="2件")')).toBe("2件を確かめた。");
+    expect(plainReport('finish_run(result="progress", summary="2件を確かめた。")')).toBe("2件を確かめた。");
   });
 });

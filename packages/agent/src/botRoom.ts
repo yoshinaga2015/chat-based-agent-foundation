@@ -23,6 +23,8 @@ export const ROOM_ANSWER_YEN = 5;
 export const ROOM_ROUND_MAX = 3;
 export const ROOM_TEXT_MAX = 2000;
 const ROOM_TURNS_KEEP = 40;
+/** 添える資料の上限。40回分を残しても、部屋の保存が大きくなりすぎない長さ。 */
+export const ROOM_NOTE_MAX = 6000;
 /** 保存の1行に入る大きさ（文字）。超えたら、古い話から落とす。 */
 const ROOM_CHARS_MAX = 400_000;
 const ROOM_SEEN_KEEP = 200;
@@ -87,6 +89,8 @@ export interface RoomTurn {
   yen: number;
   /** 進行役のまとめ。宛先のない言葉には、進行役の答え。 */
   summary: string | null;
+  /** 初めに頼む全員に添える資料。話が終わったら消す。 */
+  note?: string;
 }
 
 export interface RoomState {
@@ -161,6 +165,8 @@ export interface RoomSay {
   text: string;
   /** Bot ごとに違う文で頼むとき、その文。無ければ text が届く。 */
   texts?: Readonly<Record<string, string>>;
+  /** 初めに頼む全員へ、文のあとに添える資料（Canvas で選んだ項目など）。画面のやり取りには出さない。 */
+  note?: string;
   outside?: boolean;
   round?: number;
   urls?: readonly string[];
@@ -175,7 +181,8 @@ export function openTurn(state: RoomState, say: RoomSay, now: number): RoomState
   const asks = [...new Set(say.to)].slice(0, ROOM_BOTS_MAX).map((bot, index): RoomAsk => ({ id: `${id}.${index + 1}`, bot, by: null, hop: 1, text: clip(say.texts?.[bot] ?? text, ROOM_TEXT_MAX), outside, state: "queued", asked: false, answer: null }));
   const turn: RoomTurn = {
     id, at: now, from: say.from, text, outside, round: say.round ?? 0, urls: [...(say.urls ?? [])], deadline: now + ROOM_TURN_MS,
-    state: asks.length > 0 ? "open" : "closing", end: "done", asks, yen: 0, summary: null
+    state: asks.length > 0 ? "open" : "closing", end: "done", asks, yen: 0, summary: null,
+    ...(say.note ? { note: clip(say.note, ROOM_NOTE_MAX) } : {})
   };
   return { ...state, seq, turns: [...state.turns, turn].slice(-ROOM_TURNS_KEEP) };
 }
@@ -329,7 +336,11 @@ export function isWaiting(state: RoomState | null, askId: string): boolean {
 }
 
 export function closeTurn(state: RoomState, turnId: string, note: { summary: string | null; yen: number }): RoomState {
-  return changeTurn(state, turnId, (turn) => (turn.state === "closed" ? turn : { ...turn, state: "closed", summary: note.summary, yen: turn.yen + note.yen }));
+  return changeTurn(state, turnId, (turn) => {
+    if (turn.state === "closed") return turn;
+    const { note: _note, ...rest } = turn;
+    return { ...rest, state: "closed", summary: note.summary, yen: turn.yen + note.yen };
+  });
 }
 
 /** 次に見る時刻。届けるものか、終えるものがあればすぐ。 */
@@ -402,7 +413,7 @@ export function dueTalks(state: RoomState, roomId: string): { bot: string; talk:
           ask: ask.id,
           from: parent ? `Bot「${personName(state, parent.bot)}」` : speaker(state, turn.from),
           owner: !parent && turn.from.kind === "owner",
-          text: ask.text,
+          text: !parent && turn.note ? `${ask.text}\n\n${turn.note}` : ask.text,
           about: parent ? `${speaker(state, turn.from)}: ${clip(turn.text, BEFORE_CHARS)}` : null,
           before: before.lines,
           ownerSaid: state.turns.slice(Math.max(0, at - BEFORE_TURNS), at + 1).filter((item) => item.from.kind === "owner").map((item) => item.text),

@@ -16,7 +16,8 @@ import {
   type MouseEvent,
   type ReactNode
 } from "react";
-import { WORKSPACE_HREF_PREFIX } from "agent";
+import { CANVAS_HREF_PREFIX, WORKSPACE_HREF_PREFIX } from "agent";
+import { openCanvas } from "./canvas";
 import type { MediaImage } from "./types";
 import { openWorkspace } from "./ui/WorkspaceLinkPart";
 import { ImageGalleryDialog } from "./ui/ImageGallery";
@@ -171,6 +172,22 @@ export function ChatMarkdown({ text }: { text: string }): ReactNode {
               onClick={(event: MouseEvent) => {
                 event.preventDefault();
                 openWorkspace(target);
+              }}
+            >
+              {children}
+            </Link>
+          );
+        }
+        if (to.startsWith(CANVAS_HREF_PREFIX)) {
+          // 返答が触れた、Canvas の項目へのリンク。
+          const [canvas, item] = to.slice(CANVAS_HREF_PREFIX.length).split("/");
+          if (!canvas || !item) return <>{children}</>;
+          return (
+            <Link
+              href={to}
+              onClick={(event: MouseEvent) => {
+                event.preventDefault();
+                openCanvas(canvas, item);
               }}
             >
               {children}

@@ -10,6 +10,7 @@ import {
   type SpeakRunStatus,
   type SpeakStreamEvent
 } from "session";
+import { CANVAS_TABLES, handleCanvas, type CanvasRequest } from "./canvas-store";
 import { cleanSeen, mergeSeen, type SeenState } from "./seen";
 
 type DialogueBlob = ReturnType<typeof dialogueFromSession>;
@@ -71,6 +72,7 @@ export class SessionDO extends DurableObject {
         INSERT OR IGNORE INTO turn (id, generation) VALUES (1, 0);
         INSERT OR IGNORE INTO revision (id, value) VALUES (1, 0);
       `);
+      this.ctx.storage.sql.exec(CANVAS_TABLES);
       // 並んで走る返答の見出しと、利用者が止めた印（あとから足した列）。
       const columns = new Set(this.ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(speak_run)").toArray().map((row) => row.name));
       if (!columns.has("label")) this.ctx.storage.sql.exec("ALTER TABLE speak_run ADD COLUMN label TEXT");
@@ -246,6 +248,11 @@ export class SessionDO extends DurableObject {
         const seen = url.searchParams.get("seen") === "1" ? this.readSeen() : undefined;
         return Response.json({ dialogue: this.readDialogue(), ledger, revision: this.revision(), ...(seen ? { seen } : {}) });
       });
+    }
+    if (request.method === "POST" && url.pathname === "/canvas") {
+      // 途中で待たないので、ほかの要求は割り込まない。
+      const body = (await request.json()) as CanvasRequest;
+      return Response.json(handleCanvas(this.ctx.storage.sql, body, Date.now()));
     }
     if (request.method === "POST" && url.pathname === "/seen") {
       // 見た時刻が後のものだけ採り、変わった置き場の行だけ書く。

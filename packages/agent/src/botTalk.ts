@@ -1,7 +1,7 @@
 /** Bot がほかの Bot に頼む、話しかけられて答える、ときのツールと頼みごと。いつ届き、いつ終わるかは botRoom.ts が決める。 */
 import type { BotConfig } from "./bots";
 import { ROOM_ASK_MAX, ROOM_TEXT_MAX, type BotTalk } from "./botRoom";
-import type { BotRunNotes } from "./botRun";
+import { FINISH_RUN_TOOL, type BotRunNotes } from "./botRun";
 import type { ExtraTool } from "./turn";
 
 export const ASK_BOTS_TOOL = "ask_bots";
@@ -109,14 +109,17 @@ export function replyTool(notes: BotRunNotes, check: (text: string) => string | 
   };
 }
 
-/** 答えのツールを呼ばずに、文の中に呼び出しの形を書くモデルがいる。その部分を外し、本文だけを答えにする。 */
-export function plainAnswer(text: string): string {
+/** ツールを呼ばずに、文の中に呼び出しの形を書くモデルがいる。その部分を外し、本文だけにする。本文がなければ、field に書いた文を使う。 */
+function withoutCall(text: string, tool: string, field: string): string {
   // <reply text="…"/>、reply(text="…")、reply{"text": "…"} など、モデルによって形が違う。
-  const at = text.search(new RegExp(`<\\|?${REPLY_TOOL}\\b|\\b${REPLY_TOOL}\\s*[({:]`));
+  const at = text.search(new RegExp(`<\\|?${tool}\\b|\\b${tool}\\s*[({:]`));
   if (at < 0) return text.trim();
-  const inner = /text["']?\s*[=:]\s*(["'])([\s\S]*?)\1\s*(?:[/>)},]|$)/.exec(text.slice(at))?.[2] ?? "";
+  const inner = new RegExp(`${field}["']?\\s*[=:]\\s*(["'])([\\s\\S]*?)\\1\\s*(?:[/>)},]|$)`).exec(text.slice(at))?.[2] ?? "";
   return text.slice(0, at).trim() || inner.trim();
 }
+
+export const plainAnswer = (text: string): string => withoutCall(text, REPLY_TOOL, "text");
+export const plainReport = (text: string): string => withoutCall(text, FINISH_RUN_TOOL, "summary");
 
 export const BOT_TALK_NUDGE = `まだ答えていない。答えを ${REPLY_TOOL} で送って終える。`;
 
