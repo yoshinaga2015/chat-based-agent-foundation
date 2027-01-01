@@ -33,7 +33,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { BotDialog } from "./BotDialog";
 import { RoomPane } from "./RoomPane";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { botActions, getBotDetail, getBots, type BotDetailView, type BotReviewView, type BotRunStatus, type BotRunView, type BotsResult, type BotsView, type BotView } from "./bots";
+import { botActions, getBotDetail, getBots, marksOf, moodOf, wakeText, whenText, type BotMarks, type BotDetailView, type BotReviewView, type BotRunStatus, type BotRunView, type BotsResult, type BotsView, type BotView } from "./bots";
 import { clockText, dayKey, dayLabel } from "./chatTime";
 import { BotFace, BotIcon, Faces, type BotMood } from "./ui/BotFace";
 import { yenText } from "./UnattendedCostPage";
@@ -55,43 +55,26 @@ const STOP_LABEL: Record<Exclude<BotRunStatus, "running" | "finished">, string> 
   no_budget: "費用上限で未実行"
 };
 
-function whenText(at: number): string {
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  return `${dayKey(at) === dayKey(tomorrow.getTime()) ? "明日" : dayLabel(at, Date.now())} ${clockText(at)}`;
-}
-
-function wakeText(bot: BotView, stopped: boolean): string {
-  if (bot.summary.runningSince !== null) return "実行中";
-  if (bot.status !== "active") return BOT_STATUS_LABEL[bot.status];
-  if (stopped) return "すべて停止中";
-  if (bot.summary.wakeAt === null) return "待機中";
-  return bot.summary.wakeAt <= Date.now() ? "まもなく実行" : `次回 ${whenText(bot.summary.wakeAt)}`;
-}
-
-/** 顔の目。持ち主を待っているときは、動いていなくても目を開ける。 */
-function moodOf(bot: BotView, stopped: boolean, waiting: boolean): BotMood {
-  if (bot.summary.runningSince !== null) return "working";
-  if (waiting) return "asking";
-  return bot.status === "active" && !stopped ? "awake" : "asleep";
-}
-
 export function BotsPane(props: {
-  selectRequest: { id: string | null; room?: string; nonce: number } | null;
-  /** 確認待ちの件数や記録が変わったので、画面の状態を読み直す。 */
-  onRefresh: () => void;
+  /** 開いている Bot。null なら、確認待ちと全体の操作のある、初めの画面。 */
+  selected: string | null;
+  /** 開いている、Bot 同士の会話。 */
+  talk: string | null;
+  onSelect: (at: { bot?: string; room?: string }) => void;
+  /** 新しい Bot の設定を書いている。サイドバーからも開ける。 */
+  creating: boolean;
+  onCreating: (open: boolean) => void;
+  /** 読み直した様子を、サイドバーにも映す。 */
+  onMarks: (marks: BotMarks) => void;
   /** 文の中の id を、題に置き換えるための一覧。 */
   records: readonly { id: string; title: string }[];
 }) {
   const [view, setView] = useState<BotsView | null>(null);
-  const [selected, setSelected] = useState<string | null>(props.selectRequest?.id ?? null);
-  /** 開いている、Bot 同士の会話。 */
-  const [talk, setTalk] = useState<string | null>(props.selectRequest?.room ?? null);
+  const { selected, talk, onMarks } = props;
   const [detail, setDetail] = useState<{ id: string; body: BotDetailView } | null>(null);
-  const [editing, setEditing] = useState<"new" | "current" | null>(null);
+  const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState(false);
-  const { onRefresh } = props;
 
   const reload = useCallback(async () => {
     try {
@@ -103,21 +86,11 @@ export function BotsPane(props: {
   }, []);
   useEffect(() => void reload(), [reload]);
   useEffect(() => {
-    if (!props.selectRequest) return;
-    setSelected(props.selectRequest.id);
-    setTalk(props.selectRequest.room ?? null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.selectRequest?.nonce]);
+    if (view) onMarks(marksOf(view));
+  }, [view, onMarks]);
 
   const names = useMemo(() => new Map([...props.records.map((row): [string, string] => [row.id, row.title]), ...(view?.bots ?? []).map((bot): [string, string] => [bot.id, bot.config.name])]), [props.records, view]);
-  const openBot = (id: string | null) => {
-    setSelected(id);
-    setTalk(null);
-  };
-  const openTalk = (room: string) => {
-    setSelected(null);
-    setTalk(room);
-  };
+  const openBot = (id: string | null) => props.onSelect(id ? { bot: id } : {});
   const current = view?.bots.find((bot) => bot.id === selected) ?? null;
   // 一覧の要約が変わったか、ここで何か操作したら、開いている Bot の中身も読み直す。
   const [acted, setActed] = useState(0);
@@ -156,7 +129,6 @@ export function BotsPane(props: {
       // 断られたのは、ほかで変わったからかもしれない。
       await reload();
     }
-    onRefresh();
     return result.ok;
   }
 
@@ -166,118 +138,95 @@ export function BotsPane(props: {
   }
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 overflow-hidden p-5">
-      <div className={`flex-wrap items-center gap-2 ${current || talk ? "hidden sm:flex" : "flex"}`}>
-        <Text variant="heading" size="lg" as="h1" DANGEROUS_className="flex-1">Bot</Text>
-        {view.bots.some((bot) => bot.status === "active") || view.stopped ? (
-          <Button size="sm" variant="secondary" type="button" onClick={() => void act(botActions.stopAll(!view.stopped))}>
-            {view.stopped ? <PlayIcon size={14} aria-hidden /> : <PauseIcon size={14} aria-hidden />}
-            {view.stopped ? "すべて再開" : "すべて止める"}
-          </Button>
-        ) : null}
-        <span className="basis-full sm:hidden" aria-hidden />
-        <Button size="sm" variant="primary" type="button" onClick={() => setEditing("new")}>
-          <PlusIcon size={14} aria-hidden />
-          Bot を作る
-        </Button>
-      </div>
-      {error ? <Banner variant="error" size="sm" title={error} /> : null}
-      {view.stopped ? <Banner variant="alert" size="sm" title="自動実行をすべて止めています。Bot と定期実行は動きません" /> : null}
-      {view.bots.length === 0 ? (
-        <Empty icon={<BotIcon size={32} />} title="Bot はまだいません" description="「○○を見張って」「△△がそろうまで進めて」とチャットで頼むか、ここで作ります。" />
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto sm:flex-row sm:overflow-hidden">
-          <div className={`shrink-0 flex-col gap-6 p-0.5 sm:w-64 sm:overflow-y-auto ${current || talk ? "hidden sm:flex" : "order-last flex sm:order-none"}`}>
-          <ul aria-label="Bot の一覧" className="m-0 flex list-none flex-col gap-1 p-0">
-            {view.bots.map((bot) => {
-              const waiting = view.reviews.filter((review) => review.botId === bot.id).length;
-              return (
-                <li key={bot.id}>
-                  <button
-                    type="button"
-                    aria-current={bot.id === selected ? "true" : undefined}
-                    className={`flex w-full items-center gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:ring-kumo-brand ${bot.id === selected ? "bg-kumo-tint" : "bg-transparent"}`}
-                    onClick={() => openBot(bot.id)}
-                  >
-                    <BotFace face={bot.config.face} mood={moodOf(bot, view.stopped, waiting > 0)} size={32} />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="truncate text-kumo-default">{bot.config.name}</span>
-                      <span className="truncate text-xs text-kumo-subtle tabular-nums">{wakeText(bot, view.stopped)}</span>
-                    </span>
-                    {waiting > 0 ? <Badge variant="warning"><span className="sr-only">確認待ち </span>{waiting}</Badge> : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {view.rooms.length > 0 ? (
-            <section aria-labelledby="bot-rooms" className="flex min-w-0 flex-col gap-1">
-              <h2 id="bot-rooms" className="m-0 px-2 pb-1 text-sm font-medium text-kumo-subtle">Bot 同士の会話</h2>
-              <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                {view.rooms.map((room) => (
-                  <li key={room.id}>
-                    <button
-                      type="button"
-                      aria-current={talk === room.id ? "true" : undefined}
-                      className={`flex w-full items-center gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:ring-kumo-brand ${talk === room.id ? "bg-kumo-tint" : "bg-transparent"}`}
-                      onClick={() => openTalk(room.id)}
-                    >
-                      <Faces people={room.members} size={22} />
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="truncate text-kumo-default">{room.last?.text ?? ""}</span>
-                        <span className="truncate text-xs text-kumo-subtle">{room.open ? "回答待ち" : room.members.map((member) => member.name).join("、")}</span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
+    <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-4 overflow-hidden p-5">
+      {current || talk ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Text variant="heading" size="lg" as="h1" DANGEROUS_className="flex-1">Bot</Text>
+          {view.bots.some((bot) => bot.status === "active") || view.stopped ? (
+            <Button size="sm" variant="secondary" type="button" onClick={() => void act(botActions.stopAll(!view.stopped))}>
+              {view.stopped ? <PlayIcon size={14} aria-hidden /> : <PauseIcon size={14} aria-hidden />}
+              {view.stopped ? "すべて再開" : "すべて止める"}
+            </Button>
           ) : null}
-          </div>
-          {talk ? (
-            <RoomPane
-              key={talk}
-              roomId={talk}
-              stamp={JSON.stringify(view.rooms.find((room) => room.id === talk) ?? null)}
-              act={act}
-              onBack={() => openBot(null)}
-            />
-          ) : current ? (
-            <BotDetail
-              names={names}
-              key={current.id}
-              bot={current}
-              stopped={view.stopped}
-              capabilities={view.capabilities}
-              reviews={view.reviews.filter((review) => review.botId === current.id)}
-              detail={detail?.id === current.id ? detail.body : null}
-              act={act}
-              onBack={() => openBot(null)}
-              onEdit={() => setEditing("current")}
-            />
-          ) : view.reviews.length > 0 ? (
-            <section aria-labelledby="bot-waiting" className="flex min-w-0 flex-col gap-3 p-0.5 sm:min-h-0 sm:flex-1 sm:overflow-y-auto">
-              <Text variant="heading" as="h2" id="bot-waiting">確認待ち</Text>
-              {view.reviews.map((review) => <ReviewCard key={review.id} review={review} bot={view.bots.find((bot) => bot.id === review.botId)?.config} act={act} />)}
-            </section>
-          ) : (
-            <div className="hidden flex-1 items-center justify-center sm:flex">
-              <Text variant="secondary" size="sm" as="p">左から選んでください</Text>
-            </div>
-          )}
+          <Button size="sm" variant="primary" type="button" onClick={() => props.onCreating(true)}>
+            <PlusIcon size={14} aria-hidden />
+            Bot を作る
+          </Button>
         </div>
       )}
+      {error ? <Banner variant="error" size="sm" title={error} /> : null}
+      {view.stopped ? <Banner variant="alert" size="sm" title="自動実行をすべて止めています。Bot と定期実行は動きません" /> : null}
+      <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto">
+        {talk ? (
+          <RoomPane
+            key={talk}
+            roomId={talk}
+            stamp={JSON.stringify(view.rooms.find((room) => room.id === talk) ?? null)}
+            act={act}
+            onBack={() => openBot(null)}
+          />
+        ) : current ? (
+          <BotDetail
+            names={names}
+            key={current.id}
+            bot={current}
+            stopped={view.stopped}
+            capabilities={view.capabilities}
+            reviews={view.reviews.filter((review) => review.botId === current.id)}
+            detail={detail?.id === current.id ? detail.body : null}
+            act={act}
+            onBack={() => openBot(null)}
+            onEdit={() => setEditing(true)}
+          />
+        ) : view.bots.length === 0 ? (
+          <Empty icon={<BotIcon size={32} />} title="Bot はまだいません" description="「○○を見張って」「△△がそろうまで進めて」とチャットで頼むか、ここで作ります。" />
+        ) : (
+          <>
+            <section aria-labelledby="bot-waiting" className="flex min-w-0 flex-col gap-3 p-0.5">
+              <Text variant="heading" as="h2" id="bot-waiting">確認待ち</Text>
+              {view.reviews.length > 0
+                ? view.reviews.map((review) => <ReviewCard key={review.id} review={review} bot={view.bots.find((bot) => bot.id === review.botId)?.config} act={act} />)
+                : <Text variant="secondary" size="sm" as="p">ありません</Text>}
+            </section>
+            {view.rooms.length > 0 ? (
+              <section aria-labelledby="bot-rooms" className="flex min-w-0 flex-col gap-2 p-0.5">
+                <Text variant="heading" as="h2" id="bot-rooms">Bot 同士の会話</Text>
+                <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                  {view.rooms.map((room) => (
+                    <li key={room.id}>
+                      <button
+                        type="button"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-1.5 text-left text-sm hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-kumo-brand"
+                        onClick={() => props.onSelect({ room: room.id })}
+                      >
+                        <Faces people={room.members} size={22} />
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="truncate text-kumo-default">{room.last?.text ?? ""}</span>
+                          <span className="truncate text-xs text-kumo-subtle">{room.open ? "回答待ち" : room.members.map((member) => member.name).join("、")}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+          </>
+        )}
+      </div>
       <BotDialog
-        bot={editing === "current" ? current : null}
+        bot={editing ? current : null}
         newFace={nextBotFace(view.bots.map((bot) => bot.config.face))}
         capabilities={view.capabilities}
         watches={view.watches}
-        open={editing !== null}
-        onOpenChange={(open) => (open ? undefined : setEditing(null))}
+        open={editing || props.creating}
+        onOpenChange={(open) => {
+          if (open) return;
+          setEditing(false);
+          props.onCreating(false);
+        }}
         onSaved={(next) => {
           setView(next);
           if (next.created) openBot(next.created);
-          onRefresh();
         }}
       />
     </div>
@@ -308,12 +257,12 @@ function BotDetail(props: {
     : detail.state.guarded ? "外のページを読んだ Bot やチャットの言葉を受け取ったので、書き込みを提案に下げています。"
       : !detail.state.proven ? "最初の提案を承認すると、次からは自分で書き込みます。" : null;
   return (
-    <section aria-labelledby="bot-title" className="flex min-w-0 flex-1 flex-col gap-6 p-0.5 sm:min-h-0 sm:overflow-y-auto">
+    <section aria-labelledby="bot-title" className="flex min-w-0 flex-col gap-6 p-0.5">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" shape="square" variant="ghost" type="button" aria-label="一覧へ戻る" title="一覧へ戻る" className="sm:hidden" onClick={props.onBack}>
+        <Button size="sm" shape="square" variant="ghost" type="button" aria-label="戻る" title="戻る" className="sm:hidden" onClick={props.onBack}>
           <ArrowLeftIcon size={16} aria-hidden />
         </Button>
-        <BotFace face={bot.config.face} mood={moodOf(bot, props.stopped, props.reviews.length > 0)} size={36} />
+        <BotFace face={bot.config.face} mood={moodOf({ status: bot.status, running: bot.summary.runningSince !== null, waiting: props.reviews.length }, props.stopped)} size={36} />
         <Text variant="heading" as="h2" id="bot-title" DANGEROUS_className="min-w-0 truncate">{bot.config.name}</Text>
         <Badge variant={STATUS_VARIANT[bot.status]}>{BOT_STATUS_LABEL[bot.status]}</Badge>
         <span className="flex-1" />
@@ -423,7 +372,7 @@ function Charter(props: { bot: BotView; stopped: boolean; capabilities: BotsView
       </span>
     ) : ""],
     ["見張るページ", config.pages.length > 0 ? <span className="flex flex-col">{config.pages.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer" className="break-all text-kumo-link">{url}</a>)}</span> : ""],
-    ["動くとき", props.bot.status === "active" && !props.stopped && summary.wakeAt !== null ? `${props.bot.wakes}（${wakeText(props.bot, props.stopped)}）` : props.bot.wakes],
+    ["動くとき", props.bot.status === "active" && !props.stopped && summary.wakeAt !== null ? `${props.bot.wakes}（${wakeText({ status: props.bot.status, running: summary.runningSince !== null, wakeAt: summary.wakeAt }, props.stopped)}）` : props.bot.wakes],
     ["今月の費用", `${yenText(summary.monthYen)}／${yenText(config.monthYen)}`]
   ];
   return (

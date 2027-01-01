@@ -1,6 +1,10 @@
 /** Bot の画面が読む形と、/api/bots の呼び出し。 */
 import type { Bot, BotAutonomy, BotFace, BotOutcome, BotTask, BotTrigger, BotWatch, DomainChange, RoomLast, RoomPerson, RoomTurnView } from "agent";
+import { BOT_STATUS_LABEL } from "agent";
 import { apiFetch } from "./api";
+import { clockText, dayKey, dayLabel } from "./chatTime";
+import type { MentionBot } from "./mention";
+import type { BotMood } from "./ui/BotFace";
 
 export type { RoomAskView, RoomTurnView } from "agent";
 
@@ -78,6 +82,58 @@ export interface BotRunView {
 export interface BotDetailView {
   state: { tasks: BotTask[]; memo: string; question: string | null; inbox: { id: string }[]; guarded: boolean; proven: boolean; sites: string[] };
   runs: BotRunView[];
+}
+
+/** サイドバーに出す分。 */
+export interface BotMark extends MentionBot {
+  running: boolean;
+  wakeAt: number | null;
+  /** 確認を待っている件数。 */
+  waiting: number;
+}
+
+export interface BotMarks {
+  bots: BotMark[];
+  botsStopped: boolean;
+}
+
+/** Bot の画面で読んだ新しい様子を、サイドバーにも映す。 */
+export function marksOf(view: BotsView): BotMarks {
+  return {
+    bots: view.bots.map((bot) => ({
+      id: bot.id, name: bot.config.name, face: bot.config.face, status: bot.status,
+      running: bot.summary.runningSince !== null, wakeAt: bot.summary.wakeAt, waiting: view.reviews.filter((review) => review.botId === bot.id).length
+    })),
+    botsStopped: view.stopped
+  };
+}
+
+export async function getBotMarks(): Promise<BotMarks> {
+  const response = await apiFetch("/api/bots/marks");
+  if (!response.ok) throw new Error(`marks_${response.status}`);
+  return (await response.json()) as BotMarks;
+}
+
+export function whenText(at: number): string {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return `${dayKey(at) === dayKey(tomorrow.getTime()) ? "明日" : dayLabel(at, Date.now())} ${clockText(at)}`;
+}
+
+/** Bot の様子。 */
+export function wakeText(bot: Pick<BotMark, "status" | "running" | "wakeAt">, stopped: boolean): string {
+  if (bot.running) return "実行中";
+  if (bot.status !== "active") return BOT_STATUS_LABEL[bot.status];
+  if (stopped) return "すべて停止中";
+  if (bot.wakeAt === null) return "待機中";
+  return bot.wakeAt <= Date.now() ? "まもなく実行" : `次回 ${whenText(bot.wakeAt)}`;
+}
+
+/** 顔の目。持ち主を待っているときは、動いていなくても目を開ける。 */
+export function moodOf(bot: Pick<BotMark, "status" | "running" | "waiting">, stopped: boolean): BotMood {
+  if (bot.running) return "working";
+  if (bot.waiting > 0) return "asking";
+  return bot.status === "active" && !stopped ? "awake" : "asleep";
 }
 
 export type BotsResult = { ok: true; view: BotsView } | { ok: false; message: string };

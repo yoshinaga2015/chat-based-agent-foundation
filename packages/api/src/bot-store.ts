@@ -184,15 +184,39 @@ export async function readBotBriefs(db: D1Database, userId: string): Promise<Bot
   }));
 }
 
-/** どの画面でも使う、チャットで @ から選ぶ Bot と、確認待ちの数と、設定の画面に出す決まり。 */
-export async function readBotMarks(db: D1Database, userId: string): Promise<{ botReviews: number; botAskFirst: boolean; bots: { id: string; name: string; face: BotFace; status: BotStatus }[] }> {
+/** サイドバーの一覧と、チャットの @ の候補に出す Bot。 */
+export interface BotMark {
+  id: string;
+  name: string;
+  face: BotFace;
+  status: BotStatus;
+  running: boolean;
+  wakeAt: number | null;
+  /** 持ち主の確認を待っている件数。 */
+  waiting: number;
+}
+
+export interface BotMarks {
+  bots: BotMark[];
+  botsStopped: boolean;
+  botAskFirst: boolean;
+}
+
+/** どの画面でも使う、Bot の一覧と様子。 */
+export async function readBotMarks(db: D1Database, userId: string): Promise<BotMarks> {
   await ensureBotSchema(db);
-  const [reviews, rules, bots] = (await db.batch([
-    db.prepare(`SELECT COUNT(*) AS n FROM bot_reviews WHERE user_id = ? AND ${OPEN}`).bind(userId, applyingBefore(Date.now())),
+  const [reviews, rules, bots, settings] = (await db.batch([
+    db.prepare(`SELECT bot_id, COUNT(*) AS n FROM bot_reviews WHERE user_id = ? AND ${OPEN} GROUP BY bot_id`).bind(userId, applyingBefore(Date.now())),
     db.prepare("SELECT ask_first FROM bot_rules WHERE user_id = ?").bind(userId),
-    db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? ORDER BY created_at`).bind(userId)
-  ])) as [D1Result<{ n: number }>, D1Result<{ ask_first: number }>, D1Result<RawBot>];
-  return { bots: bots.results.flatMap(rowOf).map(({ bot }) => ({ id: bot.id, name: bot.config.name, face: bot.config.face, status: bot.status })), botReviews: reviews.results[0]?.n ?? 0, botAskFirst: rules.results[0]?.ask_first === 1 };
+    db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? ORDER BY created_at`).bind(userId),
+    db.prepare("SELECT stopped FROM bot_settings WHERE user_id = ?").bind(userId)
+  ])) as [D1Result<{ bot_id: string; n: number }>, D1Result<{ ask_first: number }>, D1Result<RawBot>, D1Result<{ stopped: number }>];
+  const waiting = new Map(reviews.results.map((row) => [row.bot_id, row.n]));
+  return {
+    bots: bots.results.flatMap(rowOf).map(({ bot, summary }) => ({ id: bot.id, name: bot.config.name, face: bot.config.face, status: bot.status, running: summary.runningSince !== null, wakeAt: summary.wakeAt, waiting: waiting.get(bot.id) ?? 0 })),
+    botsStopped: settings.results[0]?.stopped === 1,
+    botAskFirst: rules.results[0]?.ask_first === 1
+  };
 }
 
 export async function readBot(db: D1Database, userId: string, id: string): Promise<BotRow | null> {

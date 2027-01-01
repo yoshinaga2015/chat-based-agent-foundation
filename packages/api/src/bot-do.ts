@@ -78,7 +78,7 @@ export interface BotRunJob {
   version: number;
   trigger: BotTrigger;
   state: BotState;
-  recent: { at: number; outcome: BotOutcome | null; summary: string }[];
+  recent: { at: number; outcome: BotOutcome | null; talk?: true; summary: string }[];
   monthYen: number;
   /** これまでの回で開いたページ。 */
   knownUrls: string[];
@@ -369,7 +369,8 @@ export class BotDO extends DurableObject {
     } else if (url.pathname === "/said") {
       // 作業の順番を待たずに、すぐ答えた。答えなかったときは、判断に使った費用だけを、このあとの回の前に残す。
       if (!body.talk) return new Response("talk_required", { status: 400 });
-      const { ask, room, from, text } = body.talk;
+      const { ask, room, from } = body.talk;
+      const text = body.talk.said ?? body.talk.text;
       this.writeRun({ id: this.nextId("r"), at: now, endedAt: now, trigger: "talk", status: body.text ? "finished" : "looked", outcome: null, summary: body.text ?? "", yen: body.yen ?? 0, steps: [], sources: [], talk: { ask, room, from, text } });
     } else if (url.pathname === "/untalk") {
       this.ctx.storage.sql.exec("DELETE FROM talk WHERE ask = ?", body.ask ?? "");
@@ -456,7 +457,7 @@ export class BotDO extends DurableObject {
     const round = trigger === "talk" ? 0 : Math.max(0, ...state.inbox.map((event) => event.round ?? 0));
     const run: BotRunRecord = {
       id: this.nextId("r"), at: now, endedAt: null, trigger, status: "running", outcome: null, summary: "", yen: 0, steps: [], sources: [],
-      ...(trigger === "talk" ? { talk: { ask: talk!.ask, room: talk!.room, from: talk!.from, text: talk!.text } } : {}),
+      ...(trigger === "talk" ? { talk: { ask: talk!.ask, room: talk!.room, from: talk!.from, text: talk!.said ?? talk!.text } } : {}),
       ...(round > 0 ? { round } : {})
     };
     // 話しかけられた回が続いても、自分の仕事の記録が押し出されないよう、分けて読む。
@@ -471,7 +472,7 @@ export class BotDO extends DurableObject {
       version: row.bot.version,
       trigger,
       state,
-      recent: recent.map((item) => ({ at: item.at, outcome: item.outcome, summary: item.talk ? `${item.talk.from}から「${item.talk.text.slice(0, 80)}」と聞かれた。${item.summary}` : item.summary })),
+      recent: recent.map((item) => ({ at: item.at, outcome: item.outcome, ...(item.talk ? { talk: true as const } : {}), summary: item.talk ? `${item.talk.from}から「${item.talk.text.slice(0, 80)}」と聞かれた。${item.summary}` : item.summary })),
       monthYen: this.monthYen(now),
       knownUrls: [...new Set(this.runs(RUNS_SHOWN).flatMap((item) => item.sources))],
       pages: this.ctx.storage.sql.exec<{ url: string; text: string }>("SELECT url, text FROM page").toArray(),

@@ -1,4 +1,4 @@
-import type { MentionBot } from "./mention";
+import type { BotMark } from "./bots";
 import type { BotFace, CanvasItem, RoomPerson, RoomTurnView } from "agent";
 
 export interface ThreadActivity {
@@ -476,10 +476,10 @@ export interface ProductView {
   sendEnabled?: boolean;
   /** 自動実行（人がいない回）の費用の上限と、今日と今月に使った額。 */
   unattendedCost?: { caps: UnattendedCaps; dayYen: number; monthYen: number };
-  /** チャットで @ から選ぶ Bot。 */
-  bots?: MentionBot[];
-  /** Bot の提案と質問のうち、持ち主の確認を待っている件数。 */
-  botReviews?: number;
+  /** サイドバーの一覧と、チャットの @ の候補に出す Bot。 */
+  bots?: BotMark[];
+  /** 自動で動くものを、すべて止めている。 */
+  botsStopped?: boolean;
   /** Bot がほかの Bot に頼む前に、持ち主の許可を求める。 */
   botAskFirst?: boolean;
   /** 設定が足りずに使えない能力。設定ページに出す。値は出さず、足りない名前だけ。 */

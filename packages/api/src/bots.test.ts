@@ -128,6 +128,22 @@ describe("Bot を作って動かす", () => {
     expect((await view()).bots[0]).toMatchObject({ status: "draft", summary: { wakeAt: null, last: null } });
   });
 
+  it("サイドバーに出す様子は、確認待ちの数と、動いているか、止めているかを、Bot ごとに返す", async () => {
+    const marks = async () => {
+      const url = new URL("https://app/api/bots/marks");
+      return (await botsRoute(new Request(url), url, env).then((response) => response.json())) as { bots: Record<string, unknown>[]; botsStopped: boolean };
+    };
+    expect(await marks()).toMatchObject({ bots: [], botsStopped: false });
+    const [a, b] = [await create({ name: "調べ役" }), await create({ name: "整理役" })];
+    await enable(a);
+    let during: unknown = null;
+    turns = [{ calls: [add("提案")], onAsk: async () => void (during = (await marks()).bots[0]) }, { calls: [finish()] }];
+    await bots.fire(a);
+    expect(during).toMatchObject({ id: a, running: true });
+    await post("stop-all", { stopped: true });
+    expect(await marks()).toMatchObject({ bots: [{ id: a, name: "調べ役", status: "active", running: false, waiting: 1 }, { id: b, status: "draft", waiting: 0 }], botsStopped: true });
+  });
+
   it("範囲内で実行する Bot も、最初の提案を承認するまでは提案で出し、承認したあとは自分で書き込む", async () => {
     const id = (await post("save", { config: { name: "整理役", purpose: "カードを整える", autonomy: "act" } })).view.created!;
     await enable(id);
@@ -769,6 +785,8 @@ describe("会話", () => {
     turns = [{ calls: [add("値下げの相談")] }, reply("高めです")];
     await pump([a], [room]);
     expect(prompts[0]).toContain("費用は8万円です");
+    // 記録には、聞いた言葉だけを残す。
+    expect((await detail(a)).runs[0]!.talk!.text).toBe("これは高い？");
     expect(await cards()).toEqual([]);
     expect((await view()).reviews).toMatchObject([{ kind: "proposal" }]);
   });

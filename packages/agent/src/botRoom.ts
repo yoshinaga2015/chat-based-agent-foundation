@@ -425,6 +425,9 @@ export interface BotTalk {
   owner: boolean;
   /** 調べずに答えられるか、まだ試していない。 */
   fresh: boolean;
+  /** 聞かれた言葉だけ。記録と画面に出す。 */
+  said: string;
+  /** 添えた資料も含めた、Bot に渡す文。 */
   text: string;
   /** Bot から頼まれたとき、その元の話。 */
   about: string | null;
@@ -478,6 +481,7 @@ export function dueTalks(state: RoomState, roomId: string): { bot: string; talk:
           from: parent ? `Bot「${personName(state, parent.bot)}」` : speaker(state, turn.from),
           owner: !parent && turn.from.kind === "owner",
           fresh: !parent && turn.from.kind === "owner" && !ask.looked && !ask.asked,
+          said: ask.text,
           text: !parent && turn.note ? `${ask.text}\n\n${turn.note}` : ask.text,
           about: parent ? `${speaker(state, turn.from)}: ${clip(turn.text, BEFORE_CHARS)}` : null,
           before: before.lines,

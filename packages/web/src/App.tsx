@@ -68,6 +68,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import {
+  type ComponentProps,
   useCallback,
   Fragment,
   Suspense,
@@ -143,6 +144,8 @@ import { OPEN_BOT_EVENT } from "./ui/BotCardPart";
 import { MentionList, useMention } from "./MentionList";
 import { mentionedBots, splitMentions, type MentionBot } from "./mention";
 import { BotsPane } from "./BotsPane";
+import { SidebarBots } from "./SidebarBots";
+import { getBotMarks, type BotMarks } from "./bots";
 import { ElementCommentLayer } from "./ui/ElementComment";
 import { pickSelectionText, placeSelectionText } from "./ui/parts";
 import { DashboardGallery, readDashboardGalleryQuery } from "./ui/DashboardGallery";
@@ -224,7 +227,6 @@ import { CanvasPane } from "./CanvasPane";
 import { CanvasPlace, placeableParts } from "./CanvasPlace";
 import { CanvasKindIcon } from "./ui/CanvasKindIcon";
 import { botActions } from "./bots";
-import { BotIcon } from "./ui/BotFace";
 import { livePick, skillUtterance } from "./skillPick";
 import { AiTrail, ContextTrail, TouchedContext, useAiTouched } from "ai-glow";
 
@@ -280,7 +282,12 @@ export function App() {
   /** チャット欄の下で選んだスキル。次に送る発言に添える。 */
   const [skillPick, setSkillPick] = useState<string | null>(null);
   const [artifactSelect, setArtifactSelect] = useState<{ id: string | null; nonce: number } | null>(null);
-  const [botSelect, setBotSelect] = useState<{ id: string | null; room?: string; nonce: number } | null>(null);
+  /** Bot の画面で開いている Bot か、Bot 同士の会話。どちらもなければ、初めの画面。 */
+  const [botAt, setBotAt] = useState<{ bot?: string; room?: string }>(() => {
+    const { bot } = readPlace(window.location.search);
+    return bot ? { bot } : {};
+  });
+  const [botCreating, setBotCreating] = useState(false);
   const [canvasRequest, setCanvasRequest] = useState<{ id: string; item?: string; nonce: number } | null>(null);
   /** Canvas で選んでいる項目。チャットの画面へ移っても、外すか送るまで添える。 */
   const [canvasFocus, setCanvasFocus] = useState<CanvasFocus | null>(null);
@@ -378,19 +385,22 @@ export function App() {
   const threadMove = useRef<"moving" | "moved" | null>(null);
   const [placeTick, setPlaceTick] = useState(0);
   const placeBefore = useRef<Pane | null>(null);
+  /** 別の Bot を自分で開いた。「戻る」で前の Bot に帰れるよう、履歴に足す。 */
+  const botMoved = useRef(false);
   const loaded = view !== null;
   const openThreadId = view?.activeThreadId ?? null;
   useEffect(() => {
     // 会話を開いている途中は待つ。途中の会話まで「戻る」の行き先に残さない。
     if (!loaded || threadMove.current === "moving") return;
-    const moved = threadMove.current === "moved" || (placeBefore.current !== null && placeBefore.current !== pane);
+    const moved = threadMove.current === "moved" || (placeBefore.current !== null && placeBefore.current !== pane) || botMoved.current;
+    botMoved.current = false;
     threadMove.current = null;
     placeBefore.current = pane;
-    const next = placeSearch(window.location.search, { pane, thread: openThreadId });
+    const next = placeSearch(window.location.search, { pane, thread: openThreadId, bot: botAt.bot ?? null });
     if (next === window.location.search) return;
     // 自分で移ったときだけ履歴に足す。ほかの端末で会話が替わったときなどは、今の行き先を書き換えるだけにする。
     window.history[moved ? "pushState" : "replaceState"]({}, "", window.location.pathname + next + window.location.hash);
-  }, [loaded, pane, openThreadId, placeTick]);
+  }, [loaded, pane, openThreadId, botAt.bot, placeTick]);
   useEffect(() => {
     const onPop = () => {
       const place = readPlace(window.location.search);
@@ -398,6 +408,7 @@ export function App() {
       placeBefore.current = null;
       setEditingThreadId(null);
       setPane(place.pane ?? "chat");
+      setBotAt(place.bot ? { bot: place.bot } : {});
       goToThread(place.thread);
     };
     window.addEventListener("popstate", onPop);
@@ -769,8 +780,7 @@ export function App() {
     const onOpen = (event: Event) => {
       const { id, room } = (event as CustomEvent<{ id?: unknown; room?: unknown }>).detail ?? {};
       if (typeof id !== "string" && typeof room !== "string") return;
-      setBotSelect({ id: typeof id === "string" ? id : null, ...(typeof room === "string" ? { room } : {}), nonce: Date.now() });
-      setPane("bots");
+      openBotsRef.current(typeof room === "string" ? { room } : { bot: id as string });
     };
     window.addEventListener(OPEN_BOT_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_BOT_EVENT, onOpen);
@@ -936,6 +946,27 @@ export function App() {
     });
     creating.current = work;
   }
+
+  /** Bot の画面を開く。何も渡さなければ、初めの画面。 */
+  function openBots(at: { bot?: string; room?: string }) {
+    leaveGallery();
+    botMoved.current = pane === "bots" && at.bot !== botAt.bot;
+    setBotAt(at);
+    setBotCreating(false);
+    setPane("bots");
+  }
+  const openBotsRef = useRef(openBots);
+  openBotsRef.current = openBots;
+  const onMarks = useCallback((marks: BotMarks) => setView((now) => (now && JSON.stringify([now.bots, now.botsStopped]) !== JSON.stringify([marks.bots, marks.botsStopped]) ? { ...now, ...marks } : now)), []);
+  // ほかの画面を見ている間も、動き出した、確認を待っている、を一覧に映す。
+  const watchBots = pane !== "bots" && (view?.bots ?? []).some((bot) => bot.status === "active");
+  useEffect(() => {
+    if (!watchBots) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void getBotMarks().then(onMarks).catch(() => undefined);
+    }, BOT_MARKS_MS);
+    return () => window.clearInterval(timer);
+  }, [watchBots, onMarks]);
 
   function openThread(id: string) {
     setEditingThreadId(null);
@@ -1158,6 +1189,19 @@ export function App() {
           <MobileSidebarClose />
         </Sidebar.Header>
         <Sidebar.Content>
+          {view ? (
+            <SidebarBotsInDrawer
+              bots={view.bots ?? []}
+              stopped={view.botsStopped === true}
+              open={pane === "bots"}
+              selected={botAt.room ? "" : botAt.bot ?? null}
+              onOpen={(id) => openBots(id ? { bot: id } : {})}
+              onCreate={() => {
+                openBots({});
+                setBotCreating(true);
+              }}
+            />
+          ) : null}
           <SidebarThreadList
             pane={pane}
             threads={view?.threads ?? []}
@@ -1179,7 +1223,6 @@ export function App() {
           <SidebarPaneButtons
             pane={pane}
             documentsEnabled={view?.documentsEnabled === true}
-            botReviews={view?.botReviews ?? 0}
             workspaceLabel={registeredWorkspace()?.label ?? null}
             workspaceIcon={registeredWorkspace()?.icon ?? null}
             onPane={(next) => {
@@ -1245,7 +1288,15 @@ export function App() {
         ) : pane === "workspace" && registeredWorkspace() ? null : pane === "artifacts" ? (
           <ArtifactsPane artifacts={view.artifacts ?? []} selectRequest={artifactSelect} onChange={setView} />
         ) : pane === "bots" ? (
-          <BotsPane selectRequest={botSelect} records={[...view.cards, ...(view.artifacts ?? [])]} onRefresh={() => void getSession().then(setView).catch(() => undefined)} />
+          <BotsPane
+            selected={botAt.bot ?? null}
+            talk={botAt.room ?? null}
+            onSelect={openBots}
+            creating={botCreating}
+            onCreating={setBotCreating}
+            onMarks={onMarks}
+            records={[...view.cards, ...(view.artifacts ?? [])]}
+          />
         ) : pane === "kanban" ? (
           <KanbanPane cards={view.cards} notice={view.notice} onChange={setView} />
         ) : pane === "documents" ? (
@@ -1423,6 +1474,9 @@ function SidebarSettings(props: { active: boolean; onOpen: () => void }) {
   );
 }
 
+/** ほかの画面を見ている間に、Bot の様子を読み直す間。 */
+const BOT_MARKS_MS = 15_000;
+
 function WorkspaceFrame(props: { target: { value: string; nonce: number } | null; active: boolean }) {
   const Panel = registeredWorkspace()?.Panel;
   // 画面の部品は初めて開いたときに読み込む（最初の表示の JS を軽くする）。
@@ -1433,18 +1487,33 @@ function WorkspaceFrame(props: { target: { value: string; nonce: number } | null
   ) : null;
 }
 
+/** スマホでは、選んだらサイドバーを閉じる。 */
+function SidebarBotsInDrawer(props: ComponentProps<typeof SidebarBots>) {
+  const closeDrawer = useCloseMobileDrawer();
+  return (
+    <SidebarBots
+      {...props}
+      onOpen={(id) => {
+        closeDrawer();
+        props.onOpen(id);
+      }}
+      onCreate={() => {
+        closeDrawer();
+        props.onCreate();
+      }}
+    />
+  );
+}
+
 function SidebarPaneButtons(props: {
   pane: Pane;
   documentsEnabled: boolean;
-  /** 持ち主の確認を待っている、Bot の提案と質問の数。 */
-  botReviews: number;
   workspaceLabel: string | null;
   workspaceIcon: WorkspaceSlot["icon"] | null;
   onPane: (pane: Pane) => void;
 }) {
   const closeDrawer = useCloseMobileDrawer();
   const WorkspaceIcon = props.workspaceIcon;
-  const botLabel = props.botReviews > 0 ? `Bot（確認待ち ${props.botReviews}件）` : "Bot";
   function openPane(next: Pane) {
     props.onPane(next);
     closeDrawer();
@@ -1514,21 +1583,6 @@ function SidebarPaneButtons(props: {
         onClick={() => openPane("canvas")}
       >
         <FrameCornersIcon size={16} aria-hidden />
-      </Button>
-      <Button
-        size="sm"
-        shape="square"
-        variant={props.pane === "bots" ? "secondary" : "ghost"}
-        type="button"
-        aria-label={botLabel}
-        title={botLabel}
-        aria-pressed={props.pane === "bots"}
-        onClick={() => openPane("bots")}
-      >
-        <span className="relative flex">
-          <BotIcon size={16} />
-          {props.botReviews > 0 ? <span className="absolute -top-1 -right-1 size-2 rounded-full bg-kumo-warning" aria-hidden /> : null}
-        </span>
       </Button>
     </>
   );
