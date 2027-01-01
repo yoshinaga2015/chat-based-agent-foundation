@@ -1,4 +1,6 @@
-import { installAi, installOriginals } from "agent";
+import { installAi, installFiles, installOriginals } from "agent";
+import { STUB_USER_ID } from "./constants";
+import { fileReaderFor } from "./file-reading";
 
 /** Worker の env を process.env へ写す（session / agent が process.env を読むため）。 */
 export function applyProcessEnv(env: Env): void {
@@ -56,6 +58,7 @@ export function applyAi(env: Env): void {
     websearch: (request) => ai.websearch({ gatewayId: "default", ...request })
   });
   const bucket = env.DOCS;
+  installFiles(bucket ? fileReaderFor(bucket, STUB_USER_ID) : null);
   installOriginals(bucket ? async (key) => {
     if (!key.startsWith("u/") || key.includes("..")) return null;
     const object = await bucket.get(key);

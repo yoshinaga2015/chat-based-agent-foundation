@@ -96,7 +96,7 @@ export interface BotCapability {
 }
 
 /** どの Bot にも渡す、読むだけのツール。 */
-const ALWAYS_TOOLS: readonly string[] = ["read_records", "activate_skill", "read_skill_resource", "run_calc", "compare_rows"];
+const ALWAYS_TOOLS: readonly string[] = ["read_records", "read_file", "activate_skill", "read_skill_resource", "run_calc", "compare_rows"];
 
 const SHELL_CAPABILITIES: readonly BotCapability[] = [
   { id: "web", label: "Web を調べる", tools: ["web_search", "browser_fetch", "resolve_places", "resolve_route"], writes: false },

@@ -13,6 +13,7 @@ export const DELEGATE_TOOL_ALLOW = new Set([
   "present_checklist",
   "present_draft",
   "read_records",
+  "read_file",
   "resolve_places",
   "resolve_route",
   "mcp_list_tools",

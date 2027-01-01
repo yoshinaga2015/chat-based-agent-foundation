@@ -2,7 +2,17 @@
 import type { AssetKind } from "./canvas";
 import { domainPack } from "./domain";
 import type { Board } from "./kanban";
+import { FILE_KIND_LABEL, fileKind } from "./files";
 import type { Ledger } from "./ledger";
+
+/** 預けたファイルの、画面に出すための情報。 */
+export interface FileView {
+  version: number;
+  /** 中身を読み取って置いてあるか。無ければ、画面が読み取る。 */
+  ready: boolean;
+  /** 縮めた絵の大きさ。絵にできないファイルには無い。 */
+  thumb?: { w: number; h: number };
+}
 
 export interface AssetWorld {
   artifacts: readonly { id: string; title: string; body: string }[];
@@ -10,7 +20,7 @@ export interface AssetWorld {
   ledger: Ledger;
   threads: readonly { id: string; title: string }[];
   domain: unknown;
-  documents: readonly { docId: string; name: string; media: string }[];
+  documents: readonly { docId: string; name: string; media: string; file?: FileView }[];
 }
 
 export interface AssetView {
@@ -22,6 +32,22 @@ export interface AssetView {
   /** パックの記録を開く先。中身は殻が知らない。 */
   target?: string;
   media?: string;
+  file?: FileView;
+}
+
+/** 絵を見せるときの、長いほうの辺。 */
+const PICTURE_SIDE = 320;
+const PAGE_WIDTH = 220;
+/** 絵の下に名前を出す所の高さ。画像は絵だけを見せるので、付けない。 */
+export const FILE_CAPTION = 32;
+
+/** 置いたときの大きさ。絵の縦横の比に合わせる。絵がなければ、種類ごとの決まった大きさ（CANVAS_SIZE）。 */
+export function assetSize(view: Pick<AssetView, "title" | "media" | "file">): { w: number; h: number } | undefined {
+  const thumb = view.file?.thumb;
+  if (!thumb || thumb.w <= 0 || thumb.h <= 0) return undefined;
+  const kind = fileKind(view.title, view.media ?? "");
+  const scale = kind === "pdf" ? PAGE_WIDTH / thumb.w : PICTURE_SIDE / Math.max(thumb.w, thumb.h);
+  return { w: Math.max(80, Math.round(thumb.w * scale)), h: Math.min(640, Math.max(48, Math.round(thumb.h * scale))) + (kind === "image" ? 0 : FILE_CAPTION) };
 }
 
 const EXCERPT_CHARS = 240;
@@ -69,7 +95,7 @@ export function assetOf(world: AssetWorld, kind: AssetKind, ref: string): AssetV
     }
     case "document": {
       const doc = world.documents.find((item) => item.docId === ref);
-      return doc ? { title: doc.name, detail: "", excerpt: "", media: doc.media } : null;
+      return doc ? { title: doc.name, detail: FILE_KIND_LABEL[fileKind(doc.name, doc.media)], excerpt: "", media: doc.media, ...(doc.file ? { file: doc.file } : {}) } : null;
     }
     case "record": {
       const [name, ...rest] = ref.split("/");
@@ -86,6 +112,7 @@ export interface AssetChoice {
   ref: string;
   title: string;
   detail: string;
+  size?: { w: number; h: number };
 }
 
 /** 置けるもの。新しいものほど先に出す（保存の並びが古い順のものは、逆にする）。 */
@@ -101,6 +128,7 @@ export function listAssets(world: AssetWorld): AssetChoice[] {
   ];
   return refs.flatMap(([kind, ref]) => {
     const view = assetOf(world, kind, ref);
-    return view ? [{ kind, ref, title: view.title, detail: view.detail || view.excerpt.slice(0, 60) }] : [];
+    const size = view ? assetSize(view) : undefined;
+    return view ? [{ kind, ref, title: view.title, detail: view.detail || view.excerpt.slice(0, 60), ...(size ? { size } : {}) }] : [];
   });
 }

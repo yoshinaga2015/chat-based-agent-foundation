@@ -67,6 +67,7 @@ const BASE_TOOLS = [
   "save_artifact",
   "canvas_read",
   "canvas_edit",
+  "read_file",
   "compare_rows",
   "present_checklist",
   "present_draft",

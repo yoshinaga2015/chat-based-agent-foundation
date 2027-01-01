@@ -105,7 +105,7 @@ interface R2Objects {
 }
 
 interface R2Bucket {
-  get(key: string): Promise<R2ObjectBody | null>;
+  get(key: string, options?: { range?: { offset: number; length: number } }): Promise<R2ObjectBody | null>;
   head(key: string): Promise<R2Object | null>;
   put(
     key: string,

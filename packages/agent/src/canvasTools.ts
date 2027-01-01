@@ -3,7 +3,7 @@
  * ターンの中では手元の写しに当て、返答のあとで本物に当てる（SessionOp）。1回の返答の変更は1つにまとまり、まとめて戻せる。
  * 座標は渡さず、モデルにも書かせない。位置は canvasLayout.ts が決める。
  */
-import { assetOf, type AssetView, type AssetWorld } from "./assets";
+import { assetOf, assetSize, type AssetView, type AssetWorld } from "./assets";
 import { ASSET_KINDS, CANVAS_MAX, CANVAS_UNTITLED, applyCanvasOps, freshName, isContainer, newCanvasId, type AssetKind, type CanvasBrief, type CanvasItem, type CanvasOp, type CanvasRect } from "./canvas";
 import { CANVAS_ARRANGES, CANVAS_SIDES, outlineOf, planCanvasEdit, textItem, type CanvasArrange, type CanvasEdit, type CanvasSide } from "./canvasLayout";
 
@@ -225,7 +225,7 @@ export function canvasEditTool(
     const placed = new Set(open.items.map((item) => `${item.kind}:${item.ref}`));
     const fresh = assets.filter((row) => !placed.has(`${row.kind}:${row.id}`));
     if (fresh.length === 0) return refuse("invalid_value", "どれも、もうこの Canvas に置いてある。動かすなら place");
-    edit = { op: "add", items: fresh.map((row) => ({ kind: row.kind, ref: row.id, title: row.view!.title })), ...place };
+    edit = { op: "add", items: fresh.map((row) => ({ kind: row.kind, ref: row.id, title: row.view!.title, size: assetSize(row.view!) })), ...place };
   } else if (op === "text") {
     if (!text("text")) return refuse("invalid_value", "text に付箋の文を書く");
     const [target] = ids;

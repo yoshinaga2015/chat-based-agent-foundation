@@ -7,6 +7,7 @@ import {
   CaretDownIcon,
   ChatIcon,
   DotsThreeIcon,
+  FileArrowUpIcon,
   FrameCornersIcon,
   GridFourIcon,
   PencilSimpleIcon,
@@ -17,7 +18,7 @@ import {
   TrashIcon,
   XIcon
 } from "@phosphor-icons/react";
-import { CANVAS_KIND_LABEL, SECTION_UNTITLED, freshName, planCanvasEdit, textItem, writeOps, type CanvasArrange, type CanvasBrief, type CanvasEdit, type CanvasItem, type CanvasOp, type CanvasRect } from "agent";
+import { CANVAS_KIND_LABEL, SECTION_UNTITLED, freshName, planCanvasEdit, textItem, writeOps, type CanvasArrange, type CanvasBrief, type CanvasEdit, type CanvasItem, type CanvasOp, type CanvasPoint, type CanvasRect } from "agent";
 import { useAiTouched } from "ai-glow";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -25,7 +26,9 @@ import { canvasCalls, itemTitle, useCanvasWide, useMedia, useOpenCanvas, type Ca
 import { AssetDialog, MoveDialog } from "./CanvasDialogs";
 import { NameField, type CanvasWriting } from "./CanvasEditors";
 import { CanvasItemPanel, opensAtSource, sourceOf } from "./CanvasItemPanel";
+import { prepareFile } from "./fileReading";
 import type { Pane, ProductView } from "./types";
+import { useCanvasFiles } from "./useCanvasFiles";
 
 const CanvasBoard = lazy(() => import("./CanvasBoard"));
 
@@ -167,7 +170,7 @@ export function CanvasPane(props: {
 
   const apply = useCallback((ops: CanvasOp[]) => void run(ops), [run]);
 
-  const middle = () => (view.current ? { at: { x: view.current.x + view.current.w / 2, y: view.current.y + view.current.h / 2 } } : {});
+  const middle = (): { at?: CanvasPoint } => (view.current ? { at: { x: view.current.x + view.current.w / 2, y: view.current.y + view.current.h / 2 } } : {});
   /** 位置を決めていない操作。空いた所を手元で計算して当てる。 */
   const edit = useCallback((change: CanvasEdit, options: { quiet?: boolean; then?: (ids: string[]) => void } = {}): Promise<RunResult> => {
     const plan = planCanvasEdit(itemsNow.current, change, "owner");
@@ -244,6 +247,39 @@ export function CanvasPane(props: {
   useEffect(() => {
     if (canvas && writing && !items.some((item) => item.id === writing.id)) void save(writing, true);
   }, [canvas, writing, items, save]);
+
+  const { uploads, add: addFiles } = useCanvasFiles({ id, items: itemsNow, run, onProblem: setNote });
+  const addFilesNow = useRef(addFiles);
+  addFilesNow.current = addFiles;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const filesHere = uploads.filter((upload) => upload.canvas === id);
+  useEffect(() => {
+    // 文字を書いている所へ貼ったものは、取らない。
+    const onPaste = (event: ClipboardEvent) => {
+      if ((event.target as Element | null)?.closest?.("input, textarea, [contenteditable], [role=dialog]") || document.querySelector("[role=dialog]")) return;
+      const files = [...(event.clipboardData?.files ?? [])];
+      if (files.length === 0) return;
+      event.preventDefault();
+      // 画面の写しは、どれも image.png という名前で届く。
+      const stamp = new Date().toLocaleString("sv-SE").replaceAll(":", "");
+      void addFilesNow.current(files.map((file) => (file.name === "image.png" ? new File([file], `貼り付けた画像 ${stamp}.png`, { type: file.type }) : file)), middle().at);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+  // 中身をまだ読み取っていないファイルは、開いている間に読み取る。途中で閉じた分と、ほかの所から追加された分。
+  const { retry } = open;
+  useEffect(() => {
+    for (const item of items) {
+      const view = item.kind === "document" ? views[item.id] : undefined;
+      if (!view?.file || view.missing || view.file.ready) continue;
+      const bare = !view.file.thumb;
+      void prepareFile({ docId: item.ref, version: view.file.version, name: view.title, media: view.media ?? "" }, undefined, !bare).then((done) => {
+        if (done && bare) retry();
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, views]);
 
   /** 空の付箋か、名前のないグループを置いて、そのまま書けるようにする。 */
   function place(kind: "text" | "section", ids: string[] = []) {
@@ -402,11 +438,25 @@ export function CanvasPane(props: {
           <DropdownMenu>
             <DropdownMenu.Trigger render={<Button size="sm" variant="secondary" type="button" disabled={!canvas}><PlusIcon size={14} aria-hidden />置く</Button>} />
             <DropdownMenu.Content>
+              <DropdownMenu.Item icon={FileArrowUpIcon} onClick={() => fileInput.current?.click()}>ファイル</DropdownMenu.Item>
               <DropdownMenu.Item icon={SquaresFourIcon} onClick={() => setAsk("assets")}>アセット</DropdownMenu.Item>
               <DropdownMenu.Item icon={StickerIcon} onClick={() => place("text")}>付箋</DropdownMenu.Item>
               <DropdownMenu.Item icon={FrameCornersIcon} onClick={() => place("section")}>グループ</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            className="hidden"
+            aria-label="Canvas に置くファイル"
+            onChange={(event) => {
+              const input = event.currentTarget;
+              const files = [...(input.files ?? [])];
+              input.value = "";
+              void addFiles(files, middle().at);
+            }}
+          />
           <Button size="sm" shape="square" variant="ghost" type="button" aria-label={undoLabel} title={undoLabel} disabled={!canvas?.undo} onClick={undo}><ArrowCounterClockwiseIcon size={16} aria-hidden /></Button>
           <Button size="sm" shape="square" variant="ghost" type="button" aria-label="やり直す" title="やり直す" disabled={!canvas?.redo} onClick={redo}><ArrowClockwiseIcon size={16} aria-hidden /></Button>
           {wide ? <Button size="sm" shape="square" variant={props.chatOpen ? "secondary" : "ghost"} type="button" aria-label="チャットを表示" title="チャットを表示" aria-pressed={props.chatOpen} onClick={() => props.onChatOpen(!props.chatOpen)}><ChatIcon size={16} aria-hidden /></Button> : null}
@@ -443,6 +493,7 @@ export function CanvasPane(props: {
                 canvasId={canvas.id}
                 items={items}
                 views={views}
+                uploads={filesHere}
                 selected={selected}
                 touched={touched}
                 picking={picking}
@@ -454,13 +505,15 @@ export function CanvasPane(props: {
                 onOps={apply}
                 onRemove={remove}
                 onOpen={openItem}
+                onFiles={(files, at) => void addFiles(files, at)}
                 onView={seen}
                 flush={flush}
               />
             </Suspense>
           )}
-          {canvas && !making && items.length === 0 ? (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          {canvas && !making && items.length === 0 && filesHere.length === 0 ? (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2">
+              <Button size="sm" variant="secondary" type="button" className="pointer-events-auto" onClick={() => fileInput.current?.click()}>ファイルを置く</Button>
               <Button size="sm" variant="primary" type="button" className="pointer-events-auto" onClick={() => setAsk("assets")}>アセットを置く</Button>
             </div>
           ) : null}
@@ -501,7 +554,7 @@ export function CanvasPane(props: {
         open={ask === "assets"}
         placed={new Set(items.filter((item) => item.ref && item.kind !== "snapshot").map((item) => `${item.kind}:${item.ref}`))}
         onClose={() => setAsk(null)}
-        onAdd={(assets) => void edit({ op: "add", items: assets.map((asset) => ({ kind: asset.kind, ref: asset.ref, title: asset.title })), ...middle() })}
+        onAdd={(assets) => void edit({ op: "add", items: assets.map((asset) => ({ kind: asset.kind, ref: asset.ref, title: asset.title, ...(asset.size ? { size: asset.size } : {}) })), ...middle() })}
       />
       <MoveDialog open={ask === "move"} items={items} views={views} moving={selected} onClose={() => setAsk(null)} onMove={(near, side) => void edit({ op: "place", ids: selected, near, ...(side ? { side } : {}) })} />
     </div>

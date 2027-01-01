@@ -336,5 +336,9 @@ it("Bot に聞くときは、選んだものの題と中身を添える", async 
   expect(many.every((_, index) => all!.told.includes(`付箋: ${index}番目`))).toBe(true);
   expect([...all!.told].length).toBeLessThanOrEqual(6000);
   expect(all!.shown).toContain("ほか25件");
+  // ファイルは、読むためのツールと id を添える。
+  const file = put("document", "0f0f0f0f-0000-4000-8000-000000000000", "報告.pdf", 9_000);
+  await post({ do: "apply", id, ops: [file] });
+  expect((await aboutItems(env, { canvas: id, items: [file.item.id] }))!.told).toContain("「報告.pdf」（read_file の id: 0f0f0f0f-0000-4000-8000-000000000000）");
 
 });

@@ -1,11 +1,12 @@
 /** vitest 用の R2Bucket（メモリ上）。 */
 export function memoryBucket(): R2Bucket & { keys(): string[] } {
   const rows = new Map<string, { bytes: ArrayBuffer; customMetadata?: Record<string, string>; uploaded: Date }>();
-  const objectOf = (key: string) => {
-    const row = rows.get(key)!;
+  const objectOf = (key: string, range?: { offset: number; length: number }) => {
+    const held = rows.get(key)!;
+    const row = range ? { ...held, bytes: held.bytes.slice(range.offset, range.offset + range.length) } : held;
     return {
       key,
-      size: row.bytes.byteLength,
+      size: held.bytes.byteLength,
       uploaded: row.uploaded,
       customMetadata: row.customMetadata,
       body: new Response(row.bytes).body!,
@@ -16,8 +17,8 @@ export function memoryBucket(): R2Bucket & { keys(): string[] } {
   let tick = 0;
   return {
     keys: () => [...rows.keys()].sort(),
-    async get(key) {
-      return rows.has(key) ? objectOf(key) : null;
+    async get(key, options) {
+      return rows.has(key) ? objectOf(key, options?.range) : null;
     },
     async head(key) {
       return rows.has(key) ? objectOf(key) : null;
@@ -37,7 +38,7 @@ export function memoryBucket(): R2Bucket & { keys(): string[] } {
     },
     async list(options) {
       const prefix = options?.prefix ?? "";
-      const objects = [...rows.keys()].filter((key) => key.startsWith(prefix)).sort().map(objectOf);
+      const objects = [...rows.keys()].filter((key) => key.startsWith(prefix)).sort().map((key) => objectOf(key));
       return { objects, truncated: false };
     },
     async delete(keys) {

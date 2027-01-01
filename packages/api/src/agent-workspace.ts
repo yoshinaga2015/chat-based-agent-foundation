@@ -75,23 +75,3 @@ export function parseModes(raw: string): Map<string, string> {
   }
   return modes;
 }
-
-const MEDIA: Record<string, string> = {
-  csv: "text/csv",
-  txt: "text/plain",
-  md: "text/markdown",
-  json: "application/json",
-  html: "text/html",
-  pdf: "application/pdf",
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-};
-
-export function mediaOfName(name: string): string {
-  const ext = name.toLowerCase().split(".").pop() ?? "";
-  return MEDIA[ext] ?? "application/octet-stream";
-}
