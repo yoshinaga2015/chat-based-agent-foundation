@@ -1,5 +1,6 @@
 /** Canvas の通信と、開いている Canvas の状態。変更は手元に先に当て、サーバーには順に送る。 */
 import {
+  CANVAS_KIND_LABEL,
   applyCanvasOps,
   sameItem,
   type AssetChoice,
@@ -258,6 +259,8 @@ export function useOpenCanvas(id: string | null, stamp: number): OpenCanvas {
       return refusal(out.reason === "changed" ? 409 : out.reason === "gone" ? 410 : 400, out.constraint);
     }
     if (out.changes.length === 0) return { ok: true };
+    // 送る前に手元が変わるので、ここで印を付ける。あとにすると、自分で動かしたものが AI の変更として光る。
+    ownWrite.at = Date.now();
     setState({ ...before, canvas: { ...before.canvas, items: out.items } });
     const result = await send(before.canvas.id, { do: "apply", ops }, quiet);
     return result.ok ? { ok: true } : refusal(result.status, result.message);
@@ -283,15 +286,18 @@ export function useOpenCanvas(id: string | null, stamp: number): OpenCanvas {
     undo: () => step({ do: "undo" }),
     redo: () => step({ do: "redo" }),
     rename: async (title) => {
+      const before = now.current;
+      // 返事を待つ間に、前の名前へ戻って見えないよう、手元を先に変える。
+      if (before && before.canvas.id === id) setState({ ...before, canvas: { ...before.canvas, title } });
       const result = id ? await send(id, { do: "rename", title }, true) : null;
       return !result || result.ok ? { ok: true } : refusal(result.status, result.message);
     }
   };
 }
 
-/** 項目の見出し。付箋は文の初め、消えたアセットは置いたときの題。 */
+/** 項目の見出し。付箋は文の初め（まだ書いていなければ「付箋」）、消えたアセットは置いたときの題。 */
 export function itemTitle(item: CanvasItem, views: ItemViews): string {
-  if (item.kind === "text") return [...item.text.trim().split("\n")[0]!].slice(0, 40).join("");
+  if (item.kind === "text") return [...item.text.trim().split("\n")[0]!].slice(0, 40).join("") || CANVAS_KIND_LABEL.text;
   if (item.kind === "section" || item.kind === "snapshot") return item.title;
   return views[item.id]?.title || item.title;
 }

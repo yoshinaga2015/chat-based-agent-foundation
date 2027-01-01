@@ -18,11 +18,13 @@ import {
   TrashIcon,
   XIcon
 } from "@phosphor-icons/react";
-import { CANVAS_KIND_LABEL, outlineOf, planCanvasEdit, textItem, type CanvasArrange, type CanvasBrief, type CanvasEdit, type CanvasItem, type CanvasOp, type CanvasRect } from "agent";
+import { CANVAS_KIND_LABEL, SECTION_UNTITLED, freshName, outlineOf, planCanvasEdit, textItem, writeOps, type CanvasArrange, type CanvasBrief, type CanvasEdit, type CanvasItem, type CanvasOp, type CanvasRect } from "agent";
 import { AiTrail, useAiTouched } from "ai-glow";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { canvasCalls, itemTitle, useCanvasWide, useOpenCanvas, type CanvasFocus, type ItemViews } from "./canvas";
-import { AskBotsDialog, AssetDialog, MoveDialog, NameDialog, TextDialog, type SaveResult } from "./CanvasDialogs";
+import { createPortal } from "react-dom";
+import { canvasCalls, itemTitle, useCanvasWide, useOpenCanvas, type CanvasFocus, type ItemViews, type RunResult } from "./canvas";
+import { AskBotsDialog, AssetDialog, MoveDialog } from "./CanvasDialogs";
+import { NameField, NoteField, type CanvasWriting, type WritingSave } from "./CanvasEditors";
 import { CanvasItemPanel, opensAtSource, sourceOf } from "./CanvasItemPanel";
 import type { Pane, ProductView } from "./types";
 import { BotIcon } from "./ui/BotFace";
@@ -45,9 +47,11 @@ const ARRANGES: { how: CanvasArrange; label: string }[] = [
   { how: "column", label: "縦に並べる" }
 ];
 
-type Ask = { kind: "create" } | { kind: "rename" } | { kind: "assets" } | { kind: "text"; id: string | null; was: string } | { kind: "section"; id: string | null; was: string; ids: string[] } | { kind: "move" } | { kind: "bots" };
+type Ask = "assets" | "move" | "bots";
 
 export function CanvasPane(props: {
+  /** 題を出す、スマホの上の帯。広い画面では null で、題は操作と同じ行に出す。 */
+  bar: HTMLElement | null;
   /** 外から開く Canvas と項目。 */
   request: { id: string; item?: string; nonce: number } | null;
   /** 開いた。画面を離れて戻ったときに、同じ頼みで開き直さない。 */
@@ -82,6 +86,22 @@ export function CanvasPane(props: {
   const open = useOpenCanvas(id, props.stamp);
   const { canvas, views, run } = open;
   const items = canvas?.items ?? NONE;
+  const itemsNow = useRef(items);
+  itemsNow.current = items;
+  const idNow = useRef(id);
+  idNow.current = id;
+  /** 新しい Canvas ができるのを待っている。 */
+  const [making, setMaking] = useState(false);
+  /** Canvas の名前を書いている。 */
+  const [naming, setNaming] = useState(false);
+  /** 盤面の上で書いている付箋か区画。 */
+  const [writing, setWritingNow] = useState<CanvasWriting | null>(null);
+  const writingNow = useRef<CanvasWriting | null>(null);
+  const setWriting = useCallback((next: CanvasWriting | null) => {
+    writingNow.current = next;
+    setWritingNow(next);
+  }, []);
+  const [note, setNote] = useState("");
   const selected = useMemo(() => (focus && focus.id === id ? focus.picks.map((pick) => pick.id).filter((pick) => items.some((item) => item.id === pick)) : []), [focus, id, items]);
   const chosen = items.filter((item) => selected.includes(item.id));
   const touched = useAiTouched(`canvas:${id ?? ""}`, Object.fromEntries(items.map((item) => [item.id, JSON.stringify([item.x, item.y, item.w, item.h, item.section, item.title, item.text])])), { hidden: canvas === null });
@@ -143,43 +163,98 @@ export function CanvasPane(props: {
 
   const apply = useCallback((ops: CanvasOp[]) => void run(ops), [run]);
 
+  const middle = () => (view.current ? { at: { x: view.current.x + view.current.w / 2, y: view.current.y + view.current.h / 2 } } : {});
   /** 位置を決めていない操作。空いた所を手元で計算して当てる。 */
-  async function edit(change: CanvasEdit, options: { quiet?: boolean; then?: (ids: string[]) => void } = {}): Promise<SaveResult> {
-    const plan = planCanvasEdit(items, change, "owner");
+  const edit = useCallback((change: CanvasEdit, options: { quiet?: boolean; then?: (ids: string[]) => void } = {}): Promise<RunResult> => {
+    const plan = planCanvasEdit(itemsNow.current, change, "owner");
     if (!plan.ok) {
       if (!options.quiet) setNote(plan.constraint);
-      return { ok: false, message: plan.constraint };
+      return Promise.resolve({ ok: false, message: plan.constraint });
     }
     setNote("");
     const done = run(plan.ops, options.quiet);
     options.then?.(plan.ids);
     return done;
-  }
+  }, [run]);
+
   /**
-   * 付箋の文と、区画の名前を書き直す。ほかで変わっていたら、今の文を見せて、もう一度押したら置き換える。
-   * 付箋が外されていたら、もう一度押したら新しく置く。
+   * 書いた文を保存する。保存できなければ、書いた文を欄に残す。
+   * ほかの端末やチャットが先に書き直していたら、今の文を見せて、置き換えるかを選んでもらう。付箋が外されていたら、新しく置く。
    */
-  async function rewrite(now: Extract<Ask, { kind: "text" | "section" }>, text: string): Promise<SaveResult> {
-    const target = now.id!;
-    const done = await run([{ op: "write", id: target, text, was: now.was }], true);
-    if (done.ok || !done.why) return done;
-    const fresh = done.why === "changed" ? await canvasCalls.read(id!) : null;
-    const item = fresh?.ok ? fresh.canvas?.items.find((row) => row.id === target) : undefined;
-    // 待っている間に閉じて、別のものを開いていれば、そちらには触れない。
-    const turn = (next: Ask) => setAsk((current) => (current === now ? next : current));
-    if (item) {
-      const was = now.kind === "text" ? item.text : item.title;
-      turn({ ...now, was });
-      return { ok: false, message: `ほかで書き直されています（今の文: 「${[...was].slice(0, 120).join("")}」）`, retry: "もう一度押すと、この文で置き換えます" };
+  const save = useCallback(async (now: CanvasWriting, ending: boolean, tall = 0): Promise<void> => {
+    if (now.closed) return;
+    if (ending) {
+      now.closed = true;
+      if (writingNow.current === now) setWriting(null);
     }
-    if (fresh && !fresh.ok) return { ok: false, message: fresh.message };
-    if (now.kind === "section") return { ok: false, message: "この区画は、もう Canvas にありません" };
-    turn({ kind: "text", id: null, was: "" });
-    return { ok: false, message: "この付箋は、もう外されています", retry: "もう一度押すと、新しい付箋として置きます" };
+    const { was } = now;
+    const text = now.text.trim();
+    // 名前を全部消して離れたら、前の名前のままにする。
+    if (text === was || (now.kind === "section" && !text)) return;
+    now.was = text;
+    const home = idNow.current;
+    const done = await run(writeOps(itemsNow.current, now.id, text, was, tall), true);
+    if (done.ok) return;
+    if (!ending) {
+      // ほかのアプリへ移った間の分。欄はまだ開いているので、確定するときにもう一度送る。
+      if (now.was === text) now.was = was;
+      return;
+    }
+    const lost = (message: string) => setNote(`「${[...text].slice(0, 200).join("")}」を保存できませんでした（${message}）`);
+    if (idNow.current !== home) return lost(done.message);
+    const fresh = done.why === "changed" && home ? await canvasCalls.read(home) : null;
+    const item = fresh?.ok ? fresh.canvas?.items.find((row) => row.id === now.id) : undefined;
+    if (done.why === "gone" || (fresh?.ok && !item)) {
+      if (now.kind === "section") return setNote("この区画は、もう Canvas にありません");
+      const again = await edit({ op: "add", items: [textItem(text)], ...middle() }, { quiet: true });
+      return again.ok ? setNote("この付箋は外されていたので、新しい付箋として置き直しました") : lost(again.message);
+    }
+    // 待っている間に、別の項目を書き始めたか、別の Canvas へ移っていれば、そちらを動かさない。
+    if (writingNow.current || idNow.current !== home) return lost(done.message);
+    const latest = item ? (now.kind === "text" ? item.text : item.title) : was;
+    setWriting({
+      ...now, was: latest, text, focus: false, closed: false,
+      problem: item
+        ? { message: `ほかで書き直されています（今の文: 「${[...latest].slice(0, 120).join("")}」）`, retry: "書いた文で置き換える" }
+        : { message: `${done.message}。書いた文は残してあります`, retry: "もう一度保存" }
+    });
+  }, [edit, run, setWriting]);
+  const write = (item: Pick<CanvasItem, "id" | "kind" | "title" | "text">) => {
+    if (item.kind !== "text" && item.kind !== "section") return;
+    const before = writingNow.current;
+    const was = item.kind === "text" ? item.text : item.title;
+    setWriting({ id: item.id, kind: item.kind, was, text: was, focus: true, closed: false });
+    if (before) void save(before, true);
+  };
+  const leave = useCallback((now: CanvasWriting) => {
+    now.closed = true;
+    if (writingNow.current === now) setWriting(null);
+  }, [setWriting]);
+  // 欄を離れずに、別の Canvas や別の画面へ移ったとき（ブラウザの「戻る」など）も、書いた文を保存する。
+  const saveNow = useRef(save);
+  saveNow.current = save;
+  useEffect(() => () => {
+    setNaming(false);
+    if (writingNow.current) void saveNow.current(writingNow.current, true);
+  }, [id]);
+  useEffect(() => {
+    if (canvas && writing && !items.some((item) => item.id === writing.id)) void save(writing, true);
+  }, [canvas, writing, items, save]);
+
+  /** 空の付箋か、名前のない区画を置いて、そのまま書けるようにする。 */
+  function place(kind: "text" | "section", ids: string[] = []) {
+    const title = kind === "section" ? freshName(SECTION_UNTITLED, items.filter((item) => item.kind === "section").map((item) => item.title)) : "";
+    void edit(kind === "text" ? { op: "add", items: [textItem("")], ...middle() } : { op: "section", title, ids, ...middle() }, {
+      then: ([made]) => {
+        if (!made || !id) return;
+        onFocus({ id, picks: [{ id: made, kind, title: title || CANVAS_KIND_LABEL[kind] }] });
+        write({ id: made, kind, title, text: "" });
+      }
+    });
   }
-  const [note, setNote] = useState("");
-  const middle = () => (view.current ? { at: { x: view.current.x + view.current.w / 2, y: view.current.y + view.current.h / 2 } } : {});
   const remove = (ids: string[]) => {
+    // 自分で外した付箋は、書きかけがあっても置き直さない。
+    if (writing && ids.includes(writing.id)) leave(writing);
     void edit({ op: "remove", ids });
     select(selected.filter((item) => !ids.includes(item)));
     if (opened && ids.includes(opened)) setOpened(null);
@@ -188,8 +263,7 @@ export function CanvasPane(props: {
   function openItem(itemId: string) {
     const item = items.find((row) => row.id === itemId);
     if (!item) return;
-    if (item.kind === "text") return setAsk({ kind: "text", id: item.id, was: item.text });
-    if (item.kind === "section") return setAsk({ kind: "section", id: item.id, was: item.title, ids: [] });
+    if (item.kind === "text" || item.kind === "section") return write(item);
     if (opensAtSource(item)) {
       const source = sourceOf({ ...props, item, views });
       if (source) return source.open();
@@ -197,18 +271,37 @@ export function CanvasPane(props: {
     setOpened(item.id);
   }
 
-  async function create(title: string): Promise<SaveResult> {
-    const result = await canvasCalls.post({ do: "create", title });
-    if (!result.ok) return result;
-    if (result.canvas) openId(result.canvas.id);
+  /** 名前を聞かずに作って開く。名前は、あとから上の題を押して付ける。 */
+  async function create() {
+    if (making) return;
+    setMaking(true);
+    const result = await canvasCalls.post({ do: "create", title: "" });
+    if (result.ok && result.canvas) openId(result.canvas.id);
     await reloadList();
-    return { ok: true };
+    setMaking(false);
+    if (!result.ok) setNote(result.message);
+  }
+
+  async function rename(text: string | null) {
+    setNaming(false);
+    const title = text?.trim();
+    if (!canvas || !title || title === canvas.title) return;
+    const named = (name: string) => setList((rows) => rows?.map((row) => (row.id === canvas.id ? { ...row, title: name } : row)) ?? null);
+    named(title);
+    const done = await open.rename(title);
+    if (done.ok) return;
+    named(canvas.title);
+    setNote(`名前を「${title}」に変えられませんでした（${done.message}）`);
   }
 
   async function removeCanvas() {
-    if (!id || !window.confirm("この Canvas を消します。置いたアセットは残ります。付箋と並びは戻せません。")) return;
+    if (!id || !canvas) return;
+    // 何も置いていなければ、失うものがないので聞かない。
+    const blank = items.length === 0 && !canvas.undo && !canvas.redo;
+    if (!blank && !window.confirm(`「${canvas.title}」を消します。置いたアセットは残ります。付箋と並びは戻せません。`)) return;
     const result = await canvasCalls.post({ do: "remove", id });
     if (!result.ok) return setListError(result.message);
+    if (writingNow.current) leave(writingNow.current);
     onFocus(null);
     setId(null);
     await reloadList();
@@ -248,7 +341,9 @@ export function CanvasPane(props: {
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
   const undoLabel = canvas?.undo?.by === "agent" ? "チャットの変更を元に戻す" : "元に戻す";
-  const error = listError || open.error || note;
+  const title = canvas?.title ?? list?.find((row) => row.id === id)?.title ?? "Canvas";
+  const problem = writing?.problem;
+  const error = problem ? "" : listError || open.error || note;
   const openedItem = items.find((item) => item.id === opened) ?? null;
   const talk = () => {
     if (wide) props.onChatOpen(true);
@@ -259,14 +354,37 @@ export function CanvasPane(props: {
     <CanvasItemPanel key={openedItem.id} wide={wide} canvasId={canvas.id} item={openedItem} views={views} product={props.product} onClose={() => setOpened(null)} onPane={props.onPane} onThread={props.onThread} onArtifact={props.onArtifact} />
   ) : null;
 
+  const heading = naming && canvas ? (
+    <NameField label="Canvas の名前" initial={canvas.title} className="h-8 w-full max-w-96 text-sm" onDone={(text) => void rename(text)} />
+  ) : (
+    <>
+      <h1 className="m-0 min-w-0 text-base font-medium">
+        <Button size="sm" variant="ghost" type="button" className="max-w-full" disabled={!canvas} title="名前を変える" onClick={() => setNaming(true)}>
+          <span className="truncate">{title}</span>
+        </Button>
+      </h1>
+      <DropdownMenu>
+        <DropdownMenu.Trigger render={<Button size="sm" shape="square" variant="ghost" type="button" aria-label="Canvas の一覧" title="Canvas の一覧"><CaretDownIcon size={12} aria-hidden /></Button>} />
+        <DropdownMenu.Content className="max-h-[70dvh] overflow-y-auto">
+          {(list ?? []).map((row) => (
+            <DropdownMenu.Item key={row.id} selected={row.id === id} onClick={() => openId(row.id)}>{row.title}</DropdownMenu.Item>
+          ))}
+          <DropdownMenu.Item icon={PlusIcon} disabled={making} onClick={() => void create()}>新しい Canvas</DropdownMenu.Item>
+          <DropdownMenu.Separator />
+          <DropdownMenu.Item icon={PencilSimpleIcon} disabled={!canvas} onClick={() => setNaming(true)}>名前を変える</DropdownMenu.Item>
+          <DropdownMenu.Item icon={TrashIcon} variant="danger" disabled={!canvas} onClick={() => void removeCanvas()}>Canvas を消す</DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+    </>
+  );
+
   if (list && list.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-5">
         <h1 className="sr-only">Canvas</h1>
         {error ? <Banner variant="error" size="sm" title={error} /> : null}
         <Empty title="Canvas はまだありません" description="書類、Artifact、カードなどを自由に並べ、選んだものについてチャットで話せます。" />
-        <Button size="sm" variant="primary" type="button" onClick={() => setAsk({ kind: "create" })}>Canvas を作る</Button>
-        <NameDialog open={ask?.kind === "create"} title="Canvas を作る" initial="" action="作る" onClose={() => setAsk(null)} onSave={create} onMissed={setNote} />
+        <Button size="sm" variant="primary" type="button" disabled={making} onClick={() => void create()}>Canvas を作る</Button>
       </div>
     );
   }
@@ -275,33 +393,14 @@ export function CanvasPane(props: {
     <div className="fudo-canvas flex min-h-0 min-w-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex h-12 shrink-0 items-center gap-1 border-b border-kumo-line px-3">
-          <h1 className="m-0 min-w-0 flex-1 text-base font-medium">
-            <DropdownMenu>
-              <DropdownMenu.Trigger
-                render={
-                  <Button size="sm" variant="ghost" type="button" className="max-w-full">
-                    <span className="truncate">{canvas?.title ?? list?.find((row) => row.id === id)?.title ?? "Canvas"}</span>
-                    <CaretDownIcon size={12} className="shrink-0" aria-hidden />
-                  </Button>
-                }
-              />
-              <DropdownMenu.Content className="max-h-[70dvh] overflow-y-auto">
-                {(list ?? []).map((row) => (
-                  <DropdownMenu.Item key={row.id} selected={row.id === id} onClick={() => openId(row.id)}>{row.title}</DropdownMenu.Item>
-                ))}
-                <DropdownMenu.Separator />
-                <DropdownMenu.Item icon={PlusIcon} onClick={() => setAsk({ kind: "create" })}>新しい Canvas</DropdownMenu.Item>
-                <DropdownMenu.Item icon={PencilSimpleIcon} disabled={!canvas} onClick={() => setAsk({ kind: "rename" })}>名前を変える</DropdownMenu.Item>
-                <DropdownMenu.Item icon={TrashIcon} variant="danger" disabled={!canvas} onClick={() => void removeCanvas()}>Canvas を消す</DropdownMenu.Item>
-              </DropdownMenu.Content>
-            </DropdownMenu>
-          </h1>
+          {props.bar ? createPortal(heading, props.bar) : null}
+          <div className="flex min-w-0 flex-1 items-center">{props.bar ? null : heading}</div>
           <DropdownMenu>
             <DropdownMenu.Trigger render={<Button size="sm" variant="secondary" type="button" disabled={!canvas}><PlusIcon size={14} aria-hidden />置く</Button>} />
             <DropdownMenu.Content>
-              <DropdownMenu.Item icon={SquaresFourIcon} onClick={() => setAsk({ kind: "assets" })}>アセット</DropdownMenu.Item>
-              <DropdownMenu.Item icon={StickerIcon} onClick={() => setAsk({ kind: "text", id: null, was: "" })}>付箋</DropdownMenu.Item>
-              <DropdownMenu.Item icon={FrameCornersIcon} onClick={() => setAsk({ kind: "section", id: null, was: "", ids: [] })}>区画</DropdownMenu.Item>
+              <DropdownMenu.Item icon={SquaresFourIcon} onClick={() => setAsk("assets")}>アセット</DropdownMenu.Item>
+              <DropdownMenu.Item icon={StickerIcon} onClick={() => place("text")}>付箋</DropdownMenu.Item>
+              <DropdownMenu.Item icon={FrameCornersIcon} onClick={() => place("section")}>区画</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu>
           <Button size="sm" shape="square" variant="ghost" type="button" aria-label={undoLabel} title={undoLabel} disabled={!canvas?.undo} onClick={undo}><ArrowCounterClockwiseIcon size={16} aria-hidden /></Button>
@@ -315,13 +414,29 @@ export function CanvasPane(props: {
             <Banner variant="error" size="sm" title={error} action={<Banner.Action type="button" onClick={() => { setListError(""); setNote(""); open.dismissError(); }}>閉じる</Banner.Action>} />
           </div>
         ) : null}
+        {problem ? (
+          <div className="p-3">
+            <Banner
+              variant="error"
+              size="sm"
+              title={problem.message}
+              action={
+                // 欄を離れた扱いにしない。離れると、押す前に保存が走り、「やめる」が効かない。
+                <span className="flex shrink-0 items-center gap-1" onMouseDown={(event) => event.preventDefault()}>
+                  <Banner.Action type="button" onClick={() => void save(writing!, true)}>{problem.retry}</Banner.Action>
+                  <Banner.Action variant="ghost" type="button" onClick={() => leave(writing!)}>やめる</Banner.Action>
+                </span>
+              }
+            />
+          </div>
+        ) : null}
         <div className="relative min-h-0 flex-1">
           {!canvas && error ? (
             <div className="flex h-full"><LoadFailure onRetry={() => { void reloadList(); open.retry(); }} /></div>
-          ) : !canvas ? (
+          ) : !canvas || making ? (
             <div role="status" className="flex h-full items-center justify-center"><Loader /><span className="sr-only">読み込み中</span></div>
           ) : asList ? (
-            <ItemList items={items} views={views} selected={selected} touched={touched} onSelect={select} onOpen={openItem} />
+            <ItemList items={items} views={views} selected={selected} touched={touched} writing={writing} onWrite={save} onLeave={leave} onSelect={select} onOpen={openItem} />
           ) : (
             <Suspense fallback={<div role="status" className="flex h-full items-center justify-center"><Loader /><span className="sr-only">読み込み中</span></div>}>
               <CanvasBoard
@@ -332,6 +447,9 @@ export function CanvasPane(props: {
                 touched={touched}
                 picking={picking}
                 center={center}
+                writing={writing}
+                onWrite={save}
+                onLeave={leave}
                 onSelect={select}
                 onOps={apply}
                 onRemove={remove}
@@ -341,20 +459,20 @@ export function CanvasPane(props: {
               />
             </Suspense>
           )}
-          {canvas && items.length === 0 ? (
+          {canvas && !making && items.length === 0 ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <Button size="sm" variant="primary" type="button" className="pointer-events-auto" onClick={() => setAsk({ kind: "assets" })}>アセットを置く</Button>
+              <Button size="sm" variant="primary" type="button" className="pointer-events-auto" onClick={() => setAsk("assets")}>アセットを置く</Button>
             </div>
           ) : null}
-          {chosen.length > 0 ? (
+          {chosen.length > 0 && !writing ? (
             <SelectionBar
               chosen={chosen}
               onTalk={talk}
-              onBots={() => setAsk({ kind: "bots" })}
+              onBots={() => setAsk("bots")}
               onOpen={() => openItem(chosen[0]!.id)}
               onArrange={(how) => void edit({ op: "arrange", ids: selected, how })}
-              onSection={() => setAsk({ kind: "section", id: null, was: "", ids: selected })}
-              onMove={() => setAsk({ kind: "move" })}
+              onSection={() => place("section", selected)}
+              onMove={() => setAsk("move")}
               onRemove={() => remove(selected)}
               onClear={() => select([])}
             />
@@ -369,44 +487,14 @@ export function CanvasPane(props: {
         </aside>
       ) : null}
       {!wide || openedItem?.kind === "document" ? panel : null}
-      <NameDialog open={ask?.kind === "create"} title="Canvas を作る" initial="" action="作る" onClose={() => setAsk(null)} onSave={create} onMissed={setNote} />
-      <NameDialog open={ask?.kind === "rename"} title="名前を変える" initial={canvas?.title ?? ""} action="保存" onClose={() => setAsk(null)} onSave={async (name) => {
-        const done = await open.rename(name);
-        if (done.ok) await reloadList();
-        return done;
-      }} onMissed={setNote} />
-      <NameDialog
-        open={ask?.kind === "section"}
-        title={ask?.kind === "section" && ask.id ? "区画の名前" : "区画を作る"}
-        initial={ask?.kind === "section" ? ask.was : ""}
-        action={ask?.kind === "section" && ask.id ? "保存" : "作る"}
-        onMissed={setNote}
-        onClose={() => setAsk(null)}
-        onSave={async (title) => {
-          if (ask?.kind !== "section") return { ok: true };
-          if (ask.id) return rewrite(ask, title);
-          // 名前を書いている間に外された項目は、除いて囲む。
-          return edit({ op: "section", title, ids: ask.ids.filter((item) => items.some((row) => row.id === item)), ...middle() }, { quiet: true, then: () => select([]) });
-        }}
-      />
-      <TextDialog
-        open={ask?.kind === "text"}
-        initial={ask?.kind === "text" ? ask.was : ""}
-        onMissed={setNote}
-        onClose={() => setAsk(null)}
-        onSave={async (text) => {
-          if (ask?.kind !== "text") return { ok: true };
-          return ask.id ? rewrite(ask, text) : edit({ op: "add", items: [textItem(text)], ...middle() }, { quiet: true });
-        }}
-      />
       <AssetDialog
-        open={ask?.kind === "assets"}
+        open={ask === "assets"}
         placed={new Set(items.filter((item) => item.ref && item.kind !== "snapshot").map((item) => `${item.kind}:${item.ref}`))}
         onClose={() => setAsk(null)}
         onAdd={(assets) => void edit({ op: "add", items: assets.map((asset) => ({ kind: asset.kind, ref: asset.ref, title: asset.title })), ...middle() })}
       />
-      <MoveDialog open={ask?.kind === "move"} items={items} views={views} moving={selected} onClose={() => setAsk(null)} onMove={(near, side) => void edit({ op: "place", ids: selected, near, ...(side ? { side } : {}) })} />
-      <AskBotsDialog open={ask?.kind === "bots"} focus={focus} onClose={() => setAsk(null)} />
+      <MoveDialog open={ask === "move"} items={items} views={views} moving={selected} onClose={() => setAsk(null)} onMove={(near, side) => void edit({ op: "place", ids: selected, near, ...(side ? { side } : {}) })} />
+      <AskBotsDialog open={ask === "bots"} focus={focus} onClose={() => setAsk(null)} />
     </div>
   );
 }
@@ -450,8 +538,8 @@ function SelectionBar(props: {
 }
 
 /** 盤面と同じ内容の一覧。区画ごとに、上から左から並べる。 */
-function ItemList(props: { items: readonly CanvasItem[]; views: ItemViews; selected: readonly string[]; touched: ReadonlyMap<string, number>; onSelect: (ids: string[]) => void; onOpen: (id: string) => void }) {
-  const { selected, views } = props;
+function ItemList(props: { items: readonly CanvasItem[]; views: ItemViews; selected: readonly string[]; touched: ReadonlyMap<string, number>; writing: CanvasWriting | null; onWrite: WritingSave; onLeave: (writing: CanvasWriting) => void; onSelect: (ids: string[]) => void; onOpen: (id: string) => void }) {
+  const { selected, views, writing } = props;
   const toggle = (id: string, on: boolean) => props.onSelect(on ? [...selected, id] : selected.filter((item) => item !== id));
   const row = (item: CanvasItem) => {
     const view = views[item.id];
@@ -461,10 +549,18 @@ function ItemList(props: { items: readonly CanvasItem[]; views: ItemViews; selec
         <AiTrail count={props.touched.get(item.id)} />
         <Checkbox aria-label={`${title}を選ぶ`} checked={selected.includes(item.id)} onCheckedChange={(on) => toggle(item.id, on)} />
         <CanvasKindIcon kind={item.kind} media={view?.media} size={16} />
-        <button type="button" className="flex min-w-0 flex-1 cursor-pointer flex-col rounded-md border-0 bg-transparent p-0 text-left focus-visible:ring-2 focus-visible:ring-kumo-brand" onClick={() => props.onOpen(item.id)}>
-          <span className={`w-full truncate text-sm ${item.kind === "section" ? "font-medium" : ""}`}>{title}</span>
-          {view?.missing || view?.detail ? <span className="w-full truncate text-xs text-kumo-subtle">{view.missing ? "削除済み" : view.detail}</span> : null}
-        </button>
+        {writing?.id === item.id ? (
+          item.kind === "section" ? (
+            <NameField label="区画の名前" initial={writing.text} focus={writing.focus} className="h-8 w-full max-w-96 text-sm" onInput={(text) => { writing.text = text; }} onDone={(text) => (text === null ? props.onLeave(writing) : props.onWrite(writing, true))} />
+          ) : (
+            <div className="min-w-0 flex-1 rounded-md bg-kumo-warning-tint ring-2 ring-kumo-brand"><NoteField writing={writing} className="p-2 text-sm leading-snug" onSave={(now, ending) => props.onWrite(now, ending)} /></div>
+          )
+        ) : (
+          <button type="button" className="flex min-w-0 flex-1 cursor-pointer flex-col rounded-md border-0 bg-transparent p-0 text-left focus-visible:ring-2 focus-visible:ring-kumo-brand" onClick={() => props.onOpen(item.id)}>
+            <span className={`w-full truncate text-sm ${item.kind === "section" ? "font-medium" : ""}`}>{title}</span>
+            {view?.missing || view?.detail ? <span className="w-full truncate text-xs text-kumo-subtle">{view.missing ? "削除済み" : view.detail}</span> : null}
+          </button>
+        )}
       </li>
     );
   };

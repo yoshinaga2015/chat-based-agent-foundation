@@ -1,7 +1,7 @@
-/** Canvas の小さな面。置くアセットを選ぶ、名前や付箋を書く、ドラッグせずに動かす、Bot に聞く。 */
-import { Banner, Button, Checkbox, Dialog, Input, InputArea, Loader, Radio, Select, Text } from "@cloudflare/kumo";
-import { CANVAS_KIND_LABEL, CANVAS_TEXT_MAX, CANVAS_TITLE_MAX, type AssetChoice, type AssetKind, type CanvasItem, type CanvasSide } from "agent";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+/** Canvas の小さな面。置くアセットを選ぶ、ドラッグせずに動かす、Bot に聞く。名前と付箋は、盤面の上で書く（CanvasEditors）。 */
+import { Banner, Button, Checkbox, Dialog, Input, Loader, Radio, Select, Text } from "@cloudflare/kumo";
+import { CANVAS_KIND_LABEL, type AssetChoice, type AssetKind, type CanvasItem, type CanvasSide } from "agent";
+import { useEffect, useState, type ReactNode } from "react";
 import { getBots, type BotsView } from "./bots";
 import { canvasCalls, itemTitle, type CanvasFocus, type ItemViews } from "./canvas";
 import { RoomComposer } from "./RoomPane";
@@ -25,75 +25,6 @@ function Actions(props: { children: ReactNode }) {
       <Dialog.Close render={<Button size="sm" variant="secondary" type="button">やめる</Button>} />
       {props.children}
     </div>
-  );
-}
-
-/** 保存の結果。message は起きたこと、retry は、開いている面でもう一度押すとどうなるか。 */
-export type SaveResult = { ok: true } | { ok: false; message: string; retry?: string };
-
-/** 書いた文を保存する。保存できるまで閉じず、書いた文を失わない。 */
-function useSaving(open: boolean, initial: string, onSave: (text: string) => Promise<SaveResult>, onClose: () => void, onMissed: (message: string) => void) {
-  const [text, setText] = useState(initial);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  /** 開くたびに変わる番号。前に開いたときの保存の結果を、今の書きかけに当てない。 */
-  const opening = useRef(0);
-  useEffect(() => {
-    opening.current += 1;
-    if (!open) return;
-    setText(initial);
-    setError("");
-    setBusy(false);
-    // 開いている間に元の文が変わっても、書きかけを消さない。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-  async function save() {
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    setError("");
-    const at = opening.current;
-    const result = await onSave(text.trim());
-    if (opening.current !== at) {
-      // 結果を待たずに閉じていた。書いた文を拾えるよう、盤面に出す。
-      if (!result.ok) onMissed(`「${[...text.trim()].slice(0, 200).join("")}」を保存できませんでした（${result.message}）`);
-      return;
-    }
-    setBusy(false);
-    if (result.ok) onClose();
-    else setError([result.message, result.retry].filter(Boolean).join("。"));
-  }
-  return { text, setText, error, busy, save };
-}
-
-/** Canvas と区画の名前。 */
-export function NameDialog(props: { open: boolean; title: string; initial: string; action: string; onClose: () => void; onSave: (name: string) => Promise<SaveResult>; onMissed: (message: string) => void }) {
-  const { text, setText, error, busy, save } = useSaving(props.open, props.initial, props.onSave, props.onClose, props.onMissed);
-  return (
-    <CanvasDialog open={props.open} onClose={props.onClose} title={props.title} size="sm">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
-        <Input aria-label="名前" className="w-full" value={text} onValueChange={setText} maxLength={CANVAS_TITLE_MAX} />
-        {error ? <Banner variant="error" size="sm" title={error} /> : null}
-        <Actions><Button size="sm" variant="primary" type="submit" disabled={!text.trim() || busy}>{props.action}</Button></Actions>
-      </form>
-    </CanvasDialog>
-  );
-}
-
-/** 付箋。拡大縮小する盤面の外で書く（変換中の文字がずれない）。 */
-export function TextDialog(props: { open: boolean; initial: string; onClose: () => void; onSave: (text: string) => Promise<SaveResult>; onMissed: (message: string) => void }) {
-  const { text, setText, error, busy, save } = useSaving(props.open, props.initial, props.onSave, props.onClose, props.onMissed);
-  return (
-    <CanvasDialog open={props.open} onClose={props.onClose} title="付箋">
-      <InputArea aria-label="付箋の文" value={text} onValueChange={setText} rows={6} maxLength={CANVAS_TEXT_MAX} />
-      {error ? <Banner variant="error" size="sm" title={error} /> : null}
-      <Actions><Button size="sm" variant="primary" type="button" disabled={!text.trim() || busy} onClick={() => void save()}>{props.initial ? "保存" : "置く"}</Button></Actions>
-    </CanvasDialog>
   );
 }
 

@@ -18,6 +18,7 @@ import { CANVAS_KIND_LABEL, dropOps, type CanvasItem, type CanvasOp, type Canvas
 import { AiTrail } from "ai-glow";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { itemTitle, useMedia, type ItemView, type ItemViews } from "./canvas";
+import { NameField, NoteField, type CanvasWriting, type WritingSave } from "./CanvasEditors";
 import { CanvasKindIcon } from "./ui/CanvasKindIcon";
 
 type ItemNode = Node<{ item: CanvasItem; title: string; view: ItemView | undefined; touched: number | undefined }>;
@@ -32,6 +33,11 @@ export interface CanvasBoardProps {
   picking: boolean;
   /** この項目を真ん中に出す。 */
   center: { item: string; nonce: number } | null;
+  /** 盤面の上で書いている付箋か区画。 */
+  writing: CanvasWriting | null;
+  onWrite: WritingSave;
+  /** 書くのをやめて、前の名前に戻す。 */
+  onLeave: (writing: CanvasWriting) => void;
   onSelect: (ids: string[]) => void;
   onOps: (ops: CanvasOp[]) => void;
   onRemove: (ids: string[]) => void;
@@ -88,7 +94,7 @@ function toNodes(props: Pick<CanvasBoardProps, "items" | "views" | "selected" | 
       height: held?.height ?? item.h,
       measured: held?.measured ?? { width: item.w, height: item.h },
       zIndex: item.kind === "section" ? Z.section : selected ? Z.selected : Z.item,
-      ariaLabel: `${CANVAS_KIND_LABEL[item.kind]} ${title}`,
+      ariaLabel: title === CANVAS_KIND_LABEL[item.kind] ? title : `${CANVAS_KIND_LABEL[item.kind]} ${title}`,
       domAttributes: { "aria-roledescription": "項目" }
     };
   });
@@ -110,14 +116,14 @@ function movedNodes(nodes: readonly ItemNode[], items: readonly CanvasItem[]): M
   return out;
 }
 
-interface BoardActions {
+interface BoardActions extends Pick<CanvasBoardProps, "writing" | "onWrite" | "onLeave"> {
   /** 大きさを変え始めた。 */
   hold: (id: string) => void;
   resize: (id: string, rect: { x: number; y: number; width: number; height: number }) => void;
   /** 大きさのつまみを出す項目。1つだけ選んだとき。 */
   sizing: string | null;
 }
-const Actions = createContext<BoardActions>({ hold: () => undefined, resize: () => undefined, sizing: null });
+const Actions = createContext<BoardActions>({ hold: () => undefined, resize: () => undefined, sizing: null, writing: null, onWrite: () => undefined, onLeave: () => undefined });
 
 function Frame(props: { id: string; min: { w: number; h: number } }) {
   const { hold, resize, sizing } = useContext(Actions);
@@ -155,29 +161,60 @@ const CardNode = memo(function CardNode({ id, data, selected }: NodeProps<ItemNo
   );
 });
 
+const NOTE_TEXT = "p-3 text-sm leading-snug break-words whitespace-pre-wrap";
+
 const TextNode = memo(function TextNode({ id, data, selected }: NodeProps<ItemNode>) {
+  const { writing, onWrite } = useContext(Actions);
+  if (writing?.id === id) {
+    // 書いた分だけ、下の項目の上へ伸びる。
+    return (
+      <div className="relative min-h-full w-full overflow-hidden rounded-md bg-kumo-base ring-2 ring-kumo-brand">
+        <div className="bg-kumo-warning-tint"><NoteField writing={writing} floor={data.item.h} className={NOTE_TEXT} onSave={onWrite} /></div>
+      </div>
+    );
+  }
   return (
     <div className="relative h-full w-full">
       <Frame id={id} min={{ w: 100, h: 56 }} />
       <AiTrail count={data.touched} />
       <div className={`h-full w-full overflow-hidden rounded-md bg-kumo-base ${selected ? "ring-2 ring-kumo-brand" : ""}`}>
-        <div className="h-full w-full bg-kumo-warning-tint p-3 text-sm leading-snug break-words whitespace-pre-wrap text-kumo-default">{data.item.text}</div>
+        <div className={`h-full w-full bg-kumo-warning-tint text-kumo-default ${NOTE_TEXT}`}>{data.item.text}</div>
       </div>
     </div>
   );
 });
 
 const SectionNode = memo(function SectionNode({ id, data, selected }: NodeProps<ItemNode>) {
+  const { writing } = useContext(Actions);
   return (
     <div className="relative h-full w-full">
       <Frame id={id} min={{ w: 200, h: 120 }} />
       <AiTrail count={data.touched} />
       <div className={`h-full w-full rounded-xl bg-kumo-tint/60 ${selected ? "ring-2 ring-kumo-brand" : "ring ring-kumo-line"}`}>
-        <span className="block truncate px-4 pt-3 text-base leading-tight font-medium text-kumo-default">{data.title}</span>
+        {writing?.id === id ? (
+          <div className="px-2 pt-2"><SectionName writing={writing} className="h-8 w-full max-w-80 text-base" /></div>
+        ) : (
+          <span className="block truncate px-4 pt-3 text-base leading-tight font-medium text-kumo-default">{data.title}</span>
+        )}
       </div>
     </div>
   );
 });
+
+function SectionName(props: { writing: CanvasWriting; className: string }) {
+  const { onWrite, onLeave } = useContext(Actions);
+  const { writing } = props;
+  return (
+    <NameField
+      label="区画の名前"
+      initial={writing.text}
+      focus={writing.focus}
+      className={props.className}
+      onInput={(text) => { writing.text = text; }}
+      onDone={(text) => (text === null ? onLeave(writing) : onWrite(writing, true))}
+    />
+  );
+}
 
 const NODE_TYPES: NodeTypes = { card: CardNode, text: TextNode, section: SectionNode };
 
@@ -253,7 +290,27 @@ function Board(props: CanvasBoardProps) {
     void flow.setCenter(item.x + item.w / 2, item.y + item.h / 2, { zoom: Math.max(flow.getZoom(), 0.9), duration: still ? 0 : 300 });
   }, [center, items, flow, still]);
 
+  // 書く所が、小さすぎるか画面の外なら、読める大きさで見える所へ出す。指の画面は、下半分がキーボードに隠れる。
+  const { writing, onWrite, onLeave } = props;
+  useEffect(() => {
+    const item = writing?.focus ? itemsNow.current.find((row) => row.id === writing.id) : undefined;
+    const size = box.current?.getBoundingClientRect();
+    if (!item || !size) return;
+    const { x, y, zoom } = flow.getViewport();
+    const next = Math.min(Math.max(zoom, 1), (size.width - 32) / Math.min(item.w, 320));
+    const room = { w: size.width, h: size.height * (coarse ? 0.5 : 1) };
+    const fits = (rect: { w: number; h: number }, scale: number) => rect.w * scale <= room.w && rect.h * scale <= room.h;
+    // 区画が入りきらなければ、名前の所だけを見せる。
+    const spot = item.kind === "section" && !fits(item, next) ? { ...item, w: Math.min(item.w, 320), h: 60 } : item;
+    const [left, top] = [spot.x * zoom + x, spot.y * zoom + y];
+    if (zoom >= 0.75 && left >= 0 && top >= 0 && left + spot.w * zoom <= room.w && top + spot.h * zoom <= room.h) return;
+    void flow.setViewport({ zoom: next, x: room.w / 2 - (spot.x + spot.w / 2) * next, y: room.h / 2 - (spot.y + spot.h / 2) * next }, { duration: still ? 0 : 200 });
+  }, [writing, flow, coarse, still]);
+
   const actions = useMemo<BoardActions>(() => ({
+    writing,
+    onWrite,
+    onLeave,
     sizing: selected.length === 1 ? selected[0]! : null,
     hold: (id) => {
       settleNow.current();
@@ -268,11 +325,12 @@ function Board(props: CanvasBoardProps) {
       const parent = item?.section ? itemsNow.current.find((row) => row.id === item.section) : undefined;
       onOps([{ op: "move", id, x: rect.x + (parent?.x ?? 0), y: rect.y + (parent?.y ?? 0), w: rect.width, h: rect.height }]);
     }
-  }), [selected, onOps]);
+  }), [selected, onOps, writing, onWrite, onLeave]);
 
   /** 指で「選ぶ」にしている間は、押すたびに足したり外したりする。 */
   const tapping = coarse && props.picking;
-  const saved = viewports.get(canvasId);
+  /** 開いたときに見せる所。前に見ていた所か、全体。空の盤面では決めておき、最初に置いたものへ勝手に寄せない。 */
+  const [start] = useState(() => viewports.get(canvasId) ?? (items.length === 0 ? { x: 0, y: 0, zoom: 1 } : null));
   const duration = still ? 0 : 200;
   /** 全体を出すときに、拡大のボタンと、選んだものの操作の分を空ける。13 では、数だけを書くとピクセルになる。 */
   const around = { x: "24px", top: narrow ? "64px" : "24px", bottom: "72px" } as const;
@@ -300,7 +358,7 @@ function Board(props: CanvasBoardProps) {
           }}
           onInit={() => report(flow.getViewport())}
           onMoveEnd={(_event, viewport) => report(viewport)}
-          {...(saved ? { defaultViewport: saved } : { fitView: true, fitViewOptions: { maxZoom: 1, padding: around } })}
+          {...(start ? { defaultViewport: start } : { fitView: true, fitViewOptions: { maxZoom: 1, padding: around } })}
           minZoom={0.1}
           maxZoom={2}
           elementsSelectable={!tapping}
