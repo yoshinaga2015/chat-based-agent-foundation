@@ -238,7 +238,7 @@ export function purposeChanged(before: BotConfig, after: BotConfig): boolean {
 /** いつ動くかを1行で。 */
 export function botWakeText(config: BotConfig): string {
   const watching = botWatches().filter((item) => config.wakeOn.includes(item.id)).map((item) => item.label);
-  const parts = [config.schedule ? scheduleLabel(config.schedule) : "", config.selfWake ? "自分で決めた時刻" : "", watching.length > 0 ? `${watching.join("・")}が変わったとき` : ""].filter(Boolean);
+  const parts = [config.schedule ? scheduleLabel(config.schedule) : "", config.selfWake ? "Bot が決めた時刻" : "", watching.length > 0 ? `${watching.join("・")}が変わったとき` : ""].filter(Boolean);
   return parts.length > 0 ? parts.join("、") : "動かしたときだけ";
 }
 

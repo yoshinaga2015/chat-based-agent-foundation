@@ -12,7 +12,7 @@ const JST_OFFSET_MS = 9 * HOUR_MS;
 
 export const TASK_STATES = ["todo", "doing", "done", "dropped"] as const;
 export type BotTaskState = (typeof TASK_STATES)[number];
-export const TASK_STATE_LABEL: Readonly<Record<BotTaskState, string>> = { todo: "これから", doing: "進行中", done: "済み", dropped: "やめた" };
+export const TASK_STATE_LABEL: Readonly<Record<BotTaskState, string>> = { todo: "未着手", doing: "進行中", done: "完了", dropped: "中止" };
 
 export interface BotTask {
   id: string;
@@ -21,15 +21,15 @@ export interface BotTask {
   note?: string;
 }
 
-/** 回の結果。ask は持ち主の判断が要る、stuck は進められない。 */
+/** 回の結果。progress は、目的に向けて何かが済んだ。done は、目的そのものを達した。ask は持ち主の判断が要る、stuck は進められない。 */
 export const BOT_OUTCOMES = ["no_change", "progress", "done", "stuck", "ask"] as const;
 export type BotOutcome = (typeof BOT_OUTCOMES)[number];
 export const BOT_OUTCOME_LABEL: Readonly<Record<BotOutcome, string>> = {
   no_change: "変化なし",
-  progress: "前進",
-  done: "完了",
-  stuck: "止まっている",
-  ask: "判断が必要"
+  progress: "成功",
+  done: "目的達成",
+  stuck: "未完了",
+  ask: "質問あり"
 };
 
 /** owner と answer は、持ち主が画面で書いた言葉。relay は、チャットのエージェントが取り次いだ言葉。change は、見張っている記録が変わった。peer は、ほかの Bot に頼んだことへの返事。 */
@@ -68,12 +68,12 @@ export interface BotAsked {
 
 export type BotTrigger = "schedule" | "self" | "event" | "manual" | "trial" | "talk";
 export const BOT_TRIGGER_LABEL: Readonly<Record<BotTrigger, string>> = {
-  schedule: "予定",
-  self: "自分で決めた時刻",
-  event: "出来事",
-  manual: "手で動かした",
+  schedule: "定期実行",
+  self: "Bot の予約",
+  event: "イベント",
+  manual: "手動",
   trial: "試運転",
-  talk: "話しかけられた"
+  talk: "会話"
 };
 
 export interface BotState {

@@ -171,7 +171,7 @@ describe("runClock", () => {
     const run = out.runs[0]!;
     expect(run.reply).toBe("相場は月9.2万円でした。");
     const mail = clockReportMail(out.session, run);
-    expect(mail.subject).toBe("【fudo】定点観測：終わりました");
+    expect(mail.subject).toBe("【fudo】定点観測：完了しました");
     expect(mail.text).toContain("11/28 12:00 の回");
     expect(mail.text).toContain("相場は月9.2万円でした。");
     expect(mail.text).toContain("費用: 7.5円");

@@ -8,7 +8,7 @@ export type AbilityStatusBadge = {
 };
 
 const BADGES: Record<Exclude<AbilityStatus, null>, AbilityStatusBadge> = {
-  active: { status: "active", label: "稼働", variant: "success" },
+  active: { status: "active", label: "稼働中", variant: "success" },
   need_action: { status: "need_action", label: "要対応", variant: "warning" },
   error: { status: "error", label: "エラー", variant: "error" }
 };
