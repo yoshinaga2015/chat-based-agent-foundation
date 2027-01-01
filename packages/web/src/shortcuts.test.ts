@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchShortcut, shortcutHelp, type ShortcutKey } from "./shortcuts";
+import { matchShortcut, shortcutHelp, stepOwnLine, type ShortcutKey } from "./shortcuts";
 
 function key(partial: Partial<ShortcutKey> & Pick<ShortcutKey, "key">): ShortcutKey {
   return {
@@ -35,10 +35,19 @@ describe("会話のショートカット", () => {
       "1つ新しい会話へ移動",
       "1つ古い会話へ移動",
       "メッセージ欄にカーソル",
+      "1つ前の自分の発言へ移動",
+      "1つ後の自分の発言へ移動",
       "応答を止める"
     ]);
     expect(rows[0]?.keys).toEqual(["⌘⇧O", "⌘N"]);
     expect(rows.at(-1)?.keys).toEqual(["Esc"]);
+  });
+
+  it("↑ で自分の発言を新しい順にさかのぼり、↓ と Esc でメッセージ欄へ戻る", () => {
+    expect([stepOwnLine("ArrowUp", 3, 3), stepOwnLine("ArrowUp", 2, 3), stepOwnLine("ArrowUp", 0, 3)]).toEqual([2, 1, 0]);
+    expect([stepOwnLine("ArrowDown", 1, 3), stepOwnLine("ArrowDown", 2, 3), stepOwnLine("Escape", 0, 3)]).toEqual([2, 3, 3]);
+    // メッセージ欄の ↓ と Esc、発言のない会話の ↑ は、ふつうのキーのまま。
+    expect([stepOwnLine("ArrowDown", 3, 3), stepOwnLine("Escape", 3, 3), stepOwnLine("ArrowUp", 0, 0), stepOwnLine("a", 1, 3)]).toEqual([null, null, null, null]);
   });
 
   it("Escape は停止。変換中、リピート、Alt 付きは無視する", () => {
