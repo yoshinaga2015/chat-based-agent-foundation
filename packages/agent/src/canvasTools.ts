@@ -66,7 +66,7 @@ const DETAIL_CHARS = 240;
 const SNAPSHOT_CHARS = 4000;
 /** 種類の呼び名。画面とエージェントが同じ言葉を使う。 */
 export const CANVAS_KIND_LABEL: Readonly<Record<CanvasItem["kind"], string>> = {
-  artifact: "Artifact", document: "書類", card: "カード", note: "ノート", memo: "メモ", thread: "会話", record: "記録", snapshot: "表・グラフ", text: "付箋", section: "区画"
+  artifact: "Artifact", document: "書類", card: "カード", note: "ノート", memo: "メモ", thread: "会話", record: "記録", snapshot: "表・グラフ", text: "付箋", section: "グループ"
 };
 
 type Refusal = { ok: false; reason: "invalid_value" | "record_not_found" | "unavailable"; detail: { constraint: string } };
@@ -127,7 +127,7 @@ const areaOf = (open: CanvasOpen): CanvasRect | null => (open.view && open.view.
 
 const overlap = (item: CanvasRect, view: CanvasRect) => item.x < view.x + view.w && view.x < item.x + item.w && item.y < view.y + view.h && view.y < item.y + item.h;
 
-/** 選んでいるものは詳しく、見えている範囲は短く、外側は区画ごとの数だけ返す。 */
+/** 選んでいるものは詳しく、見えている範囲は短く、外側はグループごとの数だけ返す。 */
 export function canvasReadTool(draft: CanvasDraft, input: CanvasInput | undefined, world: AssetWorld, args: unknown): Record<string, unknown> | Refusal {
   if (!input) return refuse("unavailable", "この対話では Canvas を扱えない");
   const list = input.list.map((row) => ({ id: row.id, title: row.title, items: row.count }));
@@ -139,7 +139,7 @@ export function canvasReadTool(draft: CanvasDraft, input: CanvasInput | undefine
   const section = typeof record["section"] === "string" ? record["section"] : "";
   if (wanted.length > 0 || section) {
     const rows = open.items.filter((item) => (section ? item.section === section : wanted.includes(item.id)));
-    if (rows.length === 0) return refuse("record_not_found", "その項目か区画は、この Canvas に無い");
+    if (rows.length === 0) return refuse("record_not_found", "その項目かグループは、この Canvas に無い");
     return { ok: true, canvas: { id: open.id, title: open.title }, items: rows.slice(from, from + NEAR_MAX).map((item) => line(item, world, DETAIL_CHARS)), ...(rows.length > from + NEAR_MAX ? { more: rows.length - from - NEAR_MAX, note: `続きは from: ${from + NEAR_MAX} で読む` } : {}) };
   }
   const selected = open.items.filter((item) => open.selected.includes(item.id));
@@ -147,7 +147,7 @@ export function canvasReadTool(draft: CanvasDraft, input: CanvasInput | undefine
   const area = areaOf(open);
   const near = area ? rest.filter((item) => overlap(item, area)) : rest;
   const shown = new Set([...near.slice(0, NEAR_MAX), ...selected].map((item) => item.id));
-  const far = outlineOf(open.items).map((group) => ({ section: group.section?.title ?? "区画の外", ...(group.section ? { item: group.section.id } : {}), more: group.items.filter((item) => !shown.has(item.id)).length })).filter((row) => row.more > 0);
+  const far = outlineOf(open.items).map((group) => ({ section: group.section?.title ?? "グループの外", ...(group.section ? { item: group.section.id } : {}), more: group.items.filter((item) => !shown.has(item.id)).length })).filter((row) => row.more > 0);
   return {
     ok: true,
     canvas: { id: open.id, title: open.title },
@@ -230,9 +230,9 @@ export function canvasEditTool(
     if (!text("text")) return refuse("invalid_value", "text に付箋の文を書く");
     const [target] = ids;
     if (target) {
-      // items に付箋か区画があれば、その文や名前を書き直す。
+      // items に付箋かグループがあれば、その文や名前を書き直す。
       const item = open.items.find((row) => row.id === target);
-      if (!item || (item.kind !== "text" && !isContainer(item))) return refuse("invalid_value", "書き直せるのは付箋と区画の名前だけ。items に付箋か区画の id を1つ書く");
+      if (!item || (item.kind !== "text" && !isContainer(item))) return refuse("invalid_value", "書き直せるのは付箋とグループの名前だけ。items に付箋かグループの id を1つ書く");
       const ops: CanvasOp[] = [{ op: "write", id: item.id, text: text("text"), was: isContainer(item) ? item.title : item.text }];
       const out = applyCanvasOps(open.items, ops);
       if (!out.ok) return refuse("invalid_value", out.constraint);
@@ -242,7 +242,7 @@ export function canvasEditTool(
     }
     edit = { op: "add", items: [textItem(text("text"))], ...place };
   } else if (op === "place") {
-    if (!near) return refuse("invalid_value", "near に、そばに置く相手の項目か、入れる区画を書く。区画の外に置くなら side も書く");
+    if (!near) return refuse("invalid_value", "near に、そばに置く相手の項目か、入れるグループを書く。グループの外に置くなら side も書く");
     edit = { op: "place", ids, near, ...(side ? { side } : {}) };
   } else if (op === "arrange") {
     const how = (text("how") || "grid") as CanvasArrange;

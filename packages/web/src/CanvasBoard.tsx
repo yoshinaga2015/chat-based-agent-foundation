@@ -1,4 +1,4 @@
-/** Canvas の盤面。React Flow の上に、アセットの静かなカードと付箋と区画を置く。Canvas を開いたときだけ読み込む。 */
+/** Canvas の盤面。React Flow の上に、アセットの静かなカードと付箋とグループを置く。Canvas を開いたときだけ読み込む。 */
 import "@xyflow/react/dist/base.css";
 import { Button } from "@cloudflare/kumo";
 import { CornersOutIcon, MinusIcon, PlusIcon } from "@phosphor-icons/react";
@@ -33,7 +33,7 @@ export interface CanvasBoardProps {
   picking: boolean;
   /** この項目を真ん中に出す。 */
   center: { item: string; nonce: number } | null;
-  /** 盤面の上で書いている付箋か区画。 */
+  /** 盤面の上で書いている付箋かグループ。 */
   writing: CanvasWriting | null;
   onWrite: WritingSave;
   /** 書くのをやめて、前の名前に戻す。 */
@@ -64,7 +64,7 @@ function toNodes(props: Pick<CanvasBoardProps, "items" | "views" | "selected" | 
   const old = new Map(before.map((node) => [node.id, node]));
   const byId = new Map(props.items.map((item) => [item.id, item]));
   const chosen = new Set(props.selected);
-  // 区画は、中の項目より先に並べる。
+  // グループは、中の項目より先に並べる。
   const ordered = [...props.items.filter((item) => item.kind === "section"), ...props.items.filter((item) => item.kind !== "section")];
   return ordered.map((item): ItemNode => {
     const had = old.get(item.id);
@@ -77,7 +77,7 @@ function toNodes(props: Pick<CanvasBoardProps, "items" | "views" | "selected" | 
     const dragging = had?.dragging === true;
     // 動かしている途中と、まだ保存していない位置と大きさは、読み直した配置で戻さない。
     const held = had && (dragging || loose.has(item.id)) ? had : null;
-    // 動かしている途中で区画が外されたら、盤面の上の同じ所に残す。
+    // 動かしている途中でグループが外されたら、盤面の上の同じ所に残す。
     const lost = held?.parentId && !byId.has(held.parentId) ? old.get(held.parentId)?.position : undefined;
     const at = held ? { x: held.position.x + (lost?.x ?? 0), y: held.position.y + (lost?.y ?? 0) } : null;
     return {
@@ -206,7 +206,7 @@ function SectionName(props: { writing: CanvasWriting; className: string }) {
   const { writing } = props;
   return (
     <NameField
-      label="区画の名前"
+      label="グループの名前"
       initial={writing.text}
       focus={writing.focus}
       className={props.className}
@@ -300,7 +300,7 @@ function Board(props: CanvasBoardProps) {
     const next = Math.min(Math.max(zoom, 1), (size.width - 32) / Math.min(item.w, 320));
     const room = { w: size.width, h: size.height * (coarse ? 0.5 : 1) };
     const fits = (rect: { w: number; h: number }, scale: number) => rect.w * scale <= room.w && rect.h * scale <= room.h;
-    // 区画が入りきらなければ、名前の所だけを見せる。
+    // グループが入りきらなければ、名前の所だけを見せる。
     const spot = item.kind === "section" && !fits(item, next) ? { ...item, w: Math.min(item.w, 320), h: 60 } : item;
     const [left, top] = [spot.x * zoom + x, spot.y * zoom + y];
     if (zoom >= 0.75 && left >= 0 && top >= 0 && left + spot.w * zoom <= room.w && top + spot.h * zoom <= room.h) return;
@@ -351,7 +351,7 @@ function Board(props: CanvasBoardProps) {
           }}
           onBeforeDelete={async ({ nodes: gone }) => {
             // 開いている面の中で押したキーでは、うしろの項目を外さない。
-            // 区画を外すとき、React Flow は中の項目も並べて渡す。外すのは、選んだものだけ。
+            // グループを外すとき、React Flow は中の項目も並べて渡す。外すのは、選んだものだけ。
             const chosen = gone.filter((node) => node.selected).map((node) => node.id);
             if (chosen.length > 0 && !document.querySelector("[role=dialog]")) props.onRemove(chosen);
             return false;

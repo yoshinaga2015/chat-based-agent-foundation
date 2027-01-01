@@ -248,7 +248,7 @@ export async function aboutItems(env: Env, raw: unknown): Promise<{ shown: strin
   const rows = items.map((item) => {
     const view = canvasItemView(item, world);
     const name = cut((view.title || view.excerpt).replace(/\s+/g, " "), 30);
-    const told = item.kind === "section" ? `区画「${name}」`
+    const told = item.kind === "section" ? `グループ「${name}」`
       : item.kind === "text" ? `付箋: ${cut(item.text, each)}`
         : item.kind === "snapshot" ? `「${name}」: ${cut(item.text, each)}`
           : `「${name}」（${item.kind === "record" ? item.ref : `${item.kind} の ${item.ref}`}）`;

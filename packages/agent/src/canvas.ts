@@ -6,7 +6,7 @@
 /** 置けるアセット。record はパックの記録で、ref は「種類/id」。snapshot は、チャットに出た表やグラフの写し。 */
 export const ASSET_KINDS = ["artifact", "document", "card", "note", "memo", "thread", "record", "snapshot"] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
-/** text は付箋、section は区画。どちらも Canvas だけにあり、元のアセットは無い。 */
+/** text は付箋、section はグループ。どちらも Canvas だけにあり、元のアセットは無い。 */
 export type CanvasItemKind = AssetKind | "text" | "section";
 
 export interface CanvasRect {
@@ -20,13 +20,13 @@ export interface CanvasItem extends CanvasRect {
   id: string;
   kind: CanvasItemKind;
   ref: string;
-  /** 置いたときの題。元が消えたあとも、何だったかを見せる。section では区画の名前。 */
+  /** 置いたときの題。元が消えたあとも、何だったかを見せる。section ではグループの名前。 */
   title: string;
   /** 付箋の文。snapshot では、写した部品の JSON。 */
   text: string;
   section: string | null;
   by: "owner" | "agent";
-  /** 区画を動かした分の合計。左上のつまみで広げた分は含まない。中の項目を、今の区画の同じ所へ戻すときに使う。 */
+  /** グループを動かした分の合計。左上のつまみで広げた分は含まない。中の項目を、今のグループの同じ所へ戻すときに使う。 */
   shift?: CanvasPoint;
 }
 
@@ -47,7 +47,7 @@ export const CANVAS_BATCHES_KEEP = 100;
 const CANVAS_REACH = 200_000;
 /** 名前を決めずに作ったときの名前。 */
 export const CANVAS_UNTITLED = "無題の Canvas";
-export const SECTION_UNTITLED = "無題の区画";
+export const SECTION_UNTITLED = "無題のグループ";
 
 /** まだ使っていない名前。同じ名前があれば番号を付け、一覧で見分けられるようにする。 */
 export function freshName(base: string, taken: Iterable<string>): string {
@@ -69,7 +69,7 @@ export interface CanvasChange {
   id: string;
   before: CanvasItem | null;
   after: CanvasItem | null;
-  /** そのとき入っていた区画の shift。あとで区画が動いても、区画の中の同じ所へ戻すため。 */
+  /** そのとき入っていたグループの shift。あとでグループが動いても、グループの中の同じ所へ戻すため。 */
   base?: { before?: CanvasPoint; after?: CanvasPoint };
 }
 
@@ -150,7 +150,7 @@ export function applyCanvasOps(items: readonly CanvasItem[], ops: readonly Canva
         const gone = now.get(id);
         if (!gone) continue;
         set(id, null);
-        // 区画を外しても、中の項目は残す。
+        // グループを外しても、中の項目は残す。
         if (isContainer(gone)) for (const item of [...now.values()]) if (item.section === id) set(item.id, { ...item, section: null });
       }
       continue;
@@ -162,24 +162,24 @@ export function applyCanvasOps(items: readonly CanvasItem[], ops: readonly Canva
     if (op.op === "move") {
       const section = op.section === undefined || isContainer(item) ? item.section : op.section;
       const [x, y] = [whole(op.x, item.x), whole(op.y, item.y)];
-      // 大きさを書いていなければ、区画を中身ごと動かしている。
+      // 大きさを書いていなければ、グループを中身ごと動かしている。
       const slid = isContainer(item) && op.w === undefined && op.h === undefined && (x !== item.x || y !== item.y);
       set(item.id, { ...item, x, y, w: whole(op.w, item.w, 80, 8000), h: whole(op.h, item.h, 40, 8000), section, ...(slid ? { shift: { x: (item.shift?.x ?? 0) + x - item.x, y: (item.shift?.y ?? 0) + y - item.y } } : {}) });
       continue;
     }
     const key = isContainer(item) ? "title" : "text";
-    if (item.kind !== "text" && !isContainer(item)) return refuse("invalid_value", "文を書けるのは、付箋と区画の名前だけです");
+    if (item.kind !== "text" && !isContainer(item)) return refuse("invalid_value", "文を書けるのは、付箋とグループの名前だけです");
     if (item[key] !== op.was) return refuse("changed", "ほかで書き直されています。今の文を確かめてください");
     const text = op.text.trim();
     // 付箋は、置いてから書く。書く前と、書いた文を消したあとは空でよい。
-    if (key === "title" && !text) return refuse("invalid_value", "区画の名前が要ります");
+    if (key === "title" && !text) return refuse("invalid_value", "グループの名前が要ります");
     const max = key === "title" ? CANVAS_TITLE_MAX : CANVAS_TEXT_MAX;
     if ([...text].length > max) return refuse("invalid_value", `文は${max}文字まで`);
     set(item.id, { ...item, [key]: text });
   }
   // 上限を超えていても、減らす操作と動かす操作は通す。
   if (now.size > CANVAS_ITEMS_MAX && now.size > items.length) return refuse("too_many", `1つの Canvas に置けるのは${CANVAS_ITEMS_MAX}件までです`);
-  // 区画が無くなっていれば、外に出す。
+  // グループが無くなっていれば、外に出す。
   for (const item of [...now.values()]) if (item.section !== null && !now.has(item.section)) set(item.id, { ...item, section: null });
   const changes = [...first].map(([id, before]): CanvasChange => {
     const after = now.get(id) ?? null;
@@ -225,17 +225,17 @@ export function revertChanges(items: readonly CanvasItem[], changes: readonly Ca
   const now = new Map(opened);
   let done = 0;
   let kept = 0;
-  /** そのあとで区画が動いた分だけ、ずらす。 */
+  /** そのあとでグループが動いた分だけ、ずらす。 */
   const seat = (item: CanvasItem, base: CanvasPoint | undefined, sections: ReadonlyMap<string, CanvasItem>): CanvasItem => {
     const moved = originOf(sections, item);
     return moved && base ? { ...item, x: item.x + moved.x - base.x, y: item.y + moved.y - base.y } : item;
   };
-  // 区画を先に戻す。中の項目の位置は、区画の位置から決まる。
+  // グループを先に戻す。中の項目の位置は、グループの位置から決まる。
   const isSection = (change: CanvasChange) => isContainer(change.before ?? change.after!);
   for (const change of [...changes.filter(isSection), ...changes.filter((row) => !isSection(row))]) {
     const [was, goal, wasBase, base] = forward ? [change.before, change.after, change.base?.before, change.base?.after] : [change.after, change.before, change.base?.after, change.base?.before];
     const item = now.get(change.id);
-    // 区画ごと動かされただけなら、変わっていないとみなす。
+    // グループごと動かされただけなら、変わっていないとみなす。
     const from = was && seat(was, wasBase, opened);
     if (!from || !goal) {
       if (from ? !item || !sameItem(item, from) : item !== undefined) {
@@ -265,7 +265,7 @@ export function revertChanges(items: readonly CanvasItem[], changes: readonly Ca
     if (held) kept += 1;
     else done += 1;
   }
-  // 戻した結果、区画が無くなった項目は外に出す。
+  // 戻した結果、グループが無くなった項目は外に出す。
   const next = [...now.values()].map((item) => (item.section !== null && !now.has(item.section) ? { ...item, section: null } : item));
   return { items: next, done, kept };
 }
