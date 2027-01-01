@@ -7,6 +7,7 @@ import {
   emptyRoom,
   expireTurns,
   isWaiting,
+  markLooked,
   markSent,
   markTold,
   meetPeople,
@@ -22,13 +23,14 @@ import {
   trimRoom,
   turnReplies,
   untoldTurns,
+  type BotTalk,
   type RoomAnswer,
   type RoomCancel,
   type RoomSay,
   type RoomState,
   type RoomTurn
 } from "agent";
-import type { RoomNoteJob, RoomNoteReport } from "./bot-runner";
+import type { QuickJob, QuickReport, RoomNoteJob, RoomNoteReport } from "./bot-runner";
 import { deleteRoomRow, readBotOverview, saveRoomRow, type BotRow } from "./bot-store";
 import { settleMention } from "session";
 import { STUB_USER_ID } from "./constants";
@@ -192,7 +194,12 @@ export class RoomDO extends DurableObject {
       await this.cancel(cancels);
     }
     const due = dueTalks(this.load()?.state ?? emptyRoom([]), loaded.id);
-    const sent = await Promise.all(due.map(async ({ bot, talk }) => ({ ask: talk.ask, ok: await this.tellBot(bot, "/talk", { talk }) })));
+    const sent = await Promise.all(due.map(async ({ bot, talk }) => {
+      if (talk.fresh && (await this.answerNow(loaded.id, bot, talk))) return { ask: talk.ask, ok: true };
+      // 待っている間に止められていれば、届けない。
+      if (!isWaiting(this.load()?.state ?? null, talk.ask)) return { ask: talk.ask, ok: true };
+      return { ask: talk.ask, ok: await this.tellBot(bot, "/talk", { talk }) };
+    }));
     // 届けている間に止められたか、部屋が消えていたら、届いた依頼を取り消す。
     const standing = this.load()?.state ?? null;
     await this.cancel(due.filter(({ talk }) => !isWaiting(standing, talk.ask)).map(({ bot, talk }) => ({ bot, ask: talk.ask })));
@@ -208,6 +215,22 @@ export class RoomDO extends DurableObject {
     const after = Date.now();
     await this.arm(after, failed);
     await this.publish(after);
+  }
+
+  /** 調べずに答えられるなら、Bot の作業を待たずに答える。答えられなければ false。 */
+  private async answerNow(roomId: string, bot: string, talk: BotTalk): Promise<boolean> {
+    let quick: QuickReport = { text: null, outside: false, yen: 0 };
+    try {
+      const response = await this.ctx.exports.BotRunner!({ props: {} }).fetch("https://bot-runner/quick", { method: "POST", body: JSON.stringify({ bot, talk, at: Date.now() } satisfies QuickJob) });
+      if (response.ok) quick = (await response.json()) as QuickReport;
+    } catch (error) {
+      console.warn("[fudo] quick answer failed", roomId, error instanceof Error ? error.message.slice(0, 200) : "unknown");
+    }
+    const { text, outside, yen } = quick;
+    this.change((state) => (text === null ? markLooked(state, talk.ask) : takeAnswer(state, talk.ask, { kind: "reply", text, at: Date.now(), sources: [], outside }, yen)));
+    // 判断に使った分も、その Bot の費用と記録に入れる。
+    if (yen > 0) await this.tellBot(bot, "/said", { talk, text: text ?? "", yen });
+    return text !== null;
   }
 
   /** 終わった話の答えを、聞いたチャットの会話へ書く。会話や発言が消えていれば、書かずに済ませる。 */

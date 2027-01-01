@@ -10,7 +10,7 @@ import { TurnAnswers } from "./BotTurn";
 /** Bot の画面で、その Bot を開くよう App に頼む。 */
 export const OPEN_BOT_EVENT = "fudo-open-bot";
 
-const POLL_MS = 2500;
+const POLL_MS = 1200;
 
 /** 答えがそろうまで、部屋を読み直す。そろった答えは会話に残る（done）ので、そのあとは読みに行かない。 */
 function useTurn(part: Extract<UiPart, { kind: "bot_room" }>): { turn: RoomTurnView; people: readonly RoomPerson[]; lost: boolean } {
@@ -28,7 +28,7 @@ function useTurn(part: Extract<UiPart, { kind: "bot_room" }>): { turn: RoomTurnV
       if (turn) return setLive({ turn, people: room!.people });
       // 聞いた直後は、部屋がまだできていないことがある。
       misses += 1;
-      if (misses >= 8) setLost(true);
+      if (misses >= 15) setLost(true);
     }).catch(() => undefined);
     void load();
     const timer = window.setInterval(() => {

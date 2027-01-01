@@ -48,6 +48,8 @@ export function aiChat(config: ChatConfig): ChatComplete {
   return async ({ messages, tools }) => {
     const output = await config.ai.run(config.model, {
       messages,
+      ...(config.brief ? samplingParams(config.model, config.brief, 0.2) : {}),
+      ...(config.think === false && config.model.includes("/gemma-") ? { chat_template_kwargs: { enable_thinking: false } } : {}),
       ...(tools.length > 0
         ? {
             tools,

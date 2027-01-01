@@ -358,7 +358,7 @@ export function botBriefLine(bot: Bot, extra: { wakeAt: number | null; waiting: 
   return parts.join("/");
 }
 
-function jstTime(ms: number): string {
+export function jstTime(ms: number): string {
   const iso = new Date(ms + 9 * 60 * 60 * 1000).toISOString();
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
 }
