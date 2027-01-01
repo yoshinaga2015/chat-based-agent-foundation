@@ -109,18 +109,14 @@ async function changeConfig(env: Env, row: BotRow, next: BotConfig, now: number)
   return DONE;
 }
 
-export async function startTrial(env: Env, id: string): Promise<Done> {
-  return runNow(env, id, "/trial");
-}
-
-async function runNow(env: Env, id: string, path: "/trial" | "/run"): Promise<Done> {
+async function runNow(env: Env, id: string): Promise<Done> {
   const row = await readBot(env.DB, STUB_USER_ID, id);
   if (!row) return missing();
-  if (path === "/run" && row.bot.status !== "active") return invalid("動かせるのは有効な Bot だけです");
+  if (row.bot.status !== "active") return invalid("動かせるのは有効な Bot だけです");
   if (await readAllStopped(env.DB, STUB_USER_ID)) return invalid("自動実行をすべて止めています。再開してから動かしてください");
-  const started = await tell(env, id, path);
+  const started = await tell(env, id, "/run");
   if (!started.ok) return invalid("いま動いています。終わってから動かしてください");
-  if (path === "/run") await withdrawReviews(env.DB, STUB_USER_ID, id, Date.now(), "question");
+  await withdrawReviews(env.DB, STUB_USER_ID, id, Date.now(), "question");
   return DONE;
 }
 
@@ -236,6 +232,12 @@ async function decide(env: Env, id: string, decision: "approve" | "reject", note
     await closeReview(env.DB, STUB_USER_ID, id, "answered", now);
     return DONE;
   }
+  if (review.payload.kind === "site") {
+    if (!(await closeReview(env.DB, STUB_USER_ID, id, decision === "approve" ? "approved" : "rejected", now))) return DONE;
+    if (decision === "approve") await tell(env, row.bot.id, "/permit", { sites: review.payload.hosts, awake: row.bot.status === "active" });
+    else await sendEvent(env, row, "rejected", `${review.title}${note ? `（理由: ${note}）` : ""}`);
+    return DONE;
+  }
   if (decision === "reject") {
     if ((await closeReview(env.DB, STUB_USER_ID, id, "rejected", now)) && whole) await sendEvent(env, row, "rejected", note ? `${review.title}（理由: ${note}）` : review.title);
     return DONE;
@@ -319,8 +321,7 @@ export async function applyBotOps(env: Env, ops: readonly SessionOp[] | undefine
 
 async function applyBotOp(env: Env, op: BotOp, now: number): Promise<Done> {
   if (op.type === "create") return createBot(env, op.id, op.config, now);
-  if (op.type === "trial") return runNow(env, op.id, "/trial");
-  if (op.type === "run") return runNow(env, op.id, "/run");
+  if (op.type === "run") return runNow(env, op.id);
   if (op.type === "pause") return pauseBot(env, op.id, now);
   if (op.type === "tell") return relayToBot(env, op.id, op.text, op.outside);
   if (op.type === "ask") {
@@ -349,6 +350,7 @@ function reviewView(review: BotReview): Record<string, unknown> {
   if (payload.kind === "question") return { id, botId, kind: "question", title, at };
   if (payload.kind === "config") return { id, botId, kind: "config", title, at, changes: [{ title, lines: payload.changes }] };
   if (payload.kind === "notice") return { id, botId, kind: "notice", title, at };
+  if (payload.kind === "site") return { id, botId, kind: "site", title, at, sites: payload.hosts };
   if (payload.kind === "talk") return { id, botId, kind: "talk", title, at, talk: { names: payload.names, text: payload.text, outside: payload.outside } };
   return { id, botId, kind: "proposal", title, at, changes: payload.changes, ...(payload.via ? { via: payload.via } : {}) };
 }
@@ -424,10 +426,8 @@ async function handle(env: Env, path: string, id: string, text: (key: string) =>
       const done = await createBot(env, created, checked.config, now);
       return done.ok ? { created } : done;
     }
-    case "/api/bots/trial":
-      return runNow(env, id, "/trial");
     case "/api/bots/run":
-      return runNow(env, id, "/run");
+      return runNow(env, id);
     case "/api/bots/enable":
       return enableBot(env, id, Number(body["version"]), now);
     case "/api/bots/pause":
@@ -445,6 +445,10 @@ async function handle(env: Env, path: string, id: string, text: (key: string) =>
     case "/api/bots/ask-first":
       if (typeof body["on"] !== "boolean") return invalid("on は true か false");
       await setAskFirst(env.DB, STUB_USER_ID, body["on"]);
+      return DONE;
+    case "/api/bots/forbid-site":
+      if (!(await readBot(env.DB, STUB_USER_ID, id))) return missing();
+      await tell(env, id, "/forbid", { sites: [text("site")] });
       return DONE;
     case "/api/bots/trust":
       if (!(await readBot(env.DB, STUB_USER_ID, id))) return missing();

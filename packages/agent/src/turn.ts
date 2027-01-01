@@ -1,5 +1,5 @@
 // 1ターン。書き込みは末尾まで保留し、割り込みは捨て、時間切れは検証済みだけ確定する。
-import { groundCanvasLinks, groundRecordLinks } from "./recordLinks";
+import { groundCanvasLinks, groundRecordLinks, nameRecordLinks, plainRecordLinks, recordTitles } from "./recordLinks";
 import { domainPack, type DomainCommitContext, type DomainReadPage, type DomainRecordOp } from "./domain";
 import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from "./vault";
 import { numberTokens } from "./grounding";
@@ -1129,7 +1129,7 @@ export function withUnbackedSaveNote(text: string, draft: Pick<Draft, "okTools" 
 export function linkRecords(text: string, state: unknown): string {
   const records = domainPack().records;
   const link = records?.link;
-  const grounded = groundRecordLinks(text, link ? (kind, id) => (records.kinds.includes(kind) ? link(state, kind, id) : null) : undefined);
+  const grounded = groundRecordLinks(nameRecordLinks(text, recordTitles(state)), link ? (kind, id) => (records.kinds.includes(kind) ? link(state, kind, id) : null) : undefined);
   if (grounded.removed > 0) console.warn("record links removed", { count: grounded.removed });
   return grounded.text;
 }
@@ -1889,9 +1889,9 @@ function kanbanAdd(input: TurnInput, draft: Draft, args: unknown): unknown {
   const applied = applyCardChange(draft.board, {
     create: true,
     id,
-    title: "title" in record && typeof record.title === "string" ? record.title : undefined,
+    title: "title" in record && typeof record.title === "string" ? plainRecordLinks(record.title, recordTitles(draft.domainState ?? input.domain)) : undefined,
     state: "state" in record && typeof record.state === "string" ? record.state : undefined,
-    body: "body" in record && typeof record.body === "string" ? record.body : undefined,
+    body: "body" in record && typeof record.body === "string" ? plainRecordLinks(record.body, recordTitles(draft.domainState ?? input.domain)) : undefined,
     due: "due" in record && (record.due === null || typeof record.due === "string") ? record.due : undefined,
     refs: "refs" in record && Array.isArray(record.refs) ? record.refs.filter((ref): ref is string => typeof ref === "string") : undefined
   }, input.now);
@@ -1928,8 +1928,8 @@ function kanbanUpdate(input: TurnInput, draft: Draft, args: unknown): unknown {
     id,
     delete: del || undefined,
     state: "state" in record && typeof record.state === "string" ? record.state : undefined,
-    title: "title" in record && typeof record.title === "string" ? record.title : undefined,
-    body: "body" in record && typeof record.body === "string" ? record.body : undefined
+    title: "title" in record && typeof record.title === "string" ? plainRecordLinks(record.title, recordTitles(draft.domainState ?? input.domain)) : undefined,
+    body: "body" in record && typeof record.body === "string" ? plainRecordLinks(record.body, recordTitles(draft.domainState ?? input.domain)) : undefined
   }, input.now);
   if (!applied.ok) return applied;
   draft.board = applied.board;

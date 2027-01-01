@@ -8,7 +8,7 @@ import { domainPack } from "./domain";
 import { scheduleLabel } from "./scheduleTools";
 
 export const BOT_STATUSES = ["draft", "active", "paused", "done"] as const;
-/** draft は試運転だけができる。done は目的を終えて止まった。 */
+/** draft は、持ち主が有効にするまで動かない。done は目的を終えて止まった。 */
 export type BotStatus = (typeof BOT_STATUSES)[number];
 
 export const BOT_STATUS_LABEL: Readonly<Record<BotStatus, string>> = {
@@ -124,13 +124,13 @@ export function defaultCapabilities(): string[] {
   return ["web", "cards", "records", "artifacts"];
 }
 
-/** サイトに働きかけるツール。持ち主がまだ有効にしていない試運転では渡さない。 */
-const SITE_ACTIONS: ReadonlySet<string> = new Set(["browser_click", "browser_type", "browser_login", "browser_select"]);
+/** サイトに働きかけるツール。送信や購入につながることがあるので、持ち主が許可したサイトでだけ使える（BotState.sites）。 */
+export const SITE_ACTIONS: ReadonlySet<string> = new Set(["browser_click", "browser_type", "browser_login", "browser_select"]);
 
 /** その Bot に渡すツールの名前。 */
-export function botToolNames(config: Pick<BotConfig, "autonomy" | "capabilities">, trial = false): ReadonlySet<string> {
+export function botToolNames(config: Pick<BotConfig, "autonomy" | "capabilities">): ReadonlySet<string> {
   const chosen = botCapabilities().filter((item) => config.capabilities.includes(item.id) && (config.autonomy !== "observe" || !item.writes));
-  return new Set([...ALWAYS_TOOLS, ...chosen.flatMap((item) => item.tools)].filter((name) => !trial || !SITE_ACTIONS.has(name)));
+  return new Set([...ALWAYS_TOOLS, ...chosen.flatMap((item) => item.tools)]);
 }
 
 export type BotConfigResult = { ok: true; config: BotConfig } | { ok: false; field: string; constraint: string };

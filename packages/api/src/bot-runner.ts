@@ -48,14 +48,14 @@ export class BotRunner extends WorkerEntrypoint {
 type RanReport = Extract<BotRunReport, { kind: "ran" }>;
 
 function report(end: RanReport["end"], summary: string): RanReport {
-  return { kind: "ran", end, summary, yen: 0, steps: [], sources: [], notify: false, proposal: null, ask: null, answer: null };
+  return { kind: "ran", end, summary, yen: 0, steps: [], sources: [], notify: false, proposal: null, ask: null, sites: [], answer: null };
 }
 
 export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport> {
   const { bots, reviews, askFirst } = await readBotOverview(env.DB, STUB_USER_ID);
   const row = bots.find((item) => item.bot.id === job.botId);
   // 始める間際に、設定が変わったか止められた。
-  if (!row || row.bot.version !== job.version || (job.trigger !== "trial" && row.bot.status !== "active")) return { kind: "stopped", yen: 0 };
+  if (!row || row.bot.version !== job.version || row.bot.status !== "active") return { kind: "stopped", yen: 0 };
   const ai = installedAi();
   if (!ai) return report({ outcome: null, stopped: "failed" }, "対話モデルに接続できないため、動きませんでした。");
   const { config } = row.bot;
@@ -90,7 +90,6 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
       peers,
       askFirst,
       ...(talk ? { talk } : {}),
-      trial: job.trigger === "trial",
       knownUrls: job.knownUrls,
       ...(pages ? { pageNotes: pages.notes } : {}),
       now: job.at
@@ -108,9 +107,9 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
     return { ...report({ outcome: null, stopped: "failed" }, "結果を保存できませんでした。"), yen: out.yen };
   }
   if (out.kind === "stopped" || !keep) return { kind: "stopped", yen: out.yen };
-  const { kind, end, summary, yen, steps, sources, notify, proposal, ask, answer } = out;
+  const { kind, end, summary, yen, steps, sources, notify, proposal, ask, sites, answer } = out;
   // 失敗した回では、ページの変化を読めていないかもしれないので、比べる元を進めない。
-  return { kind, end, summary, yen, steps, sources, notify, proposal, ask, answer, ...(pages && end.stopped === undefined ? { pages: pages.marks } : {}) };
+  return { kind, end, summary, yen, steps, sources, notify, proposal, ask, sites, answer, ...(pages && end.stopped === undefined ? { pages: pages.marks } : {}) };
 }
 
 export interface RoomNoteJob {

@@ -16,7 +16,7 @@ export interface BotView extends Bot {
 export interface BotReviewView {
   id: string;
   botId: string;
-  kind: "proposal" | "question" | "config" | "notice" | "talk";
+  kind: "proposal" | "question" | "config" | "notice" | "talk" | "site";
   title: string;
   at: number;
   changes?: DomainChange[];
@@ -24,6 +24,8 @@ export interface BotReviewView {
   via?: string;
   /** ほかの Bot に頼む許可。outside は、外のページを読んで書いた頼み。 */
   talk?: { names: string[]; text: string; outside: boolean };
+  /** 操作する許可を求めているサイト。 */
+  sites?: string[];
 }
 
 /** 一覧に出す会話。 */
@@ -90,8 +92,6 @@ export interface BotRunView {
   yen: number;
   steps: { label: string; ok: boolean }[];
   sources: string[];
-  preview?: DomainChange[];
-  plan?: string[];
   question?: string;
   notified?: true;
   talk?: { from: string; text: string };
@@ -99,7 +99,7 @@ export interface BotRunView {
 }
 
 export interface BotDetailView {
-  state: { tasks: BotTask[]; memo: string; question: string | null; inbox: { id: string }[]; guarded: boolean };
+  state: { tasks: BotTask[]; memo: string; question: string | null; inbox: { id: string }[]; guarded: boolean; proven: boolean; sites: string[] };
   runs: BotRunView[];
 }
 
@@ -135,13 +135,14 @@ async function post(path: string, body: Record<string, unknown>): Promise<BotsRe
 
 export const botActions = {
   save: (id: string | null, config: Record<string, unknown>) => post("/api/bots/save", { ...(id ? { id } : {}), config }),
-  trial: (id: string) => post("/api/bots/trial", { id }),
   /** version は、画面で見ている設定の版。 */
   enable: (id: string, version: number) => post("/api/bots/enable", { id, version }),
   pause: (id: string) => post("/api/bots/pause", { id }),
   run: (id: string) => post("/api/bots/run", { id }),
   tell: (id: string, text: string) => post("/api/bots/tell", { id, text }),
-  /** 外の言葉を受け取って提案に下げていたのを、解く。 */
+  /** サイトを操作する許可を取り消す。 */
+  forbidSite: (id: string, site: string) => post("/api/bots/forbid-site", { id, site }),
+  /** 提案に下げていたのを解き、自分で書き込ませる。 */
   trust: (id: string) => post("/api/bots/trust", { id }),
   remove: (id: string) => post("/api/bots/delete", { id }),
   /** picked は、提案のうち承認する書き込みの番号。省くと全部。 */

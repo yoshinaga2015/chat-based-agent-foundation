@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { installDomainPack, resetDomainPack, type DomainPack } from "./domain";
 import { emptyLedger } from "./ledger";
-import { groundRecordLinks, RECORD_LINK_PROMPT, workspaceHref } from "./recordLinks";
+import { groundRecordLinks, RECORD_LINK_PROMPT, workspaceHref, nameRecordLinks, plainRecordLinks } from "./recordLinks";
 import { systemPrompt } from "./toolDefs";
 import { runLiveTurn } from "./turn";
 
@@ -66,5 +66,20 @@ describe("本文の記録へのリンク", () => {
     expect(systemPrompt()).toContain(RECORD_LINK_PROMPT);
     installDomainPack(pack(false));
     expect(systemPrompt()).not.toContain(RECORD_LINK_PROMPT);
+  });
+});
+
+describe("名前の代わりに id を書いた記録のリンク", () => {
+  const titleOf = (kind: string, id: string) => (kind === "item" && id === "p8" ? "北の部屋" : null);
+
+  it("名前のすぐ後ろなら消し、そうでなければ題にする。名前を書いたリンクはそのまま", () => {
+    expect(nameRecordLinks("北の部屋[p8](record:item/p8)の費用", titleOf)).toBe("北の部屋の費用");
+    expect(nameRecordLinks("まず[p8](record:item/p8)を見る", titleOf)).toBe("まず[北の部屋](record:item/p8)を見る");
+    expect(nameRecordLinks("[p9](record:item/p9)を見る", titleOf)).toBe("を見る");
+    expect(nameRecordLinks("[北](record:item/p8)を見る", titleOf)).toBe("[北](record:item/p8)を見る");
+  });
+
+  it("リンクを開けない所では、名前だけにする", () => {
+    expect(plainRecordLinks("[北](record:item/p8)と[p8](record:item/p8)", titleOf)).toBe("北と北の部屋");
   });
 });

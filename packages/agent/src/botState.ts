@@ -33,7 +33,7 @@ export const BOT_OUTCOME_LABEL: Readonly<Record<BotOutcome, string>> = {
 };
 
 /** owner と answer は、持ち主が画面で書いた言葉。relay は、チャットのエージェントが取り次いだ言葉。change は、見張っている記録が変わった。peer は、ほかの Bot に頼んだことへの返事。 */
-export type BotEventKind = "owner" | "answer" | "relay" | "approved" | "rejected" | "failed" | "change" | "peer";
+export type BotEventKind = "owner" | "answer" | "relay" | "approved" | "rejected" | "failed" | "change" | "peer" | "site";
 
 /** 前の回から今までにあったこと。次の回の初めに渡す。 */
 export interface BotEvent {
@@ -66,6 +66,7 @@ export interface BotAsked {
   text: string;
 }
 
+/** trial は、前の版にあった試運転。記録にだけ残っている。 */
 export type BotTrigger = "schedule" | "self" | "event" | "manual" | "trial" | "talk";
 export const BOT_TRIGGER_LABEL: Readonly<Record<BotTrigger, string>> = {
   schedule: "定期実行",
@@ -99,6 +100,13 @@ export interface BotState {
    * 持ち主が解くまで、自分で書き込ませない（提案に下げる）。
    */
   guarded: boolean;
+  /**
+   * 提案を1度でも承認されたか、持ち主が任せると決めた。「範囲内で実行」の Bot も、それまでは書き込みを提案に下げる。
+   * 目的を取り違えたまま、初めから書き込まないようにするため。
+   */
+  proven: boolean;
+  /** 持ち主が、クリックや入力、ログインを許可したサイト。目的が変わったら消える。 */
+  sites: string[];
 }
 
 export const BOT_TASK_MAX = 40;
@@ -126,7 +134,7 @@ export const BOT_EVENT_DELAY_MS = 2 * 60 * 1000;
 export const BOT_CHANGE_DELAY_MS = 10 * 60 * 1000;
 
 export function emptyBotState(): BotState {
-  return { tasks: [], taskSeq: 0, memo: "", inbox: [], wakeAt: null, wakeFor: null, question: null, idle: 0, failures: 0, asked: [], outside: false, guarded: false };
+  return { tasks: [], taskSeq: 0, memo: "", inbox: [], wakeAt: null, wakeFor: null, question: null, idle: 0, failures: 0, asked: [], outside: false, guarded: false, proven: false, sites: [] };
 }
 
 export function openTasks(tasks: readonly BotTask[]): BotTask[] {
@@ -190,10 +198,10 @@ export function addBotEvent(state: BotState, event: BotEvent, now: number, awake
   const before = event.kind === "change" ? state.inbox.filter((item) => item.kind !== "change" || item.text !== text) : state.inbox;
   const inbox = keepOwnerWords([...before, { ...event, text }]);
   const answered = event.kind === "owner" || event.kind === "answer";
-  const next: BotState = { ...state, inbox, ...(answered ? { question: null, idle: 0, failures: 0 } : {}) };
+  const next: BotState = { ...state, inbox, ...(event.kind === "approved" ? { proven: true } : {}), ...(answered ? { question: null, idle: 0, failures: 0 } : {}) };
   // 質問への返事を待っているあいだは、持ち主が画面で書いた言葉のほかでは起こさない。
   if (!awake || next.question !== null) return next;
-  const at = answered || event.kind === "relay" || event.kind === "peer" ? now : now + (event.kind === "change" ? BOT_CHANGE_DELAY_MS : BOT_EVENT_DELAY_MS);
+  const at = answered || event.kind === "relay" || event.kind === "peer" || event.kind === "site" ? now : now + (event.kind === "change" ? BOT_CHANGE_DELAY_MS : BOT_EVENT_DELAY_MS);
   return next.wakeAt !== null && next.wakeAt <= at ? next : { ...next, wakeAt: at, wakeFor: "event" };
 }
 
@@ -342,5 +350,6 @@ export function settleBotTalk(state: BotState, end: Pick<BotRunEnd, "tasks" | "o
 /** 保存から読んだ状態。無い項目は初めの値にする。 */
 export function readBotState(raw: unknown): BotState {
   const input = raw && typeof raw === "object" ? (raw as Partial<BotState>) : {};
-  return { ...emptyBotState(), ...input };
+  // proven ができる前から動いている Bot は、今のまま任せる。
+  return { ...emptyBotState(), proven: true, ...input };
 }

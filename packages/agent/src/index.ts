@@ -567,7 +567,7 @@ export { ZERO_USAGE, addUsage } from "./pricing";
 export { addSpend, jstDate, mergeSpend, readSpend, spendOfWorkflows, spentDayYen, spentMonthYen, type UnattendedSpend } from "./unattendedSpend";
 export { UNATTENDED_ALLOWED_TOOLS, isUnattendedTool } from "./unattendedTools";
 export { labelPendingWorkflow, scheduleLabel, workflowBriefLine, type PendingWorkflow } from "./scheduleTools";
-export { CANVAS_HREF_PREFIX, groundCanvasLinks, groundRecordLinks, RECORD_LINK_PROMPT, WORKSPACE_HREF_PREFIX, workspaceHref } from "./recordLinks";
+export { CANVAS_HREF_PREFIX, groundCanvasLinks, groundRecordLinks, nameRecordLinks, plainRecordLinks, RECORD_LINK_PROMPT, recordTitles, WORKSPACE_HREF_PREFIX, workspaceHref } from "./recordLinks";
 export {
   ARTIFACT_BODY_MAX,
   ARTIFACT_MAX,
