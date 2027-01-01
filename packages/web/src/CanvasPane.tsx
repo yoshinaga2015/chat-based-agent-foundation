@@ -1,6 +1,6 @@
-/** Canvas の画面。アセットを自由に置き、選んだものについてチャットや Bot と話す。盤面と同じ内容を、一覧でも扱える。 */
+/** Canvas の画面。アセットを自由に置き、選んだものについてチャットや Bot と話す。 */
 import { LoadFailure } from "./ui/ErrorBoundary";
-import { Banner, Button, Checkbox, DropdownMenu, Empty, Loader } from "@cloudflare/kumo";
+import { Banner, Button, DropdownMenu, Empty, Loader } from "@cloudflare/kumo";
 import {
   ArrowClockwiseIcon,
   ArrowCounterClockwiseIcon,
@@ -9,7 +9,6 @@ import {
   DotsThreeIcon,
   FrameCornersIcon,
   GridFourIcon,
-  ListBulletsIcon,
   PencilSimpleIcon,
   PlusIcon,
   SelectionAllIcon,
@@ -18,16 +17,15 @@ import {
   TrashIcon,
   XIcon
 } from "@phosphor-icons/react";
-import { CANVAS_KIND_LABEL, SECTION_UNTITLED, freshName, outlineOf, planCanvasEdit, textItem, writeOps, type CanvasArrange, type CanvasBrief, type CanvasEdit, type CanvasItem, type CanvasOp, type CanvasRect } from "agent";
-import { AiTrail, useAiTouched } from "ai-glow";
+import { CANVAS_KIND_LABEL, SECTION_UNTITLED, freshName, planCanvasEdit, textItem, writeOps, type CanvasArrange, type CanvasBrief, type CanvasEdit, type CanvasItem, type CanvasOp, type CanvasRect } from "agent";
+import { useAiTouched } from "ai-glow";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { canvasCalls, itemTitle, useCanvasWide, useOpenCanvas, type CanvasFocus, type ItemViews, type RunResult } from "./canvas";
+import { canvasCalls, itemTitle, useCanvasWide, useOpenCanvas, type CanvasFocus, type RunResult } from "./canvas";
 import { AssetDialog, MoveDialog } from "./CanvasDialogs";
-import { NameField, NoteField, type CanvasWriting, type WritingSave } from "./CanvasEditors";
+import { NameField, type CanvasWriting } from "./CanvasEditors";
 import { CanvasItemPanel, opensAtSource, sourceOf } from "./CanvasItemPanel";
 import type { Pane, ProductView } from "./types";
-import { CanvasKindIcon } from "./ui/CanvasKindIcon";
 
 const CanvasBoard = lazy(() => import("./CanvasBoard"));
 
@@ -76,7 +74,6 @@ export function CanvasPane(props: {
   const [list, setList] = useState<CanvasBrief[] | null>(null);
   const [id, setId] = useState<string | null>(props.request?.id ?? null);
   const [listError, setListError] = useState("");
-  const [asList, setAsList] = useState(false);
   const [picking, setPicking] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
@@ -404,8 +401,7 @@ export function CanvasPane(props: {
           </DropdownMenu>
           <Button size="sm" shape="square" variant="ghost" type="button" aria-label={undoLabel} title={undoLabel} disabled={!canvas?.undo} onClick={undo}><ArrowCounterClockwiseIcon size={16} aria-hidden /></Button>
           <Button size="sm" shape="square" variant="ghost" type="button" aria-label="やり直す" title="やり直す" disabled={!canvas?.redo} onClick={redo}><ArrowClockwiseIcon size={16} aria-hidden /></Button>
-          {asList ? null : <Button size="sm" shape="square" variant={picking ? "secondary" : "ghost"} type="button" aria-label="いくつも選ぶ" title="いくつも選ぶ" aria-pressed={picking} onClick={() => setPicking(!picking)}><SelectionAllIcon size={16} aria-hidden /></Button>}
-          <Button size="sm" shape="square" variant={asList ? "secondary" : "ghost"} type="button" aria-label="一覧で見る" title="一覧で見る" aria-pressed={asList} onClick={() => setAsList(!asList)}><ListBulletsIcon size={16} aria-hidden /></Button>
+          <Button size="sm" shape="square" variant={picking ? "secondary" : "ghost"} type="button" aria-label="いくつも選ぶ" title="いくつも選ぶ" aria-pressed={picking} onClick={() => setPicking(!picking)}><SelectionAllIcon size={16} aria-hidden /></Button>
           {wide ? <Button size="sm" shape="square" variant={props.chatOpen ? "secondary" : "ghost"} type="button" aria-label="チャットを並べる" title="チャットを並べる" aria-pressed={props.chatOpen} onClick={() => props.onChatOpen(!props.chatOpen)}><ChatIcon size={16} aria-hidden /></Button> : null}
         </div>
         {error && canvas ? (
@@ -434,8 +430,6 @@ export function CanvasPane(props: {
             <div className="flex h-full"><LoadFailure onRetry={() => { void reloadList(); open.retry(); }} /></div>
           ) : !canvas || making ? (
             <div role="status" className="flex h-full items-center justify-center"><Loader /><span className="sr-only">読み込み中</span></div>
-          ) : asList ? (
-            <ItemList items={items} views={views} selected={selected} touched={touched} writing={writing} onWrite={save} onLeave={leave} onSelect={select} onOpen={openItem} />
           ) : (
             <Suspense fallback={<div role="status" className="flex h-full items-center justify-center"><Loader /><span className="sr-only">読み込み中</span></div>}>
               <CanvasBoard
@@ -528,47 +522,6 @@ function SelectionBar(props: {
           <DropdownMenu.Item icon={TrashIcon} onClick={props.onRemove}>Canvas から外す</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu>
-    </div>
-  );
-}
-
-/** 盤面と同じ内容の一覧。グループごとに、上から左から並べる。 */
-function ItemList(props: { items: readonly CanvasItem[]; views: ItemViews; selected: readonly string[]; touched: ReadonlyMap<string, number>; writing: CanvasWriting | null; onWrite: WritingSave; onLeave: (writing: CanvasWriting) => void; onSelect: (ids: string[]) => void; onOpen: (id: string) => void }) {
-  const { selected, views, writing } = props;
-  const toggle = (id: string, on: boolean) => props.onSelect(on ? [...selected, id] : selected.filter((item) => item !== id));
-  const row = (item: CanvasItem) => {
-    const view = views[item.id];
-    const title = itemTitle(item, views);
-    return (
-      <li key={item.id} className="relative flex items-center gap-3 rounded-md px-2 py-1.5">
-        <AiTrail count={props.touched.get(item.id)} />
-        <Checkbox aria-label={`${title}を選ぶ`} checked={selected.includes(item.id)} onCheckedChange={(on) => toggle(item.id, on)} />
-        <CanvasKindIcon kind={item.kind} media={view?.media} size={16} />
-        {writing?.id === item.id ? (
-          item.kind === "section" ? (
-            <NameField label="グループの名前" initial={writing.text} focus={writing.focus} className="h-8 w-full max-w-96 text-sm" onInput={(text) => { writing.text = text; }} onDone={(text) => (text === null ? props.onLeave(writing) : props.onWrite(writing, true))} />
-          ) : (
-            <div className="min-w-0 flex-1 rounded-md bg-kumo-warning-tint ring-2 ring-kumo-brand"><NoteField writing={writing} className="p-2 text-sm leading-snug" onSave={(now, ending) => props.onWrite(now, ending)} /></div>
-          )
-        ) : (
-          <button type="button" className="flex min-w-0 flex-1 cursor-pointer flex-col rounded-md border-0 bg-transparent p-0 text-left focus-visible:ring-2 focus-visible:ring-kumo-brand" onClick={() => props.onOpen(item.id)}>
-            <span className={`w-full truncate text-sm ${item.kind === "section" ? "font-medium" : ""}`}>{title}</span>
-            {view?.missing || view?.detail ? <span className="w-full truncate text-xs text-kumo-subtle">{view.missing ? "削除済み" : view.detail}</span> : null}
-          </button>
-        )}
-      </li>
-    );
-  };
-  return (
-    <div className="h-full overflow-y-auto px-3 pt-3 pb-20">
-      <ul aria-label="Canvas の項目" className="m-0 mx-auto flex w-full max-w-3xl list-none flex-col gap-4 p-0">
-        {outlineOf(props.items).map((group) => (
-          <li key={group.section?.id ?? "loose"} className="flex flex-col">
-            {group.section ? <ul className="m-0 list-none p-0">{row(group.section)}</ul> : null}
-            <ul aria-label={group.section ? group.section.title : "グループの外"} className={`m-0 flex list-none flex-col p-0 ${group.section ? "pl-7" : ""}`}>{group.items.map(row)}</ul>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

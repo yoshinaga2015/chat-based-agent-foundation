@@ -78,7 +78,7 @@ function tallOf(field: HTMLTextAreaElement): number {
 }
 
 /** 付箋の欄。書いた分だけ下へ伸びる。Esc か Cmd+Enter でも確定する。 */
-export function NoteField(props: { writing: CanvasWriting; /** いちばん低いときの高さ。 */ floor?: number; className: string; onSave: WritingSave }) {
+export function NoteField(props: { writing: CanvasWriting; /** いちばん低いときの高さ。 */ floor: number; className: string; onSave: WritingSave }) {
   const { writing } = props;
   const box = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(writing.text);

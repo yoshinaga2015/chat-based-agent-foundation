@@ -288,7 +288,7 @@ export function assetItem(kind: AssetKind, ref: string, title: string, text = ""
   return { kind, ref, title, text };
 }
 
-/** グループごとに、読む順に並べる。一覧の表示と、読み上げに使う。グループの外の項目は最後。 */
+/** グループごとに、読む順に並べる。チャットへ、区切りごとの数を伝えるときに使う。グループの外の項目は最後。 */
 export function outlineOf<T extends CanvasItem>(items: readonly T[]): { section: T | null; items: T[] }[] {
   const sections = readingOrder(items.filter(isContainer));
   const loose = readingOrder(items.filter((item) => !isContainer(item) && item.section === null));
