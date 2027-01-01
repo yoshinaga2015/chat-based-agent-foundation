@@ -23,11 +23,10 @@ import { AiTrail, useAiTouched } from "ai-glow";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { canvasCalls, itemTitle, useCanvasWide, useOpenCanvas, type CanvasFocus, type ItemViews, type RunResult } from "./canvas";
-import { AskBotsDialog, AssetDialog, MoveDialog } from "./CanvasDialogs";
+import { AssetDialog, MoveDialog } from "./CanvasDialogs";
 import { NameField, NoteField, type CanvasWriting, type WritingSave } from "./CanvasEditors";
 import { CanvasItemPanel, opensAtSource, sourceOf } from "./CanvasItemPanel";
 import type { Pane, ProductView } from "./types";
-import { BotIcon } from "./ui/BotFace";
 import { CanvasKindIcon } from "./ui/CanvasKindIcon";
 
 const CanvasBoard = lazy(() => import("./CanvasBoard"));
@@ -47,7 +46,7 @@ const ARRANGES: { how: CanvasArrange; label: string }[] = [
   { how: "column", label: "縦に並べる" }
 ];
 
-type Ask = "assets" | "move" | "bots";
+type Ask = "assets" | "move";
 
 export function CanvasPane(props: {
   /** 題を出す、スマホの上の帯。広い画面では null で、題は操作と同じ行に出す。 */
@@ -468,7 +467,6 @@ export function CanvasPane(props: {
             <SelectionBar
               chosen={chosen}
               onTalk={talk}
-              onBots={() => setAsk("bots")}
               onOpen={() => openItem(chosen[0]!.id)}
               onArrange={(how) => void edit({ op: "arrange", ids: selected, how })}
               onSection={() => place("section", selected)}
@@ -494,7 +492,6 @@ export function CanvasPane(props: {
         onAdd={(assets) => void edit({ op: "add", items: assets.map((asset) => ({ kind: asset.kind, ref: asset.ref, title: asset.title })), ...middle() })}
       />
       <MoveDialog open={ask === "move"} items={items} views={views} moving={selected} onClose={() => setAsk(null)} onMove={(near, side) => void edit({ op: "place", ids: selected, near, ...(side ? { side } : {}) })} />
-      <AskBotsDialog open={ask === "bots"} focus={focus} onClose={() => setAsk(null)} />
     </div>
   );
 }
@@ -505,7 +502,6 @@ const NONE: CanvasItem[] = [];
 function SelectionBar(props: {
   chosen: readonly CanvasItem[];
   onTalk: () => void;
-  onBots: () => void;
   onOpen: () => void;
   onArrange: (how: CanvasArrange) => void;
   onSection: () => void;
@@ -522,7 +518,6 @@ function SelectionBar(props: {
       <Button size="sm" shape="square" variant="ghost" type="button" aria-label="選ぶのをやめる" title="選ぶのをやめる" onClick={props.onClear}><XIcon size={14} aria-hidden /></Button>
       <span className="shrink-0 pr-1 text-sm whitespace-nowrap tabular-nums" aria-live="polite">{chosen.length}件</span>
       <Button size="sm" variant="primary" type="button" className="shrink-0" onClick={props.onTalk}><ChatIcon size={14} aria-hidden />話す</Button>
-      <Button size="sm" shape="square" variant="ghost" type="button" aria-label="Bot に聞く" title="Bot に聞く" onClick={props.onBots}><BotIcon size={16} /></Button>
       {only ? <Button size="sm" variant="ghost" type="button" className="shrink-0" onClick={props.onOpen}>{openLabel}</Button> : null}
       <DropdownMenu>
         <DropdownMenu.Trigger render={<Button size="sm" shape="square" variant="ghost" type="button" aria-label="ほかの操作" title="ほかの操作"><DotsThreeIcon size={16} aria-hidden /></Button>} />

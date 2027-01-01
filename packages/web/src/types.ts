@@ -1,4 +1,5 @@
-import type { BotFace, CanvasItem, RoomPerson } from "agent";
+import type { MentionBot } from "./mention";
+import type { BotFace, CanvasItem, RoomPerson, RoomTurnView } from "agent";
 
 export interface ThreadActivity {
   id: string;
@@ -309,11 +310,13 @@ type UiPartBody =
       face: BotFace;
     }
   | {
-      /** Bot に聞いた会話を開く入口。 */
+      /** チャットで Bot に聞いたこと。done は、そろった答え。 */
       kind: "bot_room";
       id: string;
       text: string;
       people: RoomPerson[];
+      turn?: string;
+      done?: RoomTurnView;
     }
   | {
       /** 返答で変えた Canvas を開く入口。batch は、まとめて戻すときの名前。 */
@@ -359,6 +362,8 @@ export interface ThreadLine {
   attachments?: { name: string; media: string }[];
   /** Canvas で選んでいた項目。 */
   refs?: { canvas: string; item: string; kind: CanvasItem["kind"]; ref: string; title: string }[];
+  /** @ を付けて聞いた Bot の名前。 */
+  mentions?: string[];
   activities?: ThreadActivity[];
   /** Generative UI Phase 1。 */
   ui?: UiPart[];
@@ -471,6 +476,8 @@ export interface ProductView {
   sendEnabled?: boolean;
   /** 自動実行（人がいない回）の費用の上限と、今日と今月に使った額。 */
   unattendedCost?: { caps: UnattendedCaps; dayYen: number; monthYen: number };
+  /** チャットで @ から選ぶ Bot。 */
+  bots?: MentionBot[];
   /** Bot の提案と質問のうち、持ち主の確認を待っている件数。 */
   botReviews?: number;
   /** Bot がほかの Bot に頼む前に、持ち主の許可を求める。 */

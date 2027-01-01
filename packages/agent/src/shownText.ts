@@ -20,6 +20,13 @@ export function shownText(parts: readonly UiPart[] | undefined, max = 2000): str
       });
     }
     if (part.kind === "draft_preview") return [`文案${part.title ? `「${part.title}」` : ""}\n${part.body}`];
+    if (part.kind === "bot_room") {
+      const names = part.people.map((person) => person.name).join("、");
+      if (!part.done) return [`Bot（${names}）に聞いた。答えはまだ届いていない`];
+      const { asks, summary } = part.done;
+      const nameOf = (id: string) => part.people.find((person) => person.id === id)?.name ?? "消した Bot";
+      return [[...asks.filter((ask) => ask.by === null).map((ask) => `Bot「${nameOf(ask.bot)}」の答え: ${ask.answer?.text ?? "なし"}`), ...(summary ? [`まとめ: ${summary}`] : [])].join("\n")];
+    }
     if (part.kind === "checklist") return [`チェックリスト: ${part.items.map((item) => item.label).join("、")}`];
     return [];
   });

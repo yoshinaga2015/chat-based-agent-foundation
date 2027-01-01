@@ -1,11 +1,8 @@
-/** Canvas の小さな面。置くアセットを選ぶ、ドラッグせずに動かす、Bot に聞く。名前と付箋は、盤面の上で書く（CanvasEditors）。 */
+/** Canvas の小さな面。置くアセットを選ぶ、ドラッグせずに動かす。名前と付箋は、盤面の上で書く（CanvasEditors）。 */
 import { Banner, Button, Checkbox, Dialog, Input, Loader, Radio, Select, Text } from "@cloudflare/kumo";
 import { CANVAS_KIND_LABEL, type AssetChoice, type AssetKind, type CanvasItem, type CanvasSide } from "agent";
 import { useEffect, useState, type ReactNode } from "react";
-import { getBots, type BotsView } from "./bots";
-import { canvasCalls, itemTitle, type CanvasFocus, type ItemViews } from "./canvas";
-import { RoomComposer } from "./RoomPane";
-import { OPEN_BOT_EVENT } from "./ui/BotCardPart";
+import { canvasCalls, itemTitle, type ItemViews } from "./canvas";
 import { CanvasKindIcon } from "./ui/CanvasKindIcon";
 
 export function CanvasDialog(props: { open: boolean; onClose: () => void; title: string; size?: "sm" | "base" | "lg"; children: ReactNode }) {
@@ -154,46 +151,6 @@ export function MoveDialog(props: { open: boolean; items: readonly CanvasItem[];
           動かす
         </Button>
       </Actions>
-    </CanvasDialog>
-  );
-}
-
-/** 選んだ項目について、何体かの Bot に一度に聞く。 */
-export function AskBotsDialog(props: { open: boolean; focus: CanvasFocus | null; onClose: () => void }) {
-  const [view, setView] = useState<BotsView | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!props.open) return;
-    setError("");
-    void getBots().then(setView).catch(() => setError("Bot を読み込めませんでした。開き直してください"));
-  }, [props.open]);
-  const active = view?.bots.filter((bot) => bot.status === "active") ?? [];
-  return (
-    <CanvasDialog open={props.open} onClose={props.onClose} title="Bot に聞く">
-      <Text size="sm" variant="secondary" as="p">{props.focus?.picks.map((pick) => pick.title).join("、") ?? ""}</Text>
-      {error ? <Banner variant="error" size="sm" title={error} /> : null}
-      {!view && !error ? <div role="status"><Loader /><span className="sr-only">読み込み中</span></div> : null}
-      {view && active.length === 0 ? <Text size="sm" as="p">有効な Bot がありません。Bot の画面で有効にすると、ここから聞けます。</Text> : null}
-      {view && active.length > 0 && props.focus ? (
-        <RoomComposer
-          roomId={null}
-          people={active.map((bot) => ({ id: bot.id, name: bot.config.name, face: bot.config.face }))}
-          activeIds={active.map((bot) => bot.id)}
-          initial={active.length === 1 ? [active[0]!.id] : []}
-          about={{ canvas: props.focus.id, items: props.focus.picks.map((pick) => pick.id) }}
-          act={async (request, after) => {
-            setError("");
-            const result = await request;
-            if (result.ok) after?.(result.view);
-            else setError(result.message);
-            return result.ok;
-          }}
-          onOpened={(room) => {
-            props.onClose();
-            window.dispatchEvent(new CustomEvent(OPEN_BOT_EVENT, { detail: { room } }));
-          }}
-        />
-      ) : null}
     </CanvasDialog>
   );
 }

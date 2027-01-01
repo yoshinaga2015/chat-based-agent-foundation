@@ -13,20 +13,24 @@ import {
   botConfigInput,
   botWakeText,
   botWatches,
+  isThreadRoom,
   nextBotFace,
   pickProposal,
   purposeChanged,
   roomIdOf,
+  roomTurnView,
+  threadRoomId,
   type BotConfig,
   type BotOp,
   type BotEventKind,
   type Schedule,
   type DomainChange,
-  type RoomFrom,
+  type RoomPerson,
+  type RoomSay,
   type RoomState,
   type SessionOp
 } from "agent";
-import { applyBotProposal } from "session";
+import { addMention, applyBotProposal, createThread, dropMention, mentionNote, type Session } from "session";
 import type { BotDetail } from "./bot-do";
 import {
   closeReview,
@@ -53,12 +57,13 @@ import { STUB_USER_ID } from "./constants";
 import { postRoom, readRoom, tellRoom } from "./room-do";
 import { commitSession, loadFullSession, setBotWatch } from "./store";
 
-type Done = { ok: true } | { ok: false; status: number; reason: string; constraint: string };
+type Refused = { ok: false; status: number; reason: string; constraint: string };
+type Done = { ok: true } | Refused;
 
 const DONE: Done = { ok: true };
-const fail = (status: number, reason: string, constraint: string): Done => ({ ok: false, status, reason, constraint });
-const missing = (): Done => fail(404, "record_not_found", "この Bot はもうありません");
-const invalid = (constraint: string): Done => fail(400, "invalid_value", constraint);
+const fail = (status: number, reason: string, constraint: string): Refused => ({ ok: false, status, reason, constraint });
+const missing = (): Refused => fail(404, "record_not_found", "この Bot はもうありません");
+const invalid = (constraint: string): Refused => fail(400, "invalid_value", constraint);
 
 function botStub(env: Env, id: string): DurableObjectStub {
   return env.BOT.get(env.BOT.idFromName(id));
@@ -136,7 +141,7 @@ async function pauseBot(env: Env, id: string, now: number): Promise<Done> {
 /** 止めた Bot と消した Bot を、続いている会話から外す。その Bot が頼んだことも、やめる。 */
 async function leaveRooms(env: Env, id: string): Promise<void> {
   const { rooms } = await readBotOverview(env.DB, STUB_USER_ID);
-  await Promise.all(rooms.filter((room) => room.open).map((room) => tellRoom(env, room.id, "/drop", id)));
+  await Promise.all(rooms.filter((room) => room.open).map((room) => tellRoom(env, room.id, "/drop", { bot: id })));
 }
 
 /** 有効にする。version は、持ち主が画面で見ていた設定の版。その間に変わっていたら、見ていない設定では動かさない。 */
@@ -183,29 +188,66 @@ async function relayToBot(env: Env, id: string, text: string, outside: boolean):
   return DONE;
 }
 
-/**
- * 何体かに一度に話しかける。それぞれが、互いの答えを見ずに答え、そろったら進行役がまとめる。
- * to が空なら、その部屋の前のやり取りから、進行役だけが答える。
- */
-async function sayToBots(env: Env, input: { from: RoomFrom; room: string; to: readonly string[]; text: string; outside?: boolean; about?: unknown }, now: number): Promise<Done | { room: string }> {
-  const about = await aboutItems(env, input.about);
-  const text = about && input.text ? `${input.text}\n（${about.shown}について）` : input.text;
-  const to = [...new Set(input.to)];
-  // 数えるのは、利用者が書いた分だけ。
-  if (!input.text || [...input.text].length > ROOM_TEXT_MAX) return invalid(`話しかける言葉は1文字以上${ROOM_TEXT_MAX}文字まで`);
-  if (to.length > ROOM_BOTS_MAX) return invalid(`一度に話しかけられるのは${ROOM_BOTS_MAX}体まで`);
+/** 聞いてよいか。だめなら、わけを返す。 */
+async function checkAsk(env: Env, to: readonly string[], text: string): Promise<{ refusal: Refused } | { people: RoomPerson[] }> {
+  const refusal = (constraint: string) => ({ refusal: invalid(constraint) });
+  if (to.length === 0) return refusal("聞く Bot を選んでください");
+  if (!text || [...text].length > ROOM_TEXT_MAX) return refusal(`Bot に聞く言葉は1文字以上${ROOM_TEXT_MAX}文字までです`);
+  if (to.length > ROOM_BOTS_MAX) return refusal(`一度に聞けるのは${ROOM_BOTS_MAX}体までです`);
   const { bots, stopped } = await readBotOverview(env.DB, STUB_USER_ID);
-  if (stopped) return invalid("自動実行をすべて止めています。再開してから話しかけてください");
-  const room = input.room ? await readRoomRow(env.DB, STUB_USER_ID, input.room) : null;
-  if (input.room && !room) return fail(404, "record_not_found", "この会話はもうありません");
-  if (to.length === 0 && !room?.last) return invalid("話しかける Bot を選んでください");
-  if (room && to.some((id) => !room.members.some((member) => member.id === id))) return invalid("この会話にいない Bot です");
-  const idle = to.filter((id) => bots.find(({ bot }) => bot.id === id)?.bot.status !== "active");
-  if (idle.length > 0) return invalid(`答えられるのは有効な Bot だけです（${idle.map((id) => bots.find(({ bot }) => bot.id === id)?.bot.config.name ?? "消した Bot").join("、")}）`);
-  const members = room ? room.members.map((member) => member.id) : to;
-  const roomId = room?.id ?? roomIdOf(members);
-  await postRoom(env, roomId, { op: "say", members, say: { key: `s${now.toString(36)}-${crypto.randomUUID().slice(0, 4)}`, from: input.from, to, text, ...(about ? { texts: Object.fromEntries(to.map((id) => [id, input.text])), note: about.told } : {}), outside: input.outside === true } });
-  return { room: roomId };
+  if (stopped) return refusal("自動実行をすべて止めています。Bot の画面で再開してから聞いてください");
+  const found = to.map((id) => bots.find(({ bot }) => bot.id === id)?.bot);
+  const idle = found.filter((bot) => bot?.status !== "active");
+  if (idle.length > 0) return refusal(`答えられるのは有効な Bot だけです（${idle.map((bot) => bot?.config.name ?? "消した Bot").join("、")}）`);
+  return { people: found.map((bot) => ({ id: bot!.id, name: bot!.config.name, face: bot!.config.face })) };
+}
+
+/** 初めに並べて書いた呼びかけを外す。文の途中の「@A は在庫、@B は価格」は、だれへの頼みか分かるように残す。 */
+function withoutCalls(text: string, names: readonly string[]): string {
+  const ordered = [...names].sort((left, right) => right.length - left.length);
+  let rest = text.trim();
+  for (;;) {
+    const name = ordered.find((item) => rest.startsWith(`@${item}`) || rest.startsWith(`＠${item}`));
+    if (!name) return rest;
+    rest = rest.slice(name.length + 1).replace(/^[\s、,]+/, "");
+  }
+}
+
+/**
+ * チャットで @ を付けて、何体かに一度に聞く。それぞれが、互いの答えを見ずに答え、そろったら進行役がまとめる。
+ * 発言と答えの欄は、先に会話へ書く。届けられなければ取り下げ、画面が文を入力欄に戻す。
+ */
+export async function mentionBots(env: Env, body: Record<string, unknown>, now: number): Promise<Refused | { session: Session }> {
+  const text = typeof body["text"] === "string" ? body["text"].trim() : "";
+  const to = [...new Set(Array.isArray(body["bots"]) ? body["bots"].filter((id): id is string => typeof id === "string") : [])];
+  const checked = await checkAsk(env, to, text);
+  if ("refusal" in checked) return checked.refusal;
+  const { people } = checked;
+  const asked = withoutCalls(text, people.map((person) => person.name));
+  if (!asked) return invalid("Bot に聞くことを書いてください");
+  const about = await aboutItems(env, body["about"]);
+
+  const loaded = await loadFullSession(env);
+  const wanted = typeof body["threadId"] === "string" && loaded.threads.some((thread) => thread.id === body["threadId"]) ? body["threadId"] : null;
+  let session: Session = { ...loaded, activeThreadId: wanted };
+  if (!wanted) session = createThread(session, now);
+  const threadId = session.activeThreadId!;
+  const note = mentionNote(session, threadId);
+  const turn = `m-${crypto.randomUUID().slice(0, 8)}`;
+  const saved = await commitSession(env, addMention(session, threadId, { text, asked, refs: about?.refs ?? [], people, turn }, now), loaded);
+  try {
+    await askInThread(env, threadId, { key: turn, from: { kind: "owner" }, to, text: asked, note: [about?.told ?? "", note.text].filter(Boolean).join("\n\n"), outside: note.outside });
+  } catch (error) {
+    await commitSession(env, dropMention(saved, threadId, turn), saved);
+    throw error;
+  }
+  return { session: saved };
+}
+
+/** 会話の部屋に、聞くことを1つ置く。 */
+async function askInThread(env: Env, threadId: string, say: Omit<RoomSay, "thread">): Promise<void> {
+  const { note, ...rest } = say;
+  await postRoom(env, threadRoomId(threadId), { op: "say", members: [...say.to], say: { ...rest, ...(note ? { note } : {}), thread: threadId } });
 }
 
 async function removeBot(env: Env, id: string): Promise<Done> {
@@ -308,10 +350,10 @@ async function stopAll(env: Env, stopped: boolean): Promise<Done> {
 }
 
 /** チャットが頼んだ Bot の操作を当てる。動いている Bot の設定の変更は、持ち主の確認待ちに出す。 */
-export async function applyBotOps(env: Env, ops: readonly SessionOp[] | undefined, now: number): Promise<void> {
+export async function applyBotOps(env: Env, ops: readonly SessionOp[] | undefined, threadId: string | null, now: number): Promise<void> {
   for (const op of (ops ?? []).flatMap((item) => (item.kind === "bot" ? [item.op] : []))) {
     try {
-      const done = await applyBotOp(env, op, now);
+      const done = await applyBotOp(env, op, threadId, now);
       if (!done.ok) console.warn("[fudo] bot op refused", op.type, done.reason);
     } catch (error) {
       console.error("[fudo] bot op failed", op.type, error instanceof Error ? error.message.slice(0, 300) : "unknown");
@@ -319,14 +361,17 @@ export async function applyBotOps(env: Env, ops: readonly SessionOp[] | undefine
   }
 }
 
-async function applyBotOp(env: Env, op: BotOp, now: number): Promise<Done> {
+async function applyBotOp(env: Env, op: BotOp, threadId: string | null, now: number): Promise<Done> {
   if (op.type === "create") return createBot(env, op.id, op.config, now);
   if (op.type === "run") return runNow(env, op.id);
   if (op.type === "pause") return pauseBot(env, op.id, now);
   if (op.type === "tell") return relayToBot(env, op.id, op.text, op.outside);
   if (op.type === "ask") {
-    const said = await sayToBots(env, { from: { kind: "chat" }, room: "", to: op.ids, text: op.text, outside: op.outside }, now);
-    return "ok" in said ? said : DONE;
+    const checked = await checkAsk(env, op.ids, op.text);
+    if ("refusal" in checked) return checked.refusal;
+    if (!threadId) return invalid("会話がありません");
+    await askInThread(env, threadId, { key: op.turn, from: { kind: "chat" }, to: op.ids, text: op.text, outside: op.outside });
+    return DONE;
   }
   const row = await readBot(env.DB, STUB_USER_ID, op.id);
   if (!row) return missing();
@@ -355,16 +400,13 @@ function reviewView(review: BotReview): Record<string, unknown> {
   return { id, botId, kind: "proposal", title, at, changes: payload.changes, ...(payload.via ? { via: payload.via } : {}) };
 }
 
-/** 会話の画面に出す分。届け方の印は出さない。 */
+/** 画面に出す分。 */
 function roomView(row: RoomRow, state: RoomState): Record<string, unknown> {
   return {
     id: row.id,
     members: row.members,
     people: state.people,
-    turns: state.turns.map(({ id, at, from, text, state: progress, end, asks, summary, yen }) => ({
-      id, at, from, text, open: progress !== "closed", closing: progress === "closing", end, summary, yen,
-      asks: asks.map((ask) => ({ id: ask.id, bot: ask.bot, by: ask.by, text: ask.text, state: ask.state, answer: ask.answer ? { kind: ask.answer.kind, text: ask.answer.text, sources: ask.answer.sources } : null }))
-    }))
+    turns: state.turns.map(roomTurnView)
   };
 }
 
@@ -375,7 +417,8 @@ async function overview(env: Env): Promise<Record<string, unknown>> {
     reviews: reviews.map(reviewView),
     stopped,
     askFirst,
-    rooms,
+    // チャットから聞いたやり取りは、その会話に出る。
+    rooms: rooms.filter((room) => !isThreadRoom(room.id)),
     capabilities: botCapabilities().map(({ id, label, writes }) => ({ id, label, writes })),
     watches: botWatches(),
     autonomies: BOT_AUTONOMIES
@@ -410,10 +453,10 @@ export async function botsRoute(request: Request, url: URL, env: Env): Promise<R
   const done = await handle(env, url.pathname, id, text, body, now);
   if (done === null) return json(404, { reason: "not_found" });
   if ("ok" in done && !done.ok) return json(done.status, { reason: done.reason, constraint: done.constraint });
-  return json(200, { ...(await overview(env)), ...("created" in done ? { created: done.created } : {}), ...("room" in done ? { room: done.room } : {}) });
+  return json(200, { ...(await overview(env)), ...("created" in done ? { created: done.created } : {}) });
 }
 
-async function handle(env: Env, path: string, id: string, text: (key: string) => string, body: Record<string, unknown>, now: number): Promise<Done | { created: string } | { room: string } | null> {
+async function handle(env: Env, path: string, id: string, text: (key: string) => string, body: Record<string, unknown>, now: number): Promise<Done | { created: string } | null> {
   switch (path) {
     case "/api/bots/save": {
       const { bots } = await readBotOverview(env.DB, STUB_USER_ID);
@@ -434,10 +477,8 @@ async function handle(env: Env, path: string, id: string, text: (key: string) =>
       return pauseBot(env, id, now);
     case "/api/bots/tell":
       return tellBot(env, id, text("text"), now);
-    case "/api/bots/say":
-      return sayToBots(env, { from: { kind: "owner" }, room: text("room"), to: Array.isArray(body["to"]) ? body["to"].filter((item): item is string => typeof item === "string") : [], text: text("text"), about: body["about"] }, now);
     case "/api/bots/room-stop":
-      await tellRoom(env, id, "/stop");
+      await tellRoom(env, id, "/stop", { turn: text("turn") });
       return DONE;
     case "/api/bots/room-delete":
       await tellRoom(env, id, "/destroy");

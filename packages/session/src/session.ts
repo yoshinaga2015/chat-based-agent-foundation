@@ -171,6 +171,8 @@ export interface ThreadLine {
   attachments?: { name: string; media: string }[];
   /** Canvas で選んでいた項目。送ったときの題を残す。 */
   refs?: LineRef[];
+  /** @ を付けて聞いた Bot の名前。 */
+  mentions?: string[];
   /** プレビュー無しの活動ラベル。 */
   activities?: ToolProgress[];
   /** Generative UI Phase 1。未知 kind はクライアントでスキップ。 */
@@ -297,12 +299,15 @@ export function searchThreads(session: Session, query: string): { id: string; ti
   const out: { id: string; title: string; snippet: string; at: number }[] = [];
   for (const thread of session.threads) {
     const title = searchKey(thread.title);
-    const line = [...thread.lines].reverse().find((item) => words.every((word) => searchKey(item.text).includes(word)));
+    const line = [...thread.lines].reverse().find((item) => words.every((word) => searchKey(said(item)).includes(word)));
     if (!line && !words.every((word) => title.includes(word))) continue;
-    out.push({ id: thread.id, title: thread.title, snippet: line ? snippetAt(line.text, words[0]!) : "", at: thread.updatedAt });
+    out.push({ id: thread.id, title: thread.title, snippet: line ? snippetAt(said(line), words[0]!) : "", at: thread.updatedAt });
   }
   return out.sort((left, right) => right.at - left.at).slice(0, THREAD_HITS_MAX).map(({ id, title, snippet }) => ({ id, title, snippet }));
 }
+
+/** 探す相手の文。Bot の答えは、本文ではなく部品にある。 */
+const said = (line: ThreadLine): string => line.text || shownText(line.ui);
 
 function snippetAt(text: string, word: string): string {
   const flat = text.normalize("NFKC").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>|]/g, "").replace(/\s+/g, " ").trim();
@@ -403,7 +408,7 @@ export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadI
   const latestOrigin = latest.threads.find((thread) => thread.id === originThreadId);
   const baseOrigin = base?.threads.find((thread) => thread.id === originThreadId);
   // 同じ会話で並んで走った返答（先に保存したほう）の発言を、この返答の発言で消さない。両方の追加を残す。
-  const lines = baseOrigin && latestOrigin ? merge3(baseOrigin.lines, spokenOrigin.lines, latestOrigin.lines) : spokenOrigin.lines;
+  const lines = baseOrigin && latestOrigin ? mergeLines(baseOrigin.lines, spokenOrigin.lines, latestOrigin.lines) : spokenOrigin.lines;
   const mergedOrigin: Thread = {
     ...spokenOrigin,
     lines,
@@ -429,6 +434,15 @@ export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadI
     activeThreadId: latest.activeThreadId,
     seq: Math.max(latest.seq, spoken.seq)
   };
+}
+
+/**
+ * 発言の併合。発言は末尾に足すだけで、途中で変わるのは、あとから届いた Bot の答えくらい。
+ * 前からある発言は位置ごとに合わせ、両方が足した発言をどちらも残す。減っていれば、ふつうの併合に任せる。
+ */
+function mergeLines(base: ThreadLine[], ours: ThreadLine[], theirs: ThreadLine[]): ThreadLine[] {
+  if (ours.length < base.length || theirs.length < base.length) return merge3(base, ours, theirs);
+  return [...base.map((line, index) => merge3(line, ours[index]!, theirs[index]!)), ...theirs.slice(base.length), ...ours.slice(base.length)];
 }
 
 function mergeThreadRoster(base: Thread[], extra: Thread[]): Thread[] {
@@ -988,7 +1002,7 @@ const HISTORY_SHOWN_LINES = 6;
 /** 前の返答のうち、モデルに渡すものの中で、外のページや添付の資料を読んでいるか。 */
 function heardOutside(session: Session): boolean {
   const lines = session.threads.find((item) => item.id === session.activeThreadId)?.lines.slice(-HISTORY_LINES) ?? [];
-  return lines.some((line) => (line.attachments ?? []).length > 0 || (line.activities ?? []).some((activity) => readsOutside(activity.name)));
+  return lines.some((line) => (line.attachments ?? []).length > 0 || (line.activities ?? []).some((activity) => readsOutside(activity.name)) || (line.ui ?? []).some((part) => part.kind === "bot_room" && part.done?.asks.some((ask) => (ask.answer?.sources.length ?? 0) > 0)));
 }
 
 function activeHistory(session: Session): { role: "user" | "assistant"; content: string }[] {
@@ -999,6 +1013,8 @@ function activeHistory(session: Session): { role: "user" | "assistant"; content:
   const shownFrom = lines.length - HISTORY_SHOWN_LINES;
   return lines.map((line, index) => {
     const refs = line.refs && line.refs.length > 0 ? `\n（このとき Canvas で選んでいた項目: ${line.refs.map((ref) => `「${ref.title}」${ref.ref ? `${ref.kind}/${ref.ref}` : ref.item}`).join("、")}）` : "";
+    // Bot の答えは、本文ではなく部品にある。
+    if (!line.text && line.role === "assistant") return { role: line.role, content: shownText(line.ui, index >= shownFrom ? 4000 : 600) };
     const shown = index >= shownFrom && line.role === "assistant" ? shownText(line.ui) : "";
     return { role: line.role, content: `${line.text}${refs}${shown ? `\n\n（この返答で画面に出したもの。本文には繰り返さない）\n${shown}` : ""}` };
   });

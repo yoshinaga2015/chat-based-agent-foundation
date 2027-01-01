@@ -14,7 +14,8 @@ import {
   SHARE_DAYS,
   artifactInput,
   type Desk,
-  type DomainRoute
+  type DomainRoute,
+  threadRoomId
 } from "agent";
 import {
   saveArtifact,
@@ -84,8 +85,9 @@ import {
 } from "./store";
 import { addTokens, loadTokensToday } from "./usage";
 import { sendConfirmedMail } from "./mail-send";
-import { readBotBriefs, readBotMarks } from "./bot-store";
-import { applyBotOps, botsRoute } from "./bots-route";
+import { readBotBriefs, readBotMarks, readRoomRow } from "./bot-store";
+import { applyBotOps, botsRoute, mentionBots } from "./bots-route";
+import { tellRoom } from "./room-do";
 import { applyCanvasOpsOf, canvasForTurn, canvasRoute, canvasSelection, withCanvasOutcome, type CanvasSelection } from "./canvas-route";
 import { tickClock } from "./clock";
 import { productBrowserSessionFromWorker } from "./browser-act-do";
@@ -93,7 +95,7 @@ import { sandboxCliRunner } from "./user-sandbox";
 import { agentHostFor } from "./agent-host";
 import { documentsRoute } from "./documents-route";
 import { domainDocumentStore } from "./documents";
-import { jobResultOf, settlePackJob } from "session";
+import { jobResultOf, seatBotRooms, settlePackJob } from "session";
 import { advanceJobs } from "./jobRunners";
 import { SPEAK_HEARTBEAT_MS, PACK_JOB_RESULT_PATH } from "./constants";
 
@@ -161,6 +163,10 @@ export async function handleApi(
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/domain-documents/")) {
       return domainDocumentResponse(env, decodeURIComponent(url.pathname.slice("/api/domain-documents/".length)));
+    }
+    if (url.pathname === "/api/bots/mention" && request.method === "POST") {
+      const asked = await mentionBots(env, await readJson(request), Date.now());
+      return "session" in asked ? json(200, await productView(env, asked.session)) : json(asked.status, { reason: asked.reason, constraint: asked.constraint });
     }
     if (url.pathname === "/api/bots" || url.pathname.startsWith("/api/bots/")) return botsRoute(request, url, env);
     if (url.pathname === "/api/canvas" || url.pathname.startsWith("/api/canvas/")) return canvasRoute(request, url, env);
@@ -269,6 +275,8 @@ export async function handleApi(
       const id = text(await readJson(request), "id");
       // 返答の走っている会話を消すと、終わった返答の行き場がなくなる。
       if ((await runningSpeakRuns(env)).some((run) => run.threadId === id)) return json(409, { reason: "speak_active" });
+      // 会話で Bot に聞いたやり取りも、一緒に消す。
+      if (await readRoomRow(env.DB, STUB_USER_ID, threadRoomId(id))) await tellRoom(env, threadRoomId(id), "/destroy");
       return mutate(env, (s) => deleteThread(s, id));
     }
     if (url.pathname === "/api/card") {
@@ -739,7 +747,7 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
     }
     const pin = originThreadId ?? draft.next.activeThreadId;
     // Canvas は先に当て、当てられなかった分を返答に書いてから保存する。
-    const spoken = withCanvasOutcome(draft.next, pin, await applyCanvasOpsOf(env, draft.sessionOps));
+    const spoken = withCanvasOutcome(seatBotRooms(draft.next, pin), pin, await applyCanvasOpsOf(env, draft.sessionOps));
     const latest = await loadFullSession(env);
     // ターンの間にほかが保存した記録（外の走らせ先の結果など）を、ターンを始めたときの状態で上書きしない。
     const next = await commitSession(
@@ -747,7 +755,7 @@ export async function runSpeakTurn(env: Env, input: SpeakTurnInput, base?: Sessi
       applySessionOps(pin ? mergeSpeakCommit(latest, spoken, pin, committed) : mergeCommit(committed, spoken, latest), draft.sessionOps, Date.now()),
       latest
     );
-    await applyBotOps(env, draft.sessionOps, Date.now());
+    await applyBotOps(env, draft.sessionOps, pin, Date.now());
     const after = draft.tokensUsed > 0
       ? await addTokens(env.DB, STUB_USER_ID, draft.tokensUsed)
       : tokensToday;

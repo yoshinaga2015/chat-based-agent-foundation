@@ -1,6 +1,8 @@
 /** Bot の画面が読む形と、/api/bots の呼び出し。 */
-import type { Bot, BotAutonomy, BotFace, BotOutcome, BotTask, BotTrigger, BotWatch, DomainChange, RoomAnswerKind, RoomAsk, RoomEnd, RoomFrom, RoomLast, RoomPerson } from "agent";
+import type { Bot, BotAutonomy, BotFace, BotOutcome, BotTask, BotTrigger, BotWatch, DomainChange, RoomLast, RoomPerson, RoomTurnView } from "agent";
 import { apiFetch } from "./api";
+
+export type { RoomAskView, RoomTurnView } from "agent";
 
 export interface BotView extends Bot {
   /** いつ動くか（予定と、自分で決めるか）。 */
@@ -36,29 +38,6 @@ export interface RoomRow {
   last: RoomLast | null;
 }
 
-export interface RoomAskView {
-  id: string;
-  bot: string;
-  by: string | null;
-  text: string;
-  state: RoomAsk["state"];
-  answer: { kind: RoomAnswerKind; text: string; sources: string[] } | null;
-}
-
-export interface RoomTurnView {
-  id: string;
-  at: number;
-  from: RoomFrom;
-  text: string;
-  open: boolean;
-  /** 答えがそろい、まとめているところ。 */
-  closing: boolean;
-  end: RoomEnd;
-  summary: string | null;
-  yen: number;
-  asks: RoomAskView[];
-}
-
 export interface RoomView {
   id: string;
   members: RoomPerson[];
@@ -75,8 +54,6 @@ export interface BotsView {
   watches: { id: BotWatch; label: string }[];
   created?: string;
   rooms: RoomRow[];
-  /** 話しかけた会話。 */
-  room?: string;
 }
 
 export type BotRunStatus = "running" | "finished" | "budget" | "timeout" | "failed" | "lost" | "stopped" | "no_budget";
@@ -148,9 +125,8 @@ export const botActions = {
   /** picked は、提案のうち承認する書き込みの番号。省くと全部。 */
   decide: (id: string, decision: "approve" | "reject", more: { note?: string; picked?: number[] } = {}) => post("/api/bots/decide", { id, decision, ...more }),
   stopAll: (stopped: boolean) => post("/api/bots/stop-all", { stopped }),
-  /** room が null なら、選んだ顔ぶれの会話になる。 */
-  say: (room: string | null, to: readonly string[], text: string, about?: { canvas: string; items: string[] }) => post("/api/bots/say", { ...(room ? { room } : {}), to, text, ...(about ? { about } : {}) }),
-  stopRoom: (id: string) => post("/api/bots/room-stop", { id }),
+  /** turn を書けば、その話だけを止める。 */
+  stopRoom: (id: string, turn?: string) => post("/api/bots/room-stop", { id, ...(turn ? { turn } : {}) }),
   removeRoom: (id: string) => post("/api/bots/room-delete", { id }),
   askFirst: (on: boolean) => post("/api/bots/ask-first", { on })
 };

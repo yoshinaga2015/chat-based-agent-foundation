@@ -49,7 +49,7 @@ describe("manage_bot", () => {
       const result = manageBotTool({ bots, now, ...more }, (op) => ops.push(op), { op: "ask", ids: ["bot-1"], text: "どう？" });
       return { result, ops };
     };
-    expect(ask([brief("active")], { outside: true }).ops).toEqual([{ type: "ask", ids: ["bot-1"], text: "どう？", outside: true }]);
+    expect(ask([brief("active")], { outside: true }).ops).toEqual([{ type: "ask", ids: ["bot-1"], text: "どう？", outside: true, turn: expect.stringMatching(/^m-/) }]);
     expect(ask([brief("draft")]).result).toMatchObject({ ok: false });
     expect(ask([{ ...brief("active"), held: true }]).result).toMatchObject({ ok: false, reason: "unavailable" });
   });

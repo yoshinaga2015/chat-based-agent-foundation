@@ -2,7 +2,7 @@
  * Bot の一覧、設定の版、持ち主の確認待ち（D1）。やること一覧や回の記録は、Bot ごとの BotDO が持つ。
  * 一覧に出す要約（次に起きる時刻、前の回の結果、今月の費用）は、BotDO が回の終わりにここへ写す。画面を開くたびに全部の BotDO を起こさないため。
  */
-import { readBotConfig, type Bot, type BotBrief, type BotConfig, type BotOutcome, type BotProposal, type BotStatus, type DomainChange, type RoomLast, type RoomPerson } from "agent";
+import { readBotConfig, type Bot, type BotBrief, type BotConfig, type BotFace, type BotOutcome, type BotProposal, type BotStatus, type DomainChange, type RoomLast, type RoomPerson } from "agent";
 
 const TABLES = [
   `CREATE TABLE IF NOT EXISTS bots (
@@ -182,14 +182,15 @@ export async function readBotBriefs(db: D1Database, userId: string): Promise<Bot
   }));
 }
 
-/** どの画面でも使う、確認待ちの数と、設定の画面に出す決まり。 */
-export async function readBotMarks(db: D1Database, userId: string): Promise<{ botReviews: number; botAskFirst: boolean }> {
+/** どの画面でも使う、チャットで @ から選ぶ Bot と、確認待ちの数と、設定の画面に出す決まり。 */
+export async function readBotMarks(db: D1Database, userId: string): Promise<{ botReviews: number; botAskFirst: boolean; bots: { id: string; name: string; face: BotFace; status: BotStatus }[] }> {
   await ensureBotSchema(db);
-  const [reviews, rules] = (await db.batch([
+  const [reviews, rules, bots] = (await db.batch([
     db.prepare(`SELECT COUNT(*) AS n FROM bot_reviews WHERE user_id = ? AND ${OPEN}`).bind(userId, applyingBefore(Date.now())),
-    db.prepare("SELECT ask_first FROM bot_rules WHERE user_id = ?").bind(userId)
-  ])) as [D1Result<{ n: number }>, D1Result<{ ask_first: number }>];
-  return { botReviews: reviews.results[0]?.n ?? 0, botAskFirst: rules.results[0]?.ask_first === 1 };
+    db.prepare("SELECT ask_first FROM bot_rules WHERE user_id = ?").bind(userId),
+    db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? ORDER BY created_at`).bind(userId)
+  ])) as [D1Result<{ n: number }>, D1Result<{ ask_first: number }>, D1Result<RawBot>];
+  return { bots: bots.results.flatMap(rowOf).map(({ bot }) => ({ id: bot.id, name: bot.config.name, face: bot.config.face, status: bot.status })), botReviews: reviews.results[0]?.n ?? 0, botAskFirst: rules.results[0]?.ask_first === 1 };
 }
 
 export async function readBot(db: D1Database, userId: string, id: string): Promise<BotRow | null> {
