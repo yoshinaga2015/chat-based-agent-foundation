@@ -152,7 +152,7 @@ describe("チャットから", () => {
     const first = await chat("比較の表を作って", steps);
     made = first.next.desk.artifacts[0]!.id;
     expect(first.results.join("")).toContain(made);
-    const out = await chat("これの右に置いて、区画にまとめて", [
+    const out = await chat("これの右に置いて、グループにまとめて", [
       [["canvas_edit", { op: "add", assets: [{ kind: "artifact", id: made }], near: note.item.id, side: "right" }]],
       [["canvas_edit", { op: "section", title: "決め手", items: [note.item.id] }]]
     ], { id, selected: [note.item.id] });
@@ -208,12 +208,12 @@ describe("チャットから", () => {
     expect((await get(`?id=${id}`)).canvas!.undo!.by).toBe("agent");
   });
 
-  it("返答を書いている間に利用者が区画を動かしても、付箋は今の区画に入り、区画は元の所へ戻らない", async () => {
+  it("返答を書いている間に利用者がグループを動かしても、付箋は今のグループに入り、グループは元の所へ戻らない", async () => {
     const id = await canvas();
     const note = put("text", "", "", 24, "中");
     const placed = await post({ do: "apply", id, ops: [note, { op: "put", item: { ...note.item, id: "it-sect0001", kind: "section", title: "候補", text: "", x: 0, y: -60, w: 400, h: 300 } }, { op: "move", id: note.item.id, section: "it-sect0001" }] });
     expect(placed.status).toBe(200);
-    await chat("区画に付箋を足して", [[["canvas_edit", { op: "text", text: "足した", near: "it-sect0001" }]]], { id, selected: [] }, () => post({ do: "apply", id, ops: [{ op: "move", id: "it-sect0001", x: 3000 }, { op: "move", id: note.item.id, x: 3024 }] }));
+    await chat("グループに付箋を足して", [[["canvas_edit", { op: "text", text: "足した", near: "it-sect0001" }]]], { id, selected: [] }, () => post({ do: "apply", id, ops: [{ op: "move", id: "it-sect0001", x: 3000 }, { op: "move", id: note.item.id, x: 3024 }] }));
     const items = (await get(`?id=${id}`)).canvas!.items;
     expect(items.find((item) => item.kind === "section")!.x).toBe(3000);
     expect(items.find((item) => item.text === "足した")).toMatchObject({ section: "it-sect0001", x: 3024 });

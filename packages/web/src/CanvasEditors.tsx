@@ -1,8 +1,8 @@
-/** Canvas の上で直接書く欄。名前（Canvas、区画）と、付箋の文。ほかを押すと、書いた文で確定する。 */
+/** Canvas の上で直接書く欄。名前（Canvas、グループ）と、付箋の文。ほかを押すと、書いた文で確定する。 */
 import { CANVAS_TEXT_MAX, CANVAS_TITLE_MAX } from "agent";
 import { useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 
-/** 書いている付箋か区画。text は今の書きかけで、確定するまで保存しない。was は、書き始めたときに見ていた文。 */
+/** 書いている付箋かグループ。text は今の書きかけで、確定するまで保存しない。was は、書き始めたときに見ていた文。 */
 export interface CanvasWriting {
   id: string;
   kind: "text" | "section";

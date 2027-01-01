@@ -115,9 +115,13 @@ const SIDES: { value: CanvasSide; label: string }[] = [
   { value: "left", label: "左" }
 ];
 
-/** ドラッグせずに動かす。相手のそばか、区画の中へ。 */
+/** ドラッグせずに動かす。相手のそばか、グループの中へ。 */
 export function MoveDialog(props: { open: boolean; items: readonly CanvasItem[]; views: ItemViews; moving: readonly string[]; onClose: () => void; onMove: (near: string, side?: CanvasSide) => void }) {
-  const targets = props.items.filter((item) => !props.moving.includes(item.id)).map((item) => ({ value: item.id, label: `${item.kind === "section" ? "区画 " : ""}${itemTitle(item, props.views)}`, section: item.kind === "section" }));
+  const targets = props.items.filter((item) => !props.moving.includes(item.id)).map((item) => {
+    const title = itemTitle(item, props.views);
+    const section = item.kind === "section";
+    return { value: item.id, label: section && !title.includes(CANVAS_KIND_LABEL.section) ? `${CANVAS_KIND_LABEL.section} ${title}` : title, section };
+  });
   const sorted = [...targets.filter((item) => item.section), ...targets.filter((item) => !item.section)];
   const [near, setNear] = useState<string | null>(null);
   const [side, setSide] = useState<CanvasSide>("below");
@@ -127,7 +131,7 @@ export function MoveDialog(props: { open: boolean; items: readonly CanvasItem[];
   const target = targets.find((item) => item.value === near);
   return (
     <CanvasDialog open={props.open} onClose={props.onClose} title="動かす" size="sm">
-      <Select label="そばに置く相手か、入れる区画" className="w-full min-w-0" items={sorted} value={near} onValueChange={(value) => setNear(value)}>
+      <Select label="そばに置く相手か、入れるグループ" className="w-full min-w-0" items={sorted} value={near} onValueChange={(value) => setNear(value)}>
         {sorted.map((item) => <Select.Option key={item.value} value={item.value}>{item.label}</Select.Option>)}
       </Select>
       {target?.section === false ? (

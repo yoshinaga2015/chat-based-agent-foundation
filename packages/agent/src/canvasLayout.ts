@@ -11,7 +11,7 @@ export type CanvasArrange = (typeof CANVAS_ARRANGES)[number];
 
 const GAP = 24;
 const PAD = 24;
-/** 区画の名前を出す所。 */
+/** グループの名前を出す所。 */
 const HEAD = 52;
 /** 書いた文に合わせて付箋を伸ばす高さの上限。 */
 const NOTE_TALL = 600;
@@ -23,7 +23,7 @@ export interface CanvasNewItem {
   text?: string;
 }
 
-/** 頼みごと。near は、置く相手の項目か区画。相手が区画なら、side を省くと中に入れ、書くと区画の外のその側に置く。at は、相手がないときに置く所（見えている範囲の真ん中など）。 */
+/** 頼みごと。near は、置く相手の項目かグループ。相手がグループなら、side を省くと中に入れ、書くとグループの外のその側に置く。at は、相手がないときに置く所（見えている範囲の真ん中など）。 */
 export type CanvasEdit =
   | { op: "add"; items: CanvasNewItem[]; near?: string; side?: CanvasSide; at?: { x: number; y: number } }
   | { op: "place"; ids: string[]; near: string; side?: CanvasSide }
@@ -80,14 +80,14 @@ function lay(sizes: readonly { w: number; h: number }[], how: CanvasArrange, col
   return sizes.map((size, index) => ({ x: before(widths, index % cols), y: before(heights, Math.floor(index / cols)), w: size.w, h: size.h }));
 }
 
-/** 区画の外では、区画からはみ出した項目も含めて、すべてがぶつかる相手になる。区画の中では、同じ区画の項目だけ。動かす区画の中身は除く。 */
+/** グループの外では、グループからはみ出した項目も含めて、すべてがぶつかる相手になる。グループの中では、同じグループの項目だけ。動かすグループの中身は除く。 */
 function blockersIn(items: readonly CanvasItem[], section: string | null, except: ReadonlySet<string>): CanvasItem[] {
   return items.filter((item) => !except.has(item.id) && (section === null ? item.section === null || !except.has(item.section) : item.section === section));
 }
 
 const at = (rects: readonly CanvasRect[], x: number, y: number): CanvasRect[] => rects.map((rect) => ({ ...rect, x: rect.x + x, y: rect.y + y }));
 
-/** 区画を、中の項目が入る大きさに広げる。縮めはしない。 */
+/** グループを、中の項目が入る大きさに広げる。縮めはしない。 */
 function growSection(items: readonly CanvasItem[], id: string, moved: ReadonlyMap<string, CanvasRect & { section: string | null }>, added: readonly CanvasRect[] = []): CanvasOp[] {
   const section = items.find((item) => item.id === id);
   if (!section) return [];
@@ -104,7 +104,7 @@ function growSection(items: readonly CanvasItem[], id: string, moved: ReadonlyMa
   return x === section.x && y === section.y && w === section.w && h === section.h ? [] : [{ op: "move", id, x, y, w, h }];
 }
 
-/** 相手のそばか、区画の中の、空いた所。 */
+/** 相手のそばか、グループの中の、空いた所。 */
 function spotFor(items: readonly CanvasItem[], sizes: readonly { w: number; h: number }[], near: CanvasItem | null, asked: CanvasSide | undefined, start: { x: number; y: number }, except: ReadonlySet<string>): { rects: CanvasRect[]; section: string | null } {
   const side = asked ?? "below";
   if (near && isContainer(near) && !asked) {
@@ -165,8 +165,8 @@ export function planCanvasEdit(items: readonly CanvasItem[], edit: CanvasEdit, b
 
   if (edit.op === "section") {
     const title = [...edit.title.trim()].slice(0, CANVAS_TITLE_MAX).join("");
-    if (!title) return { ok: false, constraint: "区画の名前が要ります" };
-    if (ids.some((id) => isContainer(byId.get(id)!))) return { ok: false, constraint: "区画の中に区画は作れません" };
+    if (!title) return { ok: false, constraint: "グループの名前が要ります" };
+    if (ids.some((id) => isContainer(byId.get(id)!))) return { ok: false, constraint: "グループの中にグループは作れません" };
     const id = newId();
     const members = readingOrder(ids.map((item) => byId.get(item)!));
     if (members.length === 0) {
@@ -201,17 +201,17 @@ export function planCanvasEdit(items: readonly CanvasItem[], edit: CanvasEdit, b
     if (ids.includes(near.id)) return { ok: false, constraint: "自分のそばには置けません" };
     const moving = readingOrder(ids.map((id) => byId.get(id)!));
     if (moving.length === 0) return { ok: false, constraint: "動かす項目がありません" };
-    if (moving.some(isContainer) && (moving.length > 1 || near.section !== null || (isContainer(near) && !edit.side))) return { ok: false, constraint: "区画は1つずつ、区画の外の項目のそばへ動かしてください" };
+    if (moving.some(isContainer) && (moving.length > 1 || near.section !== null || (isContainer(near) && !edit.side))) return { ok: false, constraint: "グループは1つずつ、グループの外の項目のそばへ動かしてください" };
     const { rects, section } = spotFor(items, moving, near, edit.side, near, new Set(ids));
     return { ok: true, ops: movesOf(items, moving, rects, section), ids };
   }
 
-  // 並べる。区画を1つ選んだら、その中身を並べる。
+  // 並べる。グループを1つ選んだら、その中身を並べる。
   const only = ids.length === 1 ? byId.get(ids[0]!)! : null;
   const targets = readingOrder(only && isContainer(only) ? items.filter((item) => item.section === only.id) : ids.map((id) => byId.get(id)!));
   if (targets.length < 2) return { ok: false, constraint: "並べるには2件以上選んでください" };
   const homes = new Set(targets.map((item) => item.section));
-  if (homes.size > 1) return { ok: false, constraint: "同じ区画の中か、区画の外の項目だけを選んでください" };
+  if (homes.size > 1) return { ok: false, constraint: "同じグループの中か、グループの外の項目だけを選んでください" };
   const section = targets[0]!.section;
   const box = boundsOf(targets);
   const rects = lay(targets, edit.how);
@@ -220,7 +220,7 @@ export function planCanvasEdit(items: readonly CanvasItem[], edit: CanvasEdit, b
   return { ok: true, ops: movesOf(items, targets, at(rects, free.x, free.y), section), ids: targets.map((item) => item.id) };
 }
 
-/** 項目を動かす。区画を動かすときは中身も一緒に動かし、入った区画は広げる。 */
+/** 項目を動かす。グループを動かすときは中身も一緒に動かし、入ったグループは広げる。 */
 function movesOf(items: readonly CanvasItem[], moving: readonly CanvasItem[], rects: readonly CanvasRect[], section: string | null): CanvasOp[] {
   const moved = new Map<string, CanvasRect & { section: string | null }>();
   const ops: CanvasOp[] = [];
@@ -244,14 +244,14 @@ function defaultSpot(items: readonly CanvasItem[]): { x: number; y: number } {
   return { x: box.x + box.w / 2, y: box.y + box.h + 200 };
 }
 
-/** 手で動かして離した所が、どの区画の中か。真ん中で決める。 */
+/** 手で動かして離した所が、どのグループの中か。真ん中で決める。 */
 export function sectionAt(items: readonly CanvasItem[], rect: CanvasRect): string | null {
   const x = rect.x + rect.w / 2;
   const y = rect.y + rect.h / 2;
   return items.find((item) => isContainer(item) && x >= item.x && x <= item.x + item.w && y >= item.y && y <= item.y + item.h)?.id ?? null;
 }
 
-/** 手で動かして離したあとの変更。区画を動かしたら中身も一緒に動かし、項目は離した所の区画に入れる。 */
+/** 手で動かして離したあとの変更。グループを動かしたら中身も一緒に動かし、項目は離した所のグループに入れる。 */
 export function dropOps(items: readonly CanvasItem[], moved: ReadonlyMap<string, { x: number; y: number }>): CanvasOp[] {
   const to = new Map([...moved].map(([id, at]) => [id, { x: Math.round(at.x), y: Math.round(at.y) }]));
   for (const section of items.filter((item) => isContainer(item) && to.has(item.id))) {
@@ -262,14 +262,14 @@ export function dropOps(items: readonly CanvasItem[], moved: ReadonlyMap<string,
   return after.flatMap((item, index): CanvasOp[] => {
     const before = items[index]!;
     const place = { id: item.id, x: item.x, y: item.y };
-    // 区画と一緒に動いた項目は、入っている区画を変えない。
+    // グループと一緒に動いた項目は、入っているグループを変えない。
     if (isContainer(item) || !moved.has(item.id)) return item.x === before.x && item.y === before.y ? [] : [{ op: "move", ...place }];
     const section = sectionAt(after, item);
     return item.x === before.x && item.y === before.y && section === before.section ? [] : [{ op: "move", ...place, section }];
   });
 }
 
-/** 付箋の文か、区画の名前を書き直す。tall は、書いた文が全部見える高さ。足りなければ付箋を下へ伸ばし、入っている区画も広げる。 */
+/** 付箋の文か、グループの名前を書き直す。tall は、書いた文が全部見える高さ。足りなければ付箋を下へ伸ばし、入っているグループも広げる。 */
 export function writeOps(items: readonly CanvasItem[], id: string, text: string, was: string, tall = 0): CanvasOp[] {
   const write: CanvasOp = { op: "write", id, text, was };
   const item = items.find((row) => row.id === id);
@@ -288,7 +288,7 @@ export function assetItem(kind: AssetKind, ref: string, title: string, text = ""
   return { kind, ref, title, text };
 }
 
-/** 区画ごとに、読む順に並べる。一覧の表示と、読み上げに使う。区画の外の項目は最後。 */
+/** グループごとに、読む順に並べる。一覧の表示と、読み上げに使う。グループの外の項目は最後。 */
 export function outlineOf<T extends CanvasItem>(items: readonly T[]): { section: T | null; items: T[] }[] {
   const sections = readingOrder(items.filter(isContainer));
   const loose = readingOrder(items.filter((item) => !isContainer(item) && item.section === null));

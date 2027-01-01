@@ -41,7 +41,7 @@ function script(seed: number) {
     }
     if (choice === 4) return { ops: [{ op: "remove", ids: [pick().id] }] };
     if (choice === 5) return { edit: { op: "place", ids: [pick().id], near: pick().id, side: "right" } };
-    if (choice === 6) return { edit: { op: "section", title: "区画", ids: [pick().id] } };
+    if (choice === 6) return { edit: { op: "section", title: "グループ", ids: [pick().id] } };
     return { edit: { op: "arrange", ids: now.filter((item) => item.section === null && item.kind !== "section").map((item) => item.id), how: "grid" } };
   };
 }

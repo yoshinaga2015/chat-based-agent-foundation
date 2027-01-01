@@ -94,7 +94,7 @@ export function CanvasPane(props: {
   const [making, setMaking] = useState(false);
   /** Canvas の名前を書いている。 */
   const [naming, setNaming] = useState(false);
-  /** 盤面の上で書いている付箋か区画。 */
+  /** 盤面の上で書いている付箋かグループ。 */
   const [writing, setWritingNow] = useState<CanvasWriting | null>(null);
   const writingNow = useRef<CanvasWriting | null>(null);
   const setWriting = useCallback((next: CanvasWriting | null) => {
@@ -205,7 +205,7 @@ export function CanvasPane(props: {
     const fresh = done.why === "changed" && home ? await canvasCalls.read(home) : null;
     const item = fresh?.ok ? fresh.canvas?.items.find((row) => row.id === now.id) : undefined;
     if (done.why === "gone" || (fresh?.ok && !item)) {
-      if (now.kind === "section") return setNote("この区画は、もう Canvas にありません");
+      if (now.kind === "section") return setNote("このグループは、もう Canvas にありません");
       const again = await edit({ op: "add", items: [textItem(text)], ...middle() }, { quiet: true });
       return again.ok ? setNote("この付箋は外されていたので、新しい付箋として置き直しました") : lost(again.message);
     }
@@ -241,7 +241,7 @@ export function CanvasPane(props: {
     if (canvas && writing && !items.some((item) => item.id === writing.id)) void save(writing, true);
   }, [canvas, writing, items, save]);
 
-  /** 空の付箋か、名前のない区画を置いて、そのまま書けるようにする。 */
+  /** 空の付箋か、名前のないグループを置いて、そのまま書けるようにする。 */
   function place(kind: "text" | "section", ids: string[] = []) {
     const title = kind === "section" ? freshName(SECTION_UNTITLED, items.filter((item) => item.kind === "section").map((item) => item.title)) : "";
     void edit(kind === "text" ? { op: "add", items: [textItem("")], ...middle() } : { op: "section", title, ids, ...middle() }, {
@@ -400,7 +400,7 @@ export function CanvasPane(props: {
             <DropdownMenu.Content>
               <DropdownMenu.Item icon={SquaresFourIcon} onClick={() => setAsk("assets")}>アセット</DropdownMenu.Item>
               <DropdownMenu.Item icon={StickerIcon} onClick={() => place("text")}>付箋</DropdownMenu.Item>
-              <DropdownMenu.Item icon={FrameCornersIcon} onClick={() => place("section")}>区画</DropdownMenu.Item>
+              <DropdownMenu.Item icon={FrameCornersIcon} onClick={() => place("section")}>グループ</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu>
           <Button size="sm" shape="square" variant="ghost" type="button" aria-label={undoLabel} title={undoLabel} disabled={!canvas?.undo} onClick={undo}><ArrowCounterClockwiseIcon size={16} aria-hidden /></Button>
@@ -528,7 +528,7 @@ function SelectionBar(props: {
         <DropdownMenu.Trigger render={<Button size="sm" shape="square" variant="ghost" type="button" aria-label="ほかの操作" title="ほかの操作"><DotsThreeIcon size={16} aria-hidden /></Button>} />
         <DropdownMenu.Content>
           {canArrange ? ARRANGES.map((row) => <DropdownMenu.Item key={row.how} icon={row.how === "grid" ? GridFourIcon : undefined} onClick={() => props.onArrange(row.how)}>{row.label}</DropdownMenu.Item>) : null}
-          {chosen.some((item) => item.kind === "section") ? null : <DropdownMenu.Item icon={FrameCornersIcon} onClick={props.onSection}>区画にまとめる</DropdownMenu.Item>}
+          {chosen.some((item) => item.kind === "section") ? null : <DropdownMenu.Item icon={FrameCornersIcon} onClick={props.onSection}>グループにまとめる</DropdownMenu.Item>}
           <DropdownMenu.Item onClick={props.onMove}>場所を選んで動かす</DropdownMenu.Item>
           <DropdownMenu.Item icon={TrashIcon} onClick={props.onRemove}>Canvas から外す</DropdownMenu.Item>
         </DropdownMenu.Content>
@@ -537,7 +537,7 @@ function SelectionBar(props: {
   );
 }
 
-/** 盤面と同じ内容の一覧。区画ごとに、上から左から並べる。 */
+/** 盤面と同じ内容の一覧。グループごとに、上から左から並べる。 */
 function ItemList(props: { items: readonly CanvasItem[]; views: ItemViews; selected: readonly string[]; touched: ReadonlyMap<string, number>; writing: CanvasWriting | null; onWrite: WritingSave; onLeave: (writing: CanvasWriting) => void; onSelect: (ids: string[]) => void; onOpen: (id: string) => void }) {
   const { selected, views, writing } = props;
   const toggle = (id: string, on: boolean) => props.onSelect(on ? [...selected, id] : selected.filter((item) => item !== id));
@@ -551,7 +551,7 @@ function ItemList(props: { items: readonly CanvasItem[]; views: ItemViews; selec
         <CanvasKindIcon kind={item.kind} media={view?.media} size={16} />
         {writing?.id === item.id ? (
           item.kind === "section" ? (
-            <NameField label="区画の名前" initial={writing.text} focus={writing.focus} className="h-8 w-full max-w-96 text-sm" onInput={(text) => { writing.text = text; }} onDone={(text) => (text === null ? props.onLeave(writing) : props.onWrite(writing, true))} />
+            <NameField label="グループの名前" initial={writing.text} focus={writing.focus} className="h-8 w-full max-w-96 text-sm" onInput={(text) => { writing.text = text; }} onDone={(text) => (text === null ? props.onLeave(writing) : props.onWrite(writing, true))} />
           ) : (
             <div className="min-w-0 flex-1 rounded-md bg-kumo-warning-tint ring-2 ring-kumo-brand"><NoteField writing={writing} className="p-2 text-sm leading-snug" onSave={(now, ending) => props.onWrite(now, ending)} /></div>
           )
@@ -570,7 +570,7 @@ function ItemList(props: { items: readonly CanvasItem[]; views: ItemViews; selec
         {outlineOf(props.items).map((group) => (
           <li key={group.section?.id ?? "loose"} className="flex flex-col">
             {group.section ? <ul className="m-0 list-none p-0">{row(group.section)}</ul> : null}
-            <ul aria-label={group.section ? group.section.title : "区画の外"} className={`m-0 flex list-none flex-col p-0 ${group.section ? "pl-7" : ""}`}>{group.items.map(row)}</ul>
+            <ul aria-label={group.section ? group.section.title : "グループの外"} className={`m-0 flex list-none flex-col p-0 ${group.section ? "pl-7" : ""}`}>{group.items.map(row)}</ul>
           </li>
         ))}
       </ul>

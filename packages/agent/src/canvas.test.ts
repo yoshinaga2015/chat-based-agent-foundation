@@ -15,7 +15,7 @@ function run(items: CanvasItem[], edit: CanvasEdit): CanvasItem[] {
   return out.items;
 }
 
-/** 区画と中身のほかは、どの2つも重なっていない。 */
+/** グループと中身のほかは、どの2つも重なっていない。 */
 function apart(items: CanvasItem[]): boolean {
   return items.every((left, at) => items.slice(at + 1).every((right) => {
     if (left.section === right.id || right.section === left.id) return true;
@@ -42,12 +42,12 @@ describe("置いてから書く", () => {
     expect(apply(items, writeOps(items, "it-note", "", "南向きを優先"))).toMatchObject([{ text: "" }]);
   });
 
-  it("区画の名前は空にできない", () => {
-    const items = run([], { op: "section", title: "無題の区画", ids: [] });
-    expect(applyCanvasOps(items, writeOps(items, items[0]!.id, "", "無題の区画"))).toMatchObject({ ok: false, reason: "invalid_value" });
+  it("グループの名前は空にできない", () => {
+    const items = run([], { op: "section", title: "無題のグループ", ids: [] });
+    expect(applyCanvasOps(items, writeOps(items, items[0]!.id, "", "無題のグループ"))).toMatchObject({ ok: false, reason: "invalid_value" });
   });
 
-  it("入りきらない文なら付箋を下へ伸ばし、入っている区画も広げる。短い文では縮めない", () => {
+  it("入りきらない文なら付箋を下へ伸ばし、入っているグループも広げる。短い文では縮めない", () => {
     const home = item("home", 0, 0, { kind: "section", ref: "", title: "候補", w: 300, h: 180 });
     const items = [home, note({ x: 24, y: 52, section: home.id })];
     const grown = apply(items, writeOps(items, "it-note", "長い文", "", 320.4));
@@ -58,9 +58,9 @@ describe("置いてから書く", () => {
   });
 
   it("名前を決めずに作ったものは、番号で見分けられる", () => {
-    expect(freshName("無題の区画", [])).toBe("無題の区画");
-    expect(freshName("無題の区画", ["無題の区画", "候補", "無題の区画 2"])).toBe("無題の区画 3");
-    expect(freshName("無題の区画", ["無題の区画 2"])).toBe("無題の区画");
+    expect(freshName("無題のグループ", [])).toBe("無題のグループ");
+    expect(freshName("無題のグループ", ["無題のグループ", "候補", "無題のグループ 2"])).toBe("無題のグループ 3");
+    expect(freshName("無題のグループ", ["無題のグループ 2"])).toBe("無題のグループ");
   });
 });
 
@@ -92,7 +92,7 @@ describe("Canvas の並べ方", () => {
     }
   });
 
-  it("区画で囲む。囲めるなら動かさず、ほかを巻き込むなら並べ直す", () => {
+  it("グループで囲む。囲めるなら動かさず、ほかを巻き込むなら並べ直す", () => {
     const kept = run([item("aaaa", 0, 0), item("bbbb", 230, 0), item("cccc", 0, 900)], { op: "section", title: "候補", ids: ["it-aaaa", "it-bbbb"] });
     const section = kept.find((row) => row.kind === "section")!;
     expect(byId(kept, "aaaa")).toMatchObject({ x: 0, y: 0, section: section.id });
@@ -105,7 +105,7 @@ describe("Canvas の並べ方", () => {
     expect(apart(mixed)).toBe(true);
   });
 
-  it("区画に足すと、区画が広がる。区画を動かすと、中身も動く", () => {
+  it("グループに足すと、グループが広がる。グループを動かすと、中身も動く", () => {
     let items = run([item("aaaa", 0, 0), item("bbbb", 230, 0), item("ffff", 2000, 0)], { op: "section", title: "候補", ids: ["it-aaaa", "it-bbbb"] });
     const id = items.find((row) => row.kind === "section")!.id;
     items = run(items, { op: "add", items: Array.from({ length: 5 }, (_, index) => ({ kind: "card" as const, ref: `n${index}`, title: "" })), near: id });
@@ -118,20 +118,20 @@ describe("Canvas の並べ方", () => {
     expect(byId(moved, "aaaa").x - byId(items, "aaaa").x).toBe(after.x - section.x);
   });
 
-  it("上から左から読む順に、区画ごとに並べる", () => {
+  it("上から左から読む順に、グループごとに並べる", () => {
     const items = [item("bbbb", 230, 10), item("aaaa", 0, 0), item("cccc", 0, 200)];
     expect(readingOrder(items).map((row) => row.ref)).toEqual(["aaaa", "bbbb", "cccc"]);
     const out = run(items, { op: "section", title: "候補", ids: ["it-cccc"] });
     expect(outlineOf(out).map((group) => [group.section?.title ?? null, group.items.map((row) => row.ref)])).toEqual([["候補", ["cccc"]], [null, ["aaaa", "bbbb"]]]);
   });
 
-  it("離した所の真ん中で、入る区画を決める", () => {
+  it("離した所の真ん中で、入るグループを決める", () => {
     const section = item("ssss", 0, 0, { kind: "section", w: 400, h: 300 });
     expect(sectionAt([section], { x: 250, y: 100, w: 200, h: 100 })).toBe("it-ssss");
     expect(sectionAt([section], { x: 350, y: 100, w: 200, h: 100 })).toBeNull();
   });
 
-  it("無い項目や、区画の中の区画は断る", () => {
+  it("無い項目や、グループの中のグループは断る", () => {
     expect(planCanvasEdit(base, { op: "remove", ids: ["it-none"] }, "agent")).toMatchObject({ ok: false });
     const items = run(base, { op: "section", title: "候補", ids: ["it-aaaa"] });
     const id = items.find((row) => row.kind === "section")!.id;
@@ -183,18 +183,18 @@ describe("Canvas の変更と、戻す", () => {
     expect(revertChanges(owner.items, agent.changes.map(slimChange))).toMatchObject({ kept: 0, items: [{ x: 0, text: "書き直した" }] });
   });
 
-  it("あとで区画が動いていたら、戻す項目は、今の区画の中の同じ所へ戻す", () => {
-    const items = [item("sect", 0, 0, { kind: "section", title: "区画", w: 500, h: 400 }), item("in", 24, 52, { section: "it-sect" })];
+  it("あとでグループが動いていたら、戻す項目は、今のグループの中の同じ所へ戻す", () => {
+    const items = [item("sect", 0, 0, { kind: "section", title: "グループ", w: 500, h: 400 }), item("in", 24, 52, { section: "it-sect" })];
     const out = apply(items, [{ op: "move", id: "it-in", x: 900, y: 0, section: null }]);
     const moved = apply(out.items, dropOps(out.items, new Map([["it-sect", { x: 5000, y: 10 }]])));
     expect(byId(revertChanges(moved.items, out.changes).items, "in")).toMatchObject({ x: 5024, y: 62, section: "it-sect" });
-    // 区画ごと動かした変更を戻すときは、二重にずらさない。
+    // グループごと動かした変更を戻すときは、二重にずらさない。
     const both = apply(items, dropOps(items, new Map([["it-sect", { x: 300, y: 0 }]])));
     expect(revertChanges(both.items, both.changes).items).toEqual(items);
   });
 
-  it("区画を左上へ広げたあとで戻しても、項目はずれない。区画ごと動かしたあとでも、並べ直しを戻せる", () => {
-    const items = [item("sect", 0, 0, { kind: "section", title: "区画", w: 500, h: 400 }), item("in", 40, 80, { section: "it-sect" })];
+  it("グループを左上へ広げたあとで戻しても、項目はずれない。グループごと動かしたあとでも、並べ直しを戻せる", () => {
+    const items = [item("sect", 0, 0, { kind: "section", title: "グループ", w: 500, h: 400 }), item("in", 40, 80, { section: "it-sect" })];
     const chat = apply(items, [{ op: "move", id: "it-in", x: 60, y: 180 }]);
     const wider = apply(chat.items, [{ op: "move", id: "it-sect", x: -200, y: -80, w: 700, h: 480 }]);
     expect(byId(revertChanges(wider.items, chat.changes).items, "in")).toMatchObject({ x: 40, y: 80, section: "it-sect" });
@@ -214,7 +214,7 @@ describe("Canvas の変更と、戻す", () => {
     expect(applyCanvasOps(many, [{ op: "put", item: item("extra", 0, 0) }])).toMatchObject({ ok: false, reason: "too_many" });
   });
 
-  it("区画を外しても中身は残る。文は、見ていた文と違えば断る", () => {
+  it("グループを外しても中身は残る。文は、見ていた文と違えば断る", () => {
     const items = run(start, { op: "section", title: "候補", ids: ["it-aaaa"] });
     const id = items.find((row) => row.kind === "section")!.id;
     expect(apply(items, [{ op: "remove", ids: [id] }]).items).toMatchObject([{ section: null }, { section: null }]);
@@ -224,9 +224,9 @@ describe("Canvas の変更と、戻す", () => {
 });
 
 describe("手で動かす", () => {
-  const items = [item("sect", 0, 0, { kind: "section", title: "区画", w: 500, h: 400 }), item("in", 40, 80, { section: "it-sect" }), item("out", 900, 0)];
+  const items = [item("sect", 0, 0, { kind: "section", title: "グループ", w: 500, h: 400 }), item("in", 40, 80, { section: "it-sect" }), item("out", 900, 0)];
 
-  it("区画を動かすと中身も動き、項目は離した所の区画に入る", () => {
+  it("グループを動かすと中身も動き、項目は離した所のグループに入る", () => {
     expect(dropOps(items, new Map([["it-sect", { x: 100, y: 10 }]]))).toEqual([{ op: "move", id: "it-sect", x: 100, y: 10 }, { op: "move", id: "it-in", x: 140, y: 90 }]);
     expect(dropOps(items, new Map([["it-out", { x: 200.4, y: 200 }]]))).toEqual([{ op: "move", id: "it-out", x: 200, y: 200, section: "it-sect" }]);
     expect(dropOps(items, new Map([["it-in", { x: 1000, y: 500 }]]))).toEqual([{ op: "move", id: "it-in", x: 1000, y: 500, section: null }]);
@@ -238,8 +238,8 @@ describe("手で動かす", () => {
   });
 });
 
-it("区画の中に入れるか、区画の外のその側に置くかを、side で分ける", () => {
-  const items = [item("sect", 0, 0, { kind: "section", title: "区画", w: 500, h: 400 }), item("in", 24, 52, { section: "it-sect" }), item("other", 0, 900, { kind: "section", title: "ほか", w: 300, h: 200 })];
+it("グループの中に入れるか、グループの外のその側に置くかを、side で分ける", () => {
+  const items = [item("sect", 0, 0, { kind: "section", title: "グループ", w: 500, h: 400 }), item("in", 24, 52, { section: "it-sect" }), item("other", 0, 900, { kind: "section", title: "ほか", w: 300, h: 200 })];
   const note = { kind: "text" as const, ref: "", title: "", text: "付箋" };
   expect(run(items, { op: "add", items: [note], near: "it-sect" }).at(-1)).toMatchObject({ section: "it-sect" });
   expect(run(items, { op: "add", items: [note], near: "it-sect", side: "right" }).at(-1)).toMatchObject({ section: null, x: 524, y: 0 });
@@ -247,8 +247,8 @@ it("区画の中に入れるか、区画の外のその側に置くかを、side
   expect(byId(run(items, { op: "place", ids: ["it-other"], near: "it-sect", side: "right" }), "other")).toMatchObject({ x: 524, y: 0 });
 });
 
-it("区画からはみ出した項目の上には置かず、区画は中身ごと動かす", () => {
-  const items = [item("sect", 0, 0, { kind: "section", title: "区画", w: 300, h: 300 }), item("edge", 250, 100, { section: "it-sect" }), item("far", 900, 0)];
+it("グループからはみ出した項目の上には置かず、グループは中身ごと動かす", () => {
+  const items = [item("sect", 0, 0, { kind: "section", title: "グループ", w: 300, h: 300 }), item("edge", 250, 100, { section: "it-sect" }), item("far", 900, 0)];
   expect(apart(run(items, { op: "add", items: [{ kind: "text", ref: "", title: "", text: "付箋" }], at: { x: 420, y: 150 } }).filter((row) => row.kind !== "section"))).toBe(true);
   const moved = run(items, { op: "place", ids: ["it-sect"], near: "it-far", side: "below" });
   const [sect, edge] = [moved.find((row) => row.id === "it-sect")!, moved.find((row) => row.id === "it-edge")!];
