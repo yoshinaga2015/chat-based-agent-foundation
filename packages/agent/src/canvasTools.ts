@@ -122,7 +122,7 @@ function line(item: CanvasItem, world: AssetWorld, chars: number): Record<string
   };
 }
 
-/** 見えている範囲。一覧で見ているときは、範囲がない。 */
+/** 見えている範囲。盤面がまだ出ていないときは、範囲がない。 */
 const areaOf = (open: CanvasOpen): CanvasRect | null => (open.view && open.view.w > 0 && open.view.h > 0 ? open.view : null);
 
 const overlap = (item: CanvasRect, view: CanvasRect) => item.x < view.x + view.w && view.x < item.x + item.w && item.y < view.y + view.h && view.y < item.y + item.h;
