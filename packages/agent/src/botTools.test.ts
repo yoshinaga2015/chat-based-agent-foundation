@@ -18,6 +18,16 @@ function call(args: Record<string, unknown>, bots: readonly BotBrief[] | undefin
 }
 
 describe("manage_bot", () => {
+  it("何をするかを書き忘れても、名前と目的があれば下書きを作る。id があるか、目的がなければ断る", () => {
+    const made: BotOp[] = [];
+    const push = (op: BotOp) => made.push(op);
+    expect(manageBotTool({ bots: [], now: 0 }, push, { name: "見張り", purpose: "カードを見る" }, () => "bot-new")).toMatchObject({ ok: true, bot: { id: "bot-new" } });
+    expect(made).toMatchObject([{ type: "create", id: "bot-new" }]);
+    expect(manageBotTool({ bots: [], now: 0 }, push, { id: "bot-1", name: "見張り", purpose: "カードを見る" })).toMatchObject({ ok: false });
+    expect(manageBotTool({ bots: [], now: 0 }, push, { name: "見張り" })).toMatchObject({ ok: false });
+    expect(made).toHaveLength(1);
+  });
+
   it("作るのは下書きだけで、書き込みは提案までにする", () => {
     const { result, ops } = call({ op: "create", name: "見張り", purpose: "更新を見る", schedule: { kind: "daily", hour: 8, minute: 0 }, done_when: "" });
     expect(ops).toMatchObject([{ type: "create", id: "bot-new", config: { autonomy: "propose", schedule: { kind: "daily", hour: 8 } } }]);

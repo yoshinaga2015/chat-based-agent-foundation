@@ -122,6 +122,13 @@ export function manageBotDef(): { description: string; parameters: Record<string
   };
 }
 
+/** 何をする頼みか。op を書き忘れるモデルがいるので、名前と目的があって id がなければ、下書きを作る頼みとみなす。下書きは、有効にするまで動かない。 */
+export function botOpOf(args: unknown): unknown {
+  const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+  if (record["op"] !== undefined) return record["op"];
+  return record["id"] === undefined && record["name"] && record["purpose"] ? "create" : undefined;
+}
+
 export function manageBotTool(
   input: { bots?: readonly BotBrief[]; now: number; outside?: boolean },
   push: (op: BotOp) => void,
@@ -131,7 +138,7 @@ export function manageBotTool(
   const bots = input.bots;
   if (!bots) return { ok: false, reason: "unavailable", detail: { constraint: "この対話では Bot を扱えない" } };
   const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-  const op = record["op"];
+  const op = botOpOf(record);
   if (op === "list") {
     return {
       ok: true,
@@ -154,7 +161,7 @@ export function manageBotTool(
     if (!checked.ok) return { ok: false, reason: "invalid_value", detail: { field: checked.field, constraint: checked.constraint } };
     const id = newId();
     push({ type: "create", id, config: checked.config });
-    return { ok: true, accepted: true, ...cardOf(id, checked.config), note: "下書きを作った。まだ動かない。利用者が Bot の画面で試運転し、有効にする" };
+    return { ok: true, accepted: true, ...cardOf(id, checked.config), note: "下書きを作った。まだ動かない。利用者が、返答の下に出るカードの「試運転」で試し、Bot の画面で有効にする" };
   }
   if (op === "ask") {
     const ids = Array.isArray(record["ids"]) ? [...new Set(record["ids"].filter((item): item is string => typeof item === "string"))] : [];

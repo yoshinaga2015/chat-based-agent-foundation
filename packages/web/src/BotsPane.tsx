@@ -21,14 +21,14 @@ import {
   BOT_STATUS_LABEL,
   BOT_TRIGGER_LABEL,
   TASK_STATE_LABEL,
-  hideRecordIds,
+  hideIds,
   nextBotFace,
   type BotOutcome,
   type BotStatus,
   type BotTaskState,
   type DomainChange
 } from "agent";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BotDialog } from "./BotDialog";
 import { RoomPane } from "./RoomPane";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -79,6 +79,8 @@ export function BotsPane(props: {
   selectRequest: { id: string | null; room?: string; nonce: number } | null;
   /** 確認待ちの件数や記録が変わったので、画面の状態を読み直す。 */
   onRefresh: () => void;
+  /** 文の中の id を、題に置き換えるための一覧。 */
+  records: readonly { id: string; title: string }[];
 }) {
   const [view, setView] = useState<BotsView | null>(null);
   const [selected, setSelected] = useState<string | null>(props.selectRequest?.id ?? null);
@@ -106,6 +108,7 @@ export function BotsPane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.selectRequest?.nonce]);
 
+  const names = useMemo(() => new Map([...props.records.map((row): [string, string] => [row.id, row.title]), ...(view?.bots ?? []).map((bot): [string, string] => [bot.id, bot.config.name])]), [props.records, view]);
   const openBot = (id: string | null) => {
     setSelected(id);
     setTalk(null);
@@ -249,6 +252,7 @@ export function BotsPane(props: {
             />
           ) : current ? (
             <BotDetail
+              names={names}
               key={current.id}
               bot={current}
               stopped={view.stopped}
@@ -294,6 +298,8 @@ type Act = (request: Promise<BotsResult>, after?: (view: BotsView) => void) => P
 
 function BotDetail(props: {
   bot: BotView;
+  /** 記録の id と題。Bot が自分のために書いた文の id を、題に置き換えて見せる。保存した文は変えない（次の回の Bot が、id で記録を見分けるため）。 */
+  names: ReadonlyMap<string, string>;
   stopped: boolean;
   capabilities: BotsView["capabilities"];
   reviews: BotReviewView[];
@@ -378,8 +384,8 @@ function BotDetail(props: {
                     <TaskMark state={task.state} />
                     <span className={`min-w-0 break-words ${task.state === "done" || task.state === "dropped" ? "text-kumo-subtle" : ""}`}>
                       <span className="sr-only">{TASK_STATE_LABEL[task.state]} </span>
-                      <span className={task.state === "dropped" ? "line-through" : ""}>{hideRecordIds(task.title)}</span>
-                      {task.note ? <span className="text-kumo-subtle">（{hideRecordIds(task.note)}）</span> : null}
+                      <span className={task.state === "dropped" ? "line-through" : ""}>{hideIds(task.title, props.names)}</span>
+                      {task.note ? <span className="text-kumo-subtle">（{hideIds(task.note, props.names)}）</span> : null}
                     </span>
                   </li>
                 ))}
@@ -391,14 +397,14 @@ function BotDetail(props: {
             <section aria-labelledby="bot-runs" className="flex flex-col gap-3">
               <h3 id="bot-runs" className="m-0 text-sm font-medium">記録</h3>
               <ol className="m-0 flex list-none flex-col gap-4 p-0">
-                {detail.runs.map((run) => <RunRow key={run.id} run={run} />)}
+                {detail.runs.map((run) => <RunRow key={run.id} run={run} names={props.names} />)}
               </ol>
             </section>
           ) : null}
           {detail.state.memo ? (
             <details className="text-sm">
               <summary className="cursor-pointer font-medium">作業メモ</summary>
-              <p className="mt-2 mb-0 whitespace-pre-wrap break-words text-kumo-subtle">{hideRecordIds(detail.state.memo)}</p>
+              <p className="mt-2 mb-0 whitespace-pre-wrap break-words text-kumo-subtle">{hideIds(detail.state.memo, props.names)}</p>
             </details>
           ) : null}
         </>
@@ -446,7 +452,7 @@ function TaskMark(props: { state: BotTaskState }) {
   );
 }
 
-function RunRow(props: { run: BotRunView }) {
+function RunRow(props: { run: BotRunView; names: ReadonlyMap<string, string> }) {
   const { run } = props;
   return (
     <li className="flex flex-col gap-1 text-sm">
@@ -465,7 +471,7 @@ function RunRow(props: { run: BotRunView }) {
       {run.question ? <p className="m-0 break-words">質問: {run.question}</p> : null}
       {run.plan ? (
         <ul aria-label="考えたやること" className="m-0 flex list-none flex-col gap-1 p-0">
-          {run.plan.map((title, index) => <li key={index} className="flex items-start gap-2"><TaskMark state="todo" /><span className="min-w-0 break-words">{hideRecordIds(title)}</span></li>)}
+          {run.plan.map((title, index) => <li key={index} className="flex items-start gap-2"><TaskMark state="todo" /><span className="min-w-0 break-words">{hideIds(title, props.names)}</span></li>)}
         </ul>
       ) : null}
       {run.preview ? (

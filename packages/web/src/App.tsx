@@ -1213,7 +1213,7 @@ export function App() {
         ) : pane === "workspace" && registeredWorkspace() ? null : pane === "artifacts" ? (
           <ArtifactsPane artifacts={view.artifacts ?? []} selectRequest={artifactSelect} onChange={setView} />
         ) : pane === "bots" ? (
-          <BotsPane selectRequest={botSelect} onRefresh={() => void getSession().then(setView).catch(() => undefined)} />
+          <BotsPane selectRequest={botSelect} records={[...view.cards, ...(view.artifacts ?? [])]} onRefresh={() => void getSession().then(setView).catch(() => undefined)} />
         ) : pane === "kanban" ? (
           <KanbanPane cards={view.cards} notice={view.notice} onChange={setView} />
         ) : pane === "documents" ? (

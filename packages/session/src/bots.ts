@@ -325,11 +325,17 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
   const wrote = writes.length + deletes.length - (applied?.failed.length ?? 0);
   // 途中で止まった回は、何か進んでいれば前進とする。何も進んでいなければ、結果は無い。
   let outcome = stopped && notes.outcome === undefined && wrote === 0 && notes.taskChanges === 0 ? null : outcomeOf(notes, wrote);
-  const ids = [...next.desk.board.cards.keys(), ...next.desk.ledger.notes.keys(), ...next.desk.artifacts.map((row) => row.id), ...peers.map((peer) => peer.id), ...writes.map((call) => String(call.args["id"] ?? ""))];
+  const names = new Map([
+    ...writes.map((call): [string, string] => [String(call.args["id"] ?? ""), ""]),
+    ...[...next.desk.board.cards].map(([id, card]): [string, string] => [id, card.title]),
+    ...[...next.desk.ledger.notes].map(([id, note]): [string, string] => [id, note.title]),
+    ...next.desk.artifacts.map((row): [string, string] => [row.id, row.title]),
+    ...peers.map((peer): [string, string] => [peer.id, peer.name])
+  ]);
   /** 答えのツールを呼ばずに文だけで終えたら、その文を答えとみなす。 */
   const said = notes.answer?.text ?? (talk && !stopped && (!notes.ask || brief.askFirst) ? plainAnswer(turn.text) : "");
-  const answer = talk && said ? { kind: notes.answer?.kind ?? ("reply" as const), text: hideIds(linkRecords(said, next.desk.domain), ids) } : null;
-  let summary = hideIds(plainReport(turn.text), ids) || (talk ? "" : "報告を書かずに終わりました。");
+  const answer = talk && said ? { kind: notes.answer?.kind ?? ("reply" as const), text: hideIds(linkRecords(said, next.desk.domain), names) } : null;
+  let summary = hideIds(plainReport(turn.text), names) || (talk ? "" : "報告を書かずに終わりました。");
   if (applied && applied.failed.length > 0) {
     summary = `${summary}\n反映できなかった書き込みがあります: ${applied.failed.map((row) => `${describeCall(world, writes[row.index]!).title}${row.reason ? `（${row.reason}）` : ""}`).join("、")}`;
   }
@@ -350,7 +356,7 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
     end: {
       outcome,
       ...(stopped ? { stopped } : {}),
-      ...(notes.question ? { question: hideIds(notes.question, ids) } : {}),
+      ...(notes.question ? { question: hideIds(notes.question, names) } : {}),
       ...(notes.nextInHours !== undefined ? { nextInHours: notes.nextInHours } : {}),
       ...(notes.memo !== undefined ? { memo: notes.memo } : {}),
       outside,

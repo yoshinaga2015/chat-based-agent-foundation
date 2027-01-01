@@ -1,3 +1,4 @@
+import { botOpOf } from "./botTools";
 import { domainPack } from "./domain";
 /** チャット活動ストリップ用。内部ツール名をドメイン語に落とす。 */
 
@@ -365,7 +366,7 @@ export function describeToolActivity(
       return { kind, label: status === "running" ? words[0]! : status === "ok" ? words[1]! : "Canvas を直せなかった" };
     }
     case "manage_bot": {
-      const op = str(args, "op");
+      const op = botOpOf(args);
       const words = op === "create" ? ["Bot の下書きを作っています", "Bot の下書きを作った"]
         : op === "edit" ? ["Bot の設定を直しています", "Bot の設定を直した"]
           : op === "trial" ? ["Bot の試運転を頼んでいます", "Bot の試運転を頼んだ"]

@@ -271,28 +271,48 @@ export function newRunNotes(): BotRunNotes {
   return { tasks: { tasks: [], taskSeq: 0 }, taskChanges: 0 };
 }
 
+/** 題の分からない記録の呼び名。 */
+const KIND_WORD: Readonly<Record<string, string>> = { card: "カード", note: "ノート", memo: "メモ", art: "Artifact", bot: "Bot" };
+const ID_SHAPE = /(?<![\w-])(?:(?:art|bot)-[0-9a-f]{8}|(?:card|memo|note)-\d[\d-]*)(?![\w-])/g;
+const NAME_CHARS = 40;
+
 /**
- * 持ち主が読む文から、記録の id を外す。指示しても、一覧で見た id をそのまま書くモデルがいる。
- * id だけが入っていた括弧も一緒に消す。
+ * 持ち主が読む文の中の記録の id を、題に置き換える。指示しても、一覧で見た id をそのまま書くモデルがいる。
+ * names は、id と題。題が空なら、id を消すだけにする。題の分からない id は「カード」などの呼び名にする。
+ * 消すだけにすると「の内容を確認する」のように、何の話か分からない文が残る。
  */
-export function hideIds(text: string, ids: Iterable<string>): string {
+export function hideIds(text: string, names: ReadonlyMap<string, string>): string {
+  // 短い id（p1 など）は、ふつうの言葉の一部を変えてしまうので触らない。
+  const known = [...names.keys()].filter((id) => id.length >= 6).sort((left, right) => right.length - left.length);
+  const found: string[] = [];
+  const mark = (id: string) => `\u0000${found.push(id) - 1}\u0001`;
   let next = text;
-  // 短い id（p1 など）は、ふつうの言葉の一部を消してしまうので触らない。
-  for (const id of [...ids].filter((item) => item.length >= 6).sort((left, right) => right.length - left.length)) next = next.replaceAll(id, "\u0000");
-  if (next === text) return text;
+  for (const id of known) if (next.includes(id)) next = next.replace(new RegExp(`(?<![\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "g"), () => mark(id));
+  next = next.replace(ID_SHAPE, mark);
+  if (found.length === 0) return text;
+  const wordOf = (id: string): string => {
+    const title = names.get(id)?.trim();
+    if (title) return `「${[...title].length > NAME_CHARS ? `${[...title].slice(0, NAME_CHARS).join("")}…` : title}」`;
+    return names.has(id) ? "" : KIND_WORD[id.split("-")[0]!] ?? "";
+  };
   return next
     // 記録へのリンクは、id が無いと開けないので、題だけを残す。
-    .replace(/\[([^\]]+)\]\([^)]*\u0000[^)]*\)/g, "$1")
-    .replace(/[（(\[][\s,、\u0000]*\u0000[\s,、\u0000]*[)）\]]/g, "")
-    .replace(/(?:[,、]\s*)?\u0000/g, "")
-    .replace(/^(\s*[-・*]\s*)[:：]\s*/gm, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\u0000\d+\u0001[^)]*\)/g, "$1")
+    // id だけの括弧は、前の言葉の添え書きなので消す。「card-31,32,33」のような略し方も含む。
+    .replace(/[（(\[](?=[^（()）[\]]*\u0000)(?:\u0000\d+\u0001|[\d\s,、・-])*[)）\]]/g, "")
+    // 行の頭の「id: 」は見出しなので消す。題がすぐ横に書いてあれば、id は要らない。
+    .replace(/^(\s*(?:[-・*]\s*)?)\u0000\d+\u0001\s*[:：]\s*/gm, "$1")
+    .replace(/\u0000\d+\u0001\s*(?=「)|(?<=」)\s*\u0000\d+\u0001(?:[ \t]+(?![\w(]))?/g, "")
+    .replace(/[ \t]*\u0000(\d+)\u0001[ \t]*/g, (whole, at: string, from: number, all: string) => {
+      const word = wordOf(found[Number(at)]!);
+      const [before, after] = [all.slice(0, from), all.slice(from + whole.length)];
+      // 「カード card-15」を「カードカード」にしない。
+      if (!word || (!word.startsWith("「") && (before.endsWith(word) || after.startsWith(word)))) return "";
+      return `${/[\w)]$/.test(before) ? " " : ""}${word}${/^[\w(]/.test(after) ? " " : ""}`;
+    })
+    .replace(/(カード|ノート|メモ|Artifact|Bot)(?:\s*[,、]\s*\1)+/g, "$1")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
-}
-
-/** やること一覧など、Bot が自分のために書いた文を見せるとき、記録の id を隠す。保存した文は変えない（次の回の Bot が、id で記録を見分けるため）。 */
-export function hideRecordIds(text: string): string {
-  return hideIds(text, text.match(/\b(?:(?:art|bot)-[0-9a-f]{8}|(?:card|memo|note)-\d[\d-]*)\b/g) ?? []);
 }
 
 /** 報告のツールを呼ばずに終えた回の結果。何か書いたか、やることを直していれば前進とみなす。 */
