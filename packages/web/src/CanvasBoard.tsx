@@ -7,6 +7,7 @@ import {
   Panel,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useReactFlow,
   type Node,
   type NodeChangeset,
@@ -29,7 +30,7 @@ export interface CanvasBoardProps {
   views: ItemViews;
   selected: readonly string[];
   touched: ReadonlyMap<string, number>;
-  /** 続けて押して、いくつも選ぶ。 */
+  /** 指の画面で、押すたびに足したり外したりする。 */
   picking: boolean;
   /** この項目を真ん中に出す。 */
   center: { item: string; nonce: number } | null;
@@ -261,11 +262,13 @@ function Board(props: CanvasBoardProps) {
     flush.current = () => undefined;
   }, [flush]);
 
+  /** Shift を押しながら囲んでいる間、前から選んでいた項目。囲んだ分に足す。 */
+  const keeping = useRef<readonly string[]>([]);
   const onNodesChange = useCallback((changes: NodeChangeset<ItemNode>) => {
     const next = changes.applyTo(nodesNow.current);
     nodesNow.current = next;
     setNodes(next);
-    if (changes.getByType("select").length > 0) onSelect(next.filter((node) => node.selected).map((node) => node.id));
+    if (changes.getByType("select").length > 0) onSelect([...new Set([...keeping.current, ...next.filter((node) => node.selected).map((node) => node.id)])]);
     // 矢印キーでは、動かし終わりの知らせが無い。止まってから保存する。
     const moved = sizingNow.current ? [] : changes.getByType("position").filter((change) => change.position);
     for (const change of moved) loose.current.add(change.id);
@@ -335,7 +338,15 @@ function Board(props: CanvasBoardProps) {
   /** 全体を出すときに、拡大のボタンと、選んだものの操作の分を空ける。13 では、数だけを書くとピクセルになる。 */
   const around = { x: "24px", top: narrow ? "64px" : "24px", bottom: "72px" } as const;
   return (
-    <div ref={box} className="h-full w-full">
+    <div
+      ref={box}
+      className="h-full w-full"
+      onPointerDownCapture={(event) => {
+        const blank = event.target instanceof Element && event.target.classList.contains("react-flow__pane");
+        keeping.current = blank && event.button === 0 && (event.shiftKey || event.metaKey || event.ctrlKey) ? selected : [];
+      }}
+      onPointerUp={() => { keeping.current = []; }}
+    >
       <Actions.Provider value={actions}>
         <ReactFlow<ItemNode>
           nodes={nodes}
@@ -364,8 +375,11 @@ function Board(props: CanvasBoardProps) {
           elementsSelectable={!tapping}
           nodesConnectable={false}
           selectNodesOnDrag={!coarse}
-          selectionOnDrag={!coarse && props.picking}
-          panOnDrag={!coarse && props.picking ? [1, 2] : true}
+          // マウスでは、何もない所のドラッグで囲んで選ぶ。盤面は、スクロール、スペース＋ドラッグ、中か右のボタンで動かす。指では、ドラッグで盤面を動かす。
+          selectionOnDrag={!coarse}
+          selectionMode={SelectionMode.Partial}
+          selectionKeyCode={null}
+          panOnDrag={coarse ? true : [1, 2]}
           panOnScroll
           zoomOnDoubleClick={false}
           multiSelectionKeyCode={["Shift", "Meta", "Control"]}

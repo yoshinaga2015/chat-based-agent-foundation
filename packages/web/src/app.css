@@ -143,6 +143,11 @@ body {
   }
 }
 
+/* 囲んで選んだあとに React Flow が重ねる枠。下の項目を押せるようにする（Shift＋クリックで1つ外す、など）。まとめて動かすのは、選んだ項目のどれかをドラッグする。 */
+.fudo-canvas .react-flow__nodesselection-rect {
+  pointer-events: none !important;
+}
+
 /* ボタンの塗りと、面・影・粒子の質感は matte.css。 */
 
 /*

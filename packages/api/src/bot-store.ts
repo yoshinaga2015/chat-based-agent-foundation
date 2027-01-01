@@ -155,7 +155,7 @@ export interface BotOverview {
 export async function readBotOverview(db: D1Database, userId: string): Promise<BotOverview> {
   await ensureBotSchema(db);
   const [bots, reviews, settings, rules, rooms] = (await db.batch([
-    db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? ORDER BY created_at`).bind(userId),
+    db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? ORDER BY created_at, rowid`).bind(userId),
     db.prepare(`SELECT ${REVIEW_COLUMNS} FROM bot_reviews WHERE user_id = ? AND ${OPEN} ORDER BY created_at`).bind(userId, applyingBefore(Date.now())),
     db.prepare("SELECT stopped FROM bot_settings WHERE user_id = ?").bind(userId),
     db.prepare("SELECT ask_first FROM bot_rules WHERE user_id = ?").bind(userId),
@@ -208,7 +208,7 @@ export async function readBotMarks(db: D1Database, userId: string): Promise<BotM
   const [reviews, rules, bots, settings] = (await db.batch([
     db.prepare(`SELECT bot_id, COUNT(*) AS n FROM bot_reviews WHERE user_id = ? AND ${OPEN} GROUP BY bot_id`).bind(userId, applyingBefore(Date.now())),
     db.prepare("SELECT ask_first FROM bot_rules WHERE user_id = ?").bind(userId),
-    db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? ORDER BY created_at`).bind(userId),
+    db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE user_id = ? ORDER BY created_at, rowid`).bind(userId),
     db.prepare("SELECT stopped FROM bot_settings WHERE user_id = ?").bind(userId)
   ])) as [D1Result<{ bot_id: string; n: number }>, D1Result<{ ask_first: number }>, D1Result<RawBot>, D1Result<{ stopped: number }>];
   const waiting = new Map(reviews.results.map((row) => [row.bot_id, row.n]));

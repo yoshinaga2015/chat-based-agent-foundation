@@ -21,7 +21,7 @@ import { CANVAS_KIND_LABEL, SECTION_UNTITLED, freshName, planCanvasEdit, textIte
 import { useAiTouched } from "ai-glow";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { canvasCalls, itemTitle, useCanvasWide, useOpenCanvas, type CanvasFocus, type RunResult } from "./canvas";
+import { canvasCalls, itemTitle, useCanvasWide, useMedia, useOpenCanvas, type CanvasFocus, type RunResult } from "./canvas";
 import { AssetDialog, MoveDialog } from "./CanvasDialogs";
 import { NameField, type CanvasWriting } from "./CanvasEditors";
 import { CanvasItemPanel, opensAtSource, sourceOf } from "./CanvasItemPanel";
@@ -76,7 +76,9 @@ export function CanvasPane(props: {
   const [list, setList] = useState<CanvasBrief[] | null>(null);
   const [id, setId] = useState<string | null>(props.request?.id ?? null);
   const [listError, setListError] = useState("");
+  /** 指の画面で、続けて押した項目を選び足している。マウスでは、ドラッグと Shift＋クリックで選べるので使わない。 */
   const [picking, setPicking] = useState(false);
+  const coarse = useMedia("(pointer: coarse)");
   const [ask, setAsk] = useState<Ask | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [center, setCenter] = useState<{ item: string; nonce: number } | null>(props.request?.item ? { item: props.request.item, nonce: props.request.nonce } : null);
@@ -136,6 +138,10 @@ export function CanvasPane(props: {
     props.onRequestDone();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.request?.nonce]);
+
+  useEffect(() => {
+    if (selected.length === 0) setPicking(false);
+  }, [selected.length]);
 
   // 選んだものは App が持つ。スマホでチャットへ移っても、発話に添えたままにする。
   const select = useCallback((ids: string[]) => {
@@ -403,8 +409,7 @@ export function CanvasPane(props: {
           </DropdownMenu>
           <Button size="sm" shape="square" variant="ghost" type="button" aria-label={undoLabel} title={undoLabel} disabled={!canvas?.undo} onClick={undo}><ArrowCounterClockwiseIcon size={16} aria-hidden /></Button>
           <Button size="sm" shape="square" variant="ghost" type="button" aria-label="やり直す" title="やり直す" disabled={!canvas?.redo} onClick={redo}><ArrowClockwiseIcon size={16} aria-hidden /></Button>
-          <Button size="sm" shape="square" variant={picking ? "secondary" : "ghost"} type="button" aria-label="いくつも選ぶ" title="いくつも選ぶ" aria-pressed={picking} onClick={() => setPicking(!picking)}><SelectionAllIcon size={16} aria-hidden /></Button>
-          {wide ? <Button size="sm" shape="square" variant={props.chatOpen ? "secondary" : "ghost"} type="button" aria-label="チャットを並べる" title="チャットを並べる" aria-pressed={props.chatOpen} onClick={() => props.onChatOpen(!props.chatOpen)}><ChatIcon size={16} aria-hidden /></Button> : null}
+          {wide ? <Button size="sm" shape="square" variant={props.chatOpen ? "secondary" : "ghost"} type="button" aria-label="チャットを表示" title="チャットを表示" aria-pressed={props.chatOpen} onClick={() => props.onChatOpen(!props.chatOpen)}><ChatIcon size={16} aria-hidden /></Button> : null}
         </div>
         {error && canvas ? (
           <div className="p-3">
@@ -467,6 +472,7 @@ export function CanvasPane(props: {
               onArrange={(how) => void edit({ op: "arrange", ids: selected, how })}
               onSection={() => place("section", selected)}
               onMove={() => setAsk("move")}
+              onPickMore={coarse && !picking ? () => setPicking(true) : undefined}
               onRemove={() => remove(selected)}
               onClear={() => select([])}
             />
@@ -512,6 +518,8 @@ function SelectionBar(props: {
   onArrange: (how: CanvasArrange) => void;
   onSection: () => void;
   onMove: () => void;
+  /** 続けてほかの項目も選ぶ。指の画面だけ。 */
+  onPickMore?: () => void;
   onRemove: () => void;
   onClear: () => void;
 }) {
@@ -530,6 +538,7 @@ function SelectionBar(props: {
         <DropdownMenu.Content>
           {canArrange ? ARRANGES.map((row) => <DropdownMenu.Item key={row.how} icon={row.how === "grid" ? GridFourIcon : undefined} onClick={() => props.onArrange(row.how)}>{row.label}</DropdownMenu.Item>) : null}
           {chosen.some((item) => item.kind === "section") ? null : <DropdownMenu.Item icon={FrameCornersIcon} onClick={props.onSection}>グループにまとめる</DropdownMenu.Item>}
+          {props.onPickMore ? <DropdownMenu.Item icon={SelectionAllIcon} onClick={props.onPickMore}>続けて選ぶ</DropdownMenu.Item> : null}
           <DropdownMenu.Item onClick={props.onMove}>場所を選んで動かす</DropdownMenu.Item>
           <DropdownMenu.Item icon={TrashIcon} onClick={props.onRemove}>Canvas から外す</DropdownMenu.Item>
         </DropdownMenu.Content>
