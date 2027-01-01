@@ -1,7 +1,7 @@
 /**
- * Bot との会話（部屋）。持ち主が何体かに一度に話しかける、Bot がほかの Bot に頼む、のどちらもここを通る。
+ * Bot とのやり取り（部屋）。持ち主がチャットで @ を付けて何体かに聞く、Bot がほかの Bot に頼む、のどちらもここを通る。
  * 誰に届けるか、いつ終えるか、いつまとめるかは、ここの決まりだけで決まる。モデルが書くのは、頼む文と答えの文だけ。
- * 部屋は顔ぶれで1つに決まる。同じ顔ぶれなら、前のやり取りの続きになる。
+ * チャットから聞いた部屋は、会話ごとに1つ。Bot 同士の部屋は顔ぶれで1つに決まり、前のやり取りの続きになる。
  */
 import type { BotFace } from "./botFace";
 import type { ChatComplete } from "./chat";
@@ -87,10 +87,12 @@ export interface RoomTurn {
   end: RoomEnd;
   asks: RoomAsk[];
   yen: number;
-  /** 進行役のまとめ。宛先のない言葉には、進行役の答え。 */
+  /** 進行役のまとめ。 */
   summary: string | null;
   /** 初めに頼む全員に添える資料。話が終わったら消す。 */
   note?: string;
+  /** 聞いたチャットの会話。終わったら答えをその会話へ書き、済んだら消す。 */
+  thread?: string;
 }
 
 export interface RoomState {
@@ -132,6 +134,12 @@ export function roomIdOf(members: readonly string[]): string {
   return `room-${[...new Set(members)].map((id) => id.replace(/^bot-/, "")).sort().join(".")}`;
 }
 
+const THREAD_ROOM = "room-in-";
+/** チャットの会話から聞いたときの部屋。 */
+export const threadRoomId = (thread: string): string => `${THREAD_ROOM}${thread}`;
+/** チャットの会話の部屋か。やり取りはその会話に出るので、Bot の画面の一覧には出さない。 */
+export const isThreadRoom = (id: string): boolean => id.startsWith(THREAD_ROOM);
+
 function clip(text: string, max: number): string {
   const chars = [...text.trim()];
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : chars.join("");
@@ -160,7 +168,6 @@ export interface RoomSay {
   /** 同じ話が二度届いたときに、二度始めないための名前。 */
   key?: string;
   from: RoomFrom;
-  /** 空なら、進行役がこれまでのやり取りから答える。 */
   to: readonly string[];
   text: string;
   /** Bot ごとに違う文で頼むとき、その文。無ければ text が届く。 */
@@ -170,6 +177,8 @@ export interface RoomSay {
   outside?: boolean;
   round?: number;
   urls?: readonly string[];
+  /** 聞いたチャットの会話。 */
+  thread?: string;
 }
 
 export function openTurn(state: RoomState, say: RoomSay, now: number): RoomState {
@@ -181,8 +190,9 @@ export function openTurn(state: RoomState, say: RoomSay, now: number): RoomState
   const asks = [...new Set(say.to)].slice(0, ROOM_BOTS_MAX).map((bot, index): RoomAsk => ({ id: `${id}.${index + 1}`, bot, by: null, hop: 1, text: clip(say.texts?.[bot] ?? text, ROOM_TEXT_MAX), outside, state: "queued", asked: false, answer: null }));
   const turn: RoomTurn = {
     id, at: now, from: say.from, text, outside, round: say.round ?? 0, urls: [...(say.urls ?? [])], deadline: now + ROOM_TURN_MS,
-    state: asks.length > 0 ? "open" : "closing", end: "done", asks, yen: 0, summary: null,
-    ...(say.note ? { note: clip(say.note, ROOM_NOTE_MAX) } : {})
+    state: "open", end: "done", asks, yen: 0, summary: null,
+    ...(say.note ? { note: clip(say.note, ROOM_NOTE_MAX) } : {}),
+    ...(say.thread ? { thread: say.thread } : {})
   };
   return { ...state, seq, turns: [...state.turns, turn].slice(-ROOM_TURNS_KEEP) };
 }
@@ -296,11 +306,11 @@ export function expireTurns(state: RoomState, now: number): { state: RoomState; 
   return { state: next, cancel };
 }
 
-/** 持ち主が止めた。まとめもしない。Bot から始めた話は、止めたことをその Bot に返してから終える（closing のまま残す）。 */
-export function stopTurns(state: RoomState, now: number): { state: RoomState; cancel: RoomCancel[] } {
+/** 持ち主が止めた。only を書けば、その話だけ。まとめもしない。Bot から始めた話は、止めたことをその Bot に返してから終える（closing のまま残す）。 */
+export function stopTurns(state: RoomState, now: number, only?: string): { state: RoomState; cancel: RoomCancel[] } {
   let next = state;
   const cancel: RoomCancel[] = [];
-  for (const turn of state.turns.filter((item) => item.state !== "closed")) {
+  for (const turn of state.turns.filter((item) => item.state !== "closed" && (!only || item.id === only))) {
     const out = cut(next, turn.id, "stopped", "止めました。", now);
     next = changeTurn(out.state, turn.id, (row) => ({ ...row, state: row.from.kind === "bot" ? "closing" : "closed", end: "stopped" }));
     cancel.push(...out.cancel);
@@ -343,8 +353,48 @@ export function closeTurn(state: RoomState, turnId: string, note: { summary: str
   });
 }
 
+/** 終わったが、答えをまだチャットの会話へ書いていない話。 */
+export const untoldTurns = (state: RoomState): RoomTurn[] => state.turns.filter((turn) => turn.state === "closed" && turn.thread !== undefined);
+
+/** チャットの会話へ書き終えた。 */
+export function markTold(state: RoomState, turnId: string): RoomState {
+  return changeTurn(state, turnId, ({ thread: _thread, ...turn }) => turn);
+}
+
+/** 画面に出す1つの話。届け方の印は出さない。 */
+export interface RoomAskView {
+  id: string;
+  bot: string;
+  by: string | null;
+  text: string;
+  state: RoomAsk["state"];
+  answer: { kind: RoomAnswerKind; text: string; sources: string[] } | null;
+}
+
+export interface RoomTurnView {
+  id: string;
+  at: number;
+  from: RoomFrom;
+  text: string;
+  open: boolean;
+  /** 答えがそろい、まとめているところ。 */
+  closing: boolean;
+  end: RoomEnd;
+  summary: string | null;
+  yen: number;
+  asks: RoomAskView[];
+}
+
+export function roomTurnView({ id, at, from, text, state, end, asks, summary, yen }: RoomTurn): RoomTurnView {
+  return {
+    id, at, from, text, open: state !== "closed", closing: state === "closing", end, summary, yen,
+    asks: asks.map((ask) => ({ id: ask.id, bot: ask.bot, by: ask.by, text: ask.text, state: ask.state, answer: ask.answer ? { kind: ask.answer.kind, text: ask.answer.text, sources: ask.answer.sources } : null }))
+  };
+}
+
 /** 次に見る時刻。届けるものか、終えるものがあればすぐ。 */
 export function roomWakeAt(state: RoomState, now: number): number | null {
+  if (untoldTurns(state).length > 0) return now;
   const live = state.turns.filter((turn) => turn.state !== "closed");
   if (live.length === 0) return null;
   if (live.some((turn) => turn.state === "closing" || turn.asks.some((ask) => ask.state === "queued"))) return now;
@@ -440,10 +490,10 @@ export function turnReplies(state: RoomState, turn: RoomTurn): { text: string; o
   };
 }
 
-/** 進行役がまとめるか。答えが2つ以上あるときと、宛先のない言葉に答えるときだけ。 */
+/** 進行役がまとめるか。答えが2つ以上あるときだけ。 */
 export function needsNote(turn: RoomTurn): boolean {
   if (turn.from.kind === "bot" || turn.end === "stopped") return false;
-  return turn.asks.length === 0 || turn.asks.filter((ask) => ask.by === null && ask.answer?.kind === "reply").length >= 2;
+  return turn.asks.filter((ask) => ask.by === null && ask.answer?.kind === "reply").length >= 2;
 }
 
 const NOTE_SYSTEM = [
@@ -453,16 +503,12 @@ const NOTE_SYSTEM = [
 ].join("");
 
 export function roomNoteMessages(state: RoomState, turn: RoomTurn): { role: "system" | "user"; content: string }[] {
-  const before = beforeLines(state, turn, null).lines;
-  const past = before.length > 0 ? `# 前のやり取り\n${before.join("\n")}` : "# 前のやり取り\nまだ無い";
   const asks = turn.asks.filter((ask) => ask.by === null);
-  const body = asks.length === 0
-    ? [past, `# 持ち主の言葉\n${turn.text}`, "前のやり取りをもとに、3行までで答える。やり取りに答えがなければ、どの Bot に聞けばよいかを書く。"]
-    : [
-        `# 持ち主の言葉\n${turn.text}`,
-        `# それぞれの答え\n${asks.map((ask) => `Bot「${personName(state, ask.bot)}」${ANSWER_LABEL[ask.answer?.kind ?? "absent"]}: ${ask.answer?.text ?? ""}`).join("\n\n")}`,
-        "まとめを5行までで書く。初めに、持ち主の言葉への答えを1文で書く。続けて、答えが一致している点と、違っている点を、どの Bot の答えかが分かるように書く。違いがなければ、違いの行は書かない。答えなかった Bot がいれば、最後に1行で書く。"
-      ];
+  const body = [
+    `# 持ち主の言葉\n${turn.text}`,
+    `# それぞれの答え\n${asks.map((ask) => `Bot「${personName(state, ask.bot)}」${ANSWER_LABEL[ask.answer?.kind ?? "absent"]}: ${ask.answer?.text ?? ""}`).join("\n\n")}`,
+    "まとめを5行までで書く。初めに、持ち主の言葉への答えを1文で書く。続けて、答えが一致している点と、違っている点を、どの Bot の答えかが分かるように書く。違いがなければ、違いの行は書かない。答えなかった Bot がいれば、最後に1行で書く。"
+  ];
   return [{ role: "system", content: NOTE_SYSTEM }, { role: "user", content: body.join("\n\n") }];
 }
 

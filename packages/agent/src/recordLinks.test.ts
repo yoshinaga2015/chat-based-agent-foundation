@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { installDomainPack, resetDomainPack, type DomainPack } from "./domain";
 import { emptyLedger } from "./ledger";
-import { groundRecordLinks, RECORD_LINK_PROMPT, workspaceHref, nameRecordLinks, plainRecordLinks } from "./recordLinks";
+import { groundRecordLinks, RECORD_LINK_PROMPT, workspaceHref, nameRecordIds, nameRecordLinks, plainRecordLinks } from "./recordLinks";
 import { systemPrompt } from "./toolDefs";
 import { runLiveTurn } from "./turn";
 
@@ -77,6 +77,13 @@ describe("名前の代わりに id を書いた記録のリンク", () => {
     expect(nameRecordLinks("まず[p8](record:item/p8)を見る", titleOf)).toBe("まず[北の部屋](record:item/p8)を見る");
     expect(nameRecordLinks("[p9](record:item/p9)を見る", titleOf)).toBe("を見る");
     expect(nameRecordLinks("[北](record:item/p8)を見る", titleOf)).toBe("[北](record:item/p8)を見る");
+  });
+
+  it("リンクにせずに書いた id も題にする。記録にない語と、行き先の中は触らない", () => {
+    const find = (id: string) => titleOf("item", id);
+    expect(nameRecordIds("[p8] の調査です。次は p8 と p9", find)).toBe("「北の部屋」の調査です。次は 「北の部屋」と p9");
+    expect(nameRecordIds("北の部屋（p8）と北の部屋p8の費用", find)).toBe("北の部屋と北の部屋の費用");
+    expect(nameRecordIds("[北](record:item/p8) https://a.example/p8 step8 [p8](#workspace=item%3Ap8)", find)).toBe("[北](record:item/p8) https://a.example/p8 step8 [p8](#workspace=item%3Ap8)");
   });
 
   it("リンクを開けない所では、名前だけにする", () => {

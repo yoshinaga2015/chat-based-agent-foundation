@@ -16,7 +16,7 @@ import {
   type CanvasRect,
   type SessionOp
 } from "agent";
-import type { Session } from "session";
+import type { LineRef, Session } from "session";
 import type { CanvasReply, CanvasRequest, CanvasState } from "./canvas-store";
 import { STUB_USER_ID } from "./constants";
 import { listDocuments } from "./documents";
@@ -233,11 +233,12 @@ export function withCanvasOutcome(session: Session, threadId: string | null, out
 const SHOWN_NAMES = 5;
 
 /** Bot に聞くとき、選んだ項目を言葉で添える。shown は画面に残る文、told は Bot に届く資料。 */
-export async function aboutItems(env: Env, raw: unknown): Promise<{ shown: string; told: string } | null> {
+export async function aboutItems(env: Env, raw: unknown): Promise<{ shown: string; told: string; refs: LineRef[] } | null> {
   const about = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const { canvas } = about;
   const wanted = strings(about["items"]).slice(0, SELECTED_MAX);
-  if (typeof about["canvas"] !== "string" || wanted.length === 0) return null;
-  const reply = await canvasCall(env, { do: "read", id: about["canvas"], full: true });
+  if (typeof canvas !== "string" || wanted.length === 0) return null;
+  const reply = await canvasCall(env, { do: "read", id: canvas, full: true });
   const items = reply.ok ? reply.canvas?.items.filter((item) => wanted.includes(item.id)) ?? [] : [];
   if (items.length === 0) return null;
   const world = worldOf(await loadFullSession(env), items.some((item) => item.kind === "document") ? await documentsOf(env) : []);
@@ -252,9 +253,10 @@ export async function aboutItems(env: Env, raw: unknown): Promise<{ shown: strin
       : item.kind === "text" ? `付箋: ${cut(item.text, each)}`
         : item.kind === "snapshot" ? `「${name}」: ${cut(item.text, each)}`
           : `「${name}」（${item.kind === "record" ? item.ref : `${item.kind} の ${item.ref}`}）`;
-    return { name, told };
+    return { name, told, ref: { canvas, item: item.id, kind: item.kind, ref: item.ref, title: name } };
   });
   return {
+    refs: rows.map((row) => row.ref),
     shown: `${rows.slice(0, SHOWN_NAMES).map((row) => `「${row.name}」`).join("")}${rows.length > SHOWN_NAMES ? `ほか${rows.length - SHOWN_NAMES}件` : ""}`,
     told: `選んだもの（${rows.length}件。種類と id のあるものは read_records で読める）:\n${rows.map((row) => `- ${row.told}`).join("\n")}`
   };

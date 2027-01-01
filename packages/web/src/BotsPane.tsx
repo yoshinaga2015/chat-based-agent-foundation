@@ -3,7 +3,6 @@ import { LoadFailure } from "./ui/ErrorBoundary";
 import { Badge, Banner, Button, Checkbox, DropdownMenu, Empty, InputArea, Loader, Text } from "@cloudflare/kumo";
 import {
   ArrowLeftIcon,
-  ChatsCircleIcon,
   CheckCircleIcon,
   CircleDashedIcon,
   CircleIcon,
@@ -86,8 +85,8 @@ export function BotsPane(props: {
 }) {
   const [view, setView] = useState<BotsView | null>(null);
   const [selected, setSelected] = useState<string | null>(props.selectRequest?.id ?? null);
-  /** 開いている会話。room が null なら、これから始める。 */
-  const [talk, setTalk] = useState<{ room: string | null; startWith: string[] } | null>(props.selectRequest?.room ? { room: props.selectRequest.room, startWith: [] } : null);
+  /** 開いている、Bot 同士の会話。 */
+  const [talk, setTalk] = useState<string | null>(props.selectRequest?.room ?? null);
   const [detail, setDetail] = useState<{ id: string; body: BotDetailView } | null>(null);
   const [editing, setEditing] = useState<"new" | "current" | null>(null);
   const [error, setError] = useState("");
@@ -106,7 +105,7 @@ export function BotsPane(props: {
   useEffect(() => {
     if (!props.selectRequest) return;
     setSelected(props.selectRequest.id);
-    setTalk(props.selectRequest.room ? { room: props.selectRequest.room, startWith: [] } : null);
+    setTalk(props.selectRequest.room ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.selectRequest?.nonce]);
 
@@ -115,9 +114,9 @@ export function BotsPane(props: {
     setSelected(id);
     setTalk(null);
   };
-  const openTalk = (room: string | null, startWith: string[] = []) => {
+  const openTalk = (room: string) => {
     setSelected(null);
-    setTalk({ room, startWith });
+    setTalk(room);
   };
   const current = view?.bots.find((bot) => bot.id === selected) ?? null;
   // 一覧の要約が変わったか、ここで何か操作したら、開いている Bot の中身も読み直す。
@@ -177,12 +176,6 @@ export function BotsPane(props: {
           </Button>
         ) : null}
         <span className="basis-full sm:hidden" aria-hidden />
-        {view.bots.some((bot) => bot.status === "active") && !view.stopped ? (
-          <Button size="sm" variant="secondary" type="button" onClick={() => openTalk(null)}>
-            <ChatsCircleIcon size={14} aria-hidden />
-            話しかける
-          </Button>
-        ) : null}
         <Button size="sm" variant="primary" type="button" onClick={() => setEditing("new")}>
           <PlusIcon size={14} aria-hidden />
           Bot を作る
@@ -219,14 +212,14 @@ export function BotsPane(props: {
           </ul>
           {view.rooms.length > 0 ? (
             <section aria-labelledby="bot-rooms" className="flex min-w-0 flex-col gap-1">
-              <h2 id="bot-rooms" className="m-0 px-2 pb-1 text-sm font-medium text-kumo-subtle">会話</h2>
+              <h2 id="bot-rooms" className="m-0 px-2 pb-1 text-sm font-medium text-kumo-subtle">Bot 同士の会話</h2>
               <ul className="m-0 flex list-none flex-col gap-1 p-0">
                 {view.rooms.map((room) => (
                   <li key={room.id}>
                     <button
                       type="button"
-                      aria-current={talk?.room === room.id ? "true" : undefined}
-                      className={`flex w-full items-center gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:ring-kumo-brand ${talk?.room === room.id ? "bg-kumo-tint" : "bg-transparent"}`}
+                      aria-current={talk === room.id ? "true" : undefined}
+                      className={`flex w-full items-center gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:ring-kumo-brand ${talk === room.id ? "bg-kumo-tint" : "bg-transparent"}`}
                       onClick={() => openTalk(room.id)}
                     >
                       <Faces people={room.members} size={22} />
@@ -243,13 +236,10 @@ export function BotsPane(props: {
           </div>
           {talk ? (
             <RoomPane
-              key={talk.room ?? "new"}
-              roomId={talk.room}
-              startWith={talk.startWith}
-              bots={view.bots}
-              stamp={JSON.stringify(view.rooms.find((room) => room.id === talk.room) ?? null)}
+              key={talk}
+              roomId={talk}
+              stamp={JSON.stringify(view.rooms.find((room) => room.id === talk) ?? null)}
               act={act}
-              onOpened={(room) => openTalk(room)}
               onBack={() => openBot(null)}
             />
           ) : current ? (
@@ -263,7 +253,6 @@ export function BotsPane(props: {
               detail={detail?.id === current.id ? detail.body : null}
               act={act}
               onBack={() => openBot(null)}
-              onTalk={() => openTalk(null, [current.id])}
               onEdit={() => setEditing("current")}
             />
           ) : view.reviews.length > 0 ? (
@@ -310,7 +299,6 @@ function BotDetail(props: {
   detail: BotDetailView | null;
   act: Act;
   onBack: () => void;
-  onTalk: () => void;
   onEdit: () => void;
 }) {
   const { bot, detail, act } = props;
@@ -331,10 +319,6 @@ function BotDetail(props: {
         <span className="flex-1" />
         {bot.status === "active" ? (
           <>
-            <Button size="sm" variant="secondary" type="button" disabled={props.stopped} onClick={props.onTalk}>
-              <ChatsCircleIcon size={14} aria-hidden />
-              話しかける
-            </Button>
             <Button size="sm" variant="secondary" type="button" disabled={running || props.stopped} onClick={() => void act(botActions.run(bot.id))}>
               {running ? "実行中" : "今すぐ動かす"}
             </Button>

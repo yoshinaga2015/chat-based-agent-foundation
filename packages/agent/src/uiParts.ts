@@ -1,7 +1,7 @@
 /** Generative UI: ツール結果 → チャットに載せる UiPart（決定的マッパ）。 */
 
 import { readBotFace, type BotFace } from "./botFace";
-import type { RoomPerson } from "./botRoom";
+import type { RoomPerson, RoomTurnView } from "./botRoom";
 import { domainPack } from "./domain";
 import {
   mediaFromUnknown,
@@ -370,11 +370,15 @@ type UiPartBody =
       face: BotFace;
     }
   | {
-      /** Bot に聞いた会話を開く入口。 */
+      /** チャットで Bot に聞いたこと。答えは、届くたびに部屋から読み、終わったら done に残す。 */
       kind: "bot_room";
+      /** 部屋の id。 */
       id: string;
       text: string;
       people: RoomPerson[];
+      /** 部屋の中の、この話の id。前の版が残したものには無い。 */
+      turn?: string;
+      done?: RoomTurnView;
     }
   | {
       /** 返答で変えた Canvas を開く入口。batch は、まとめて戻すときの名前。 */
@@ -787,7 +791,7 @@ function roomPeople(raw: unknown): RoomPerson[] {
 /** 1ツール結果 → 0個以上の UiPart（上限前）。 */
 function mapBotCard(result: unknown): UiPart[] {
   const room = isRecord(result) && isRecord(result.room) ? result.room : null;
-  if (room && typeof room.id === "string" && typeof room.text === "string") return [{ kind: "bot_room", id: room.id, text: room.text, people: roomPeople(room.people) }];
+  if (room && typeof room.id === "string" && typeof room.text === "string") return [{ kind: "bot_room", id: room.id, text: room.text, people: roomPeople(room.people), ...(typeof room.turn === "string" ? { turn: room.turn } : {}) }];
   const bot = isRecord(result) && isRecord(result.bot) ? result.bot : null;
   if (!bot || typeof bot.id !== "string" || typeof bot.name !== "string" || typeof bot.purpose !== "string") return [];
   return [{ kind: "bot_card", id: bot.id, name: bot.name, purpose: bot.purpose, face: readBotFace(bot.face, bot.id) }];
@@ -1240,7 +1244,7 @@ export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   for (const part of parts) if (part.kind === "bot_card") bots.set(part.id, part);
   out.push(...bots.values());
   const rooms = new Map<string, Extract<UiPart, { kind: "bot_room" }>>();
-  for (const part of parts) if (part.kind === "bot_room") rooms.set(part.id, part);
+  for (const part of parts) if (part.kind === "bot_room") rooms.set(part.turn ?? part.id, part);
   out.push(...rooms.values());
   const canvases = new Map<string, Extract<UiPart, { kind: "canvas_card" }>>();
   for (const part of parts) if (part.kind === "canvas_card") canvases.set(part.id, part);

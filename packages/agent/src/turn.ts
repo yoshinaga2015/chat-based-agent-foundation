@@ -1,5 +1,5 @@
 // 1ターン。書き込みは末尾まで保留し、割り込みは捨て、時間切れは検証済みだけ確定する。
-import { groundCanvasLinks, groundRecordLinks, nameRecordLinks, plainRecordLinks, recordTitles } from "./recordLinks";
+import { anyRecordTitle, groundCanvasLinks, groundRecordLinks, nameRecordIds, nameRecordLinks, plainRecordLinks, recordTitles } from "./recordLinks";
 import { domainPack, type DomainCommitContext, type DomainReadPage, type DomainRecordOp } from "./domain";
 import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from "./vault";
 import { numberTokens } from "./grounding";
@@ -1129,7 +1129,7 @@ export function withUnbackedSaveNote(text: string, draft: Pick<Draft, "okTools" 
 export function linkRecords(text: string, state: unknown): string {
   const records = domainPack().records;
   const link = records?.link;
-  const grounded = groundRecordLinks(nameRecordLinks(text, recordTitles(state)), link ? (kind, id) => (records.kinds.includes(kind) ? link(state, kind, id) : null) : undefined);
+  const grounded = groundRecordLinks(nameRecordIds(nameRecordLinks(text, recordTitles(state)), anyRecordTitle(state)), link ? (kind, id) => (records.kinds.includes(kind) ? link(state, kind, id) : null) : undefined);
   if (grounded.removed > 0) console.warn("record links removed", { count: grounded.removed });
   return grounded.text;
 }

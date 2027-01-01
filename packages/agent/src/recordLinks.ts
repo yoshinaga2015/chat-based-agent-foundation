@@ -53,12 +53,37 @@ export const recordTitles = (state: unknown) => (kind: string, id: string): stri
 export function nameRecordLinks(text: string, titleOf: (kind: string, id: string) => string | null): string {
   return text.replace(RECORD_LINK, (match, label: string, kind: string, id: string, at: number) => {
     if (label.trim() !== id) return match;
-    // ひらがなは助詞のことが多いので、名前の終わりとはみなさない。
-    if (/[\p{Script=Han}\p{Script=Katakana}ー」）)A-Za-z0-9]$/u.test(text.slice(0, at))) return "";
+    if (afterName(text, at)) return "";
     const title = titleOf(kind, id);
     return title ? `[${title}](record:${kind}/${id})` : "";
   });
 }
+
+/** 名前のすぐ後ろか。ひらがなは助詞のことが多いので、名前の終わりとはみなさない。 */
+const afterName = (text: string, at: number): boolean => /[\p{Script=Han}\p{Script=Katakana}ー」）)A-Za-z0-9]$/u.test(text.slice(0, at));
+
+/** p8 のような形の語。リンクの行き先や、英数字の続きの中は見ない。 */
+const SHORT_ID = /(?<![A-Za-z0-9_/:.#%=-])(?:\[([a-z]{1,8}\d{1,6})\](?!\()|[（(]([a-z]{1,8}\d{1,6})[)）]|([a-z]{1,8}\d{1,6})(?![A-Za-z0-9_/.\]-]))/g;
+
+/** リンクにせずに書いた記録の id（[p8] や p8）を、題にする。記録にない語は、id ではないので触らない。 */
+export function nameRecordIds(text: string, findTitle: (id: string) => string | null): string {
+  const named = text.replace(SHORT_ID, (match, square: string | undefined, round: string | undefined, bare: string | undefined, at: number) => {
+    const title = findTitle((square ?? round ?? bare)!);
+    if (!title) return match;
+    return round || afterName(text, at) ? "" : `「${title}」`;
+  });
+  return named === text ? text : named.replace(/」 (?=\p{Script=Hiragana})/gu, "」");
+}
+
+/** 種類の分からない id から、記録の題を引く。 */
+export const anyRecordTitle = (state: unknown) => (id: string): string | null => {
+  const titleOf = recordTitles(state);
+  for (const kind of domainPack().records?.kinds ?? []) {
+    const title = titleOf(kind, id);
+    if (title) return title;
+  }
+  return null;
+};
 
 /** リンクを開けない所（カードなど）に書く文。記録のリンクを、名前だけにする。 */
 export function plainRecordLinks(text: string, titleOf: (kind: string, id: string) => string | null): string {

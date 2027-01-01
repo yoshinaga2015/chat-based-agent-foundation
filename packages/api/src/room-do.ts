@@ -8,17 +8,20 @@ import {
   expireTurns,
   isWaiting,
   markSent,
+  markTold,
   meetPeople,
   needsNote,
   nestAsks,
   openTurn,
   roomLast,
   roomNoteMessages,
+  roomTurnView,
   roomWakeAt,
   stopTurns,
   takeAnswer,
   trimRoom,
   turnReplies,
+  untoldTurns,
   type RoomAnswer,
   type RoomCancel,
   type RoomSay,
@@ -27,7 +30,9 @@ import {
 } from "agent";
 import type { RoomNoteJob, RoomNoteReport } from "./bot-runner";
 import { deleteRoomRow, readBotOverview, saveRoomRow, type BotRow } from "./bot-store";
+import { settleMention } from "session";
 import { STUB_USER_ID } from "./constants";
+import { commitSession, loadFullSession } from "./store";
 
 /** 届けられなかったときに、もう一度試すまでの間。 */
 const RETRY_MS = 10 * 1000;
@@ -110,7 +115,9 @@ export class RoomDO extends DurableObject {
       const post = (await request.json()) as RoomPost;
       // 先に D1 を読む。読めなければ何も当てずに断り、送り手が送り直す。
       const { bots } = await readBotOverview((this.env as Env).DB, STUB_USER_ID);
-      const known = this.load()?.state ?? (post.op === "say" ? emptyRoom(post.members) : null);
+      const held = this.load()?.state ?? (post.op === "say" ? emptyRoom(post.members) : null);
+      // チャットの会話の部屋では、聞くたびに顔ぶれが増える。
+      const known = held && post.op === "say" ? { ...held, members: [...new Set([...held.members, ...post.members])] } : held;
       if (known) {
         const next = applyOnce(known, post.key, (state) =>
           post.op === "say" ? openTurn(state, post.say, now) : post.op === "nest" ? nestAsks(state, post.ask, post) : takeAnswer(state, post.ask, post.answer, post.yen)
@@ -121,7 +128,7 @@ export class RoomDO extends DurableObject {
     } else if (url.pathname === "/stop" || url.pathname === "/drop") {
       const loaded = this.load();
       if (loaded) {
-        const out = url.pathname === "/stop" ? stopTurns(loaded.state, now) : dropBot(loaded.state, url.searchParams.get("bot") ?? "", now);
+        const out = url.pathname === "/stop" ? stopTurns(loaded.state, now, url.searchParams.get("turn") || undefined) : dropBot(loaded.state, url.searchParams.get("bot") ?? "", now);
         this.save(loaded.id, out.state);
         await this.arm(now);
         await this.cancel(out.cancel);
@@ -195,9 +202,27 @@ export class RoomDO extends DurableObject {
     for (const turn of this.load()?.state.turns.filter((item) => item.state === "closing") ?? []) {
       if (!(await this.finish(loaded.id, turn))) failed = true;
     }
+    for (const turn of untoldTurns(this.load()?.state ?? emptyRoom([]))) {
+      if (!(await this.tellThread(turn))) failed = true;
+    }
     const after = Date.now();
     await this.arm(after, failed);
     await this.publish(after);
+  }
+
+  /** 終わった話の答えを、聞いたチャットの会話へ書く。会話や発言が消えていれば、書かずに済ませる。 */
+  private async tellThread(turn: RoomTurn): Promise<boolean> {
+    const people = this.load()?.state.people ?? [];
+    try {
+      const session = await loadFullSession(this.env as Env);
+      const next = settleMention(session, turn.thread!, roomTurnView(turn), people);
+      if (next !== session) await commitSession(this.env as Env, next, session);
+    } catch (error) {
+      console.warn("[fudo] bot answers not saved", error instanceof Error ? error.message.slice(0, 200) : "unknown");
+      return false;
+    }
+    this.change((state) => markTold(state, turn.id));
+    return true;
   }
 
   /** 答えがそろった話を終える。Bot から始めた話はその Bot に返し、持ち主の話は、要るときだけ進行役がまとめる。 */
@@ -221,8 +246,7 @@ export class RoomDO extends DurableObject {
       } catch (error) {
         console.error("[fudo] room note failed", roomId, error instanceof Error ? error.message.slice(0, 200) : "unknown");
       }
-      // まとめられなくても、それぞれの答えは読める。宛先のない言葉だけは、答えがなくなるので、そう書く。
-      if (note.summary === null && turn.asks.length === 0) note = { ...note, summary: "答えられませんでした。Bot を選んで聞いてください。" };
+      // まとめられなくても、それぞれの答えは読める。
     }
     this.change((next) => closeTurn(next, turn.id, note));
     return true;
@@ -235,8 +259,8 @@ export async function postRoom(env: Env, roomId: string, post: RoomPosted & { ke
   if (!response.ok) throw new Error(`room_${response.status}`);
 }
 
-export async function tellRoom(env: Env, roomId: string, path: "/stop" | "/destroy" | "/drop", bot = ""): Promise<void> {
-  await env.ROOM.get(env.ROOM.idFromName(roomId)).fetch(`https://room${path}?room=${encodeURIComponent(roomId)}&bot=${encodeURIComponent(bot)}`, { method: "POST" });
+export async function tellRoom(env: Env, roomId: string, path: "/stop" | "/destroy" | "/drop", more: { bot?: string; turn?: string } = {}): Promise<void> {
+  await env.ROOM.get(env.ROOM.idFromName(roomId)).fetch(`https://room${path}?room=${encodeURIComponent(roomId)}&bot=${encodeURIComponent(more.bot ?? "")}&turn=${encodeURIComponent(more.turn ?? "")}`, { method: "POST" });
 }
 
 export async function readRoom(env: Env, roomId: string): Promise<RoomState | null> {

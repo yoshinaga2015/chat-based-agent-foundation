@@ -1,27 +1,111 @@
 import { Button, LayerCard, Text } from "@cloudflare/kumo";
-import { BOT_AUTONOMY_LABEL } from "agent";
-import { useEffect, useState, type ReactNode } from "react";
-import { botActions, getBots, type BotView } from "../bots";
+import { StopIcon } from "@phosphor-icons/react";
+import { BOT_AUTONOMY_LABEL, type RoomPerson } from "agent";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { botActions, getBots, getRoom, type BotView, type RoomTurnView } from "../bots";
 import type { UiPart } from "../types";
 import { BotFace, Faces } from "./BotFace";
+import { TurnAnswers } from "./BotTurn";
 
 /** Bot の画面で、その Bot を開くよう App に頼む。 */
 export const OPEN_BOT_EVENT = "fudo-open-bot";
 
-/** Bot に聞いたあとに置く、会話への入口。 */
+const POLL_MS = 2500;
+
+/** 答えがそろうまで、部屋を読み直す。そろった答えは会話に残る（done）ので、そのあとは読みに行かない。 */
+function useTurn(part: Extract<UiPart, { kind: "bot_room" }>): { turn: RoomTurnView; people: readonly RoomPerson[]; lost: boolean } {
+  const [live, setLive] = useState<{ turn: RoomTurnView; people: RoomPerson[] } | null>(null);
+  const [lost, setLost] = useState(false);
+  const { id, turn: key, done } = part;
+  const settled = done !== undefined || lost || live?.turn.open === false;
+  useEffect(() => {
+    if (settled || !key) return;
+    let stale = false;
+    let misses = 0;
+    const load = () => getRoom(id).then((room) => {
+      if (stale) return;
+      const turn = room?.turns.find((item) => item.id === key);
+      if (turn) return setLive({ turn, people: room!.people });
+      // 聞いた直後は、部屋がまだできていないことがある。
+      misses += 1;
+      if (misses >= 8) setLost(true);
+    }).catch(() => undefined);
+    void load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, POLL_MS);
+    return () => {
+      stale = true;
+      window.clearInterval(timer);
+    };
+  }, [id, key, settled]);
+  if (done) return { turn: done, people: part.people, lost: false };
+  if (live) return { ...live, lost: false };
+  return {
+    turn: { id: key ?? "", at: 0, from: { kind: "owner" }, text: part.text, open: true, closing: false, end: "done", summary: null, yen: 0, asks: part.people.map((person) => ({ id: person.id, bot: person.id, by: null, text: "", state: "sent", answer: null })) },
+    people: part.people,
+    lost
+  };
+}
+
+/** 答えが届いて伸びたとき、会話の終わりを見ていた人には、続けて終わりを見せる。 */
+function useFollow(box: RefObject<HTMLDivElement | null>): void {
+  const before = useRef(0);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const height = element.offsetHeight;
+    const grown = height - before.current;
+    const first = before.current === 0;
+    before.current = height;
+    if (first || grown <= 0) return;
+    const list = element.closest<HTMLElement>(".chat-list");
+    const page = list && getComputedStyle(list).overflowY !== "visible" ? list : document.scrollingElement;
+    if (page && page.scrollHeight - page.scrollTop - page.clientHeight <= grown + 120) page.scrollTop = page.scrollHeight;
+  });
+}
+
+/** チャットで Bot に聞いたことへの答え。 */
 export function BotRoomPart(props: { part: Extract<UiPart, { kind: "bot_room" }> }): ReactNode {
   const { part } = props;
-  return (
-    <LayerCard>
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3">
-        <Faces people={part.people} size={32} />
-        <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
-          <Text as="span" DANGEROUS_className="font-medium break-all">{part.people.map((person) => person.name).join("、")}</Text>
-          <Text size="sm" variant="secondary" as="span" DANGEROUS_className="line-clamp-2">{part.text}</Text>
+  const { turn, people, lost } = useTurn(part);
+  const [stopping, setStopping] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useFollow(box);
+  if (!part.turn) {
+    // 前の版が残した入口。やり取りは、Bot の画面にある。
+    return (
+      <LayerCard>
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3">
+          <Faces people={part.people} size={32} />
+          <span className="min-w-0 flex-1 basis-40 text-sm break-all">{part.people.map((person) => person.name).join("、")}</span>
+          <Button type="button" size="sm" variant="primary" onClick={() => window.dispatchEvent(new CustomEvent(OPEN_BOT_EVENT, { detail: { room: part.id } }))}>答えを見る</Button>
         </div>
-        <Button type="button" size="sm" variant="primary" onClick={() => window.dispatchEvent(new CustomEvent(OPEN_BOT_EVENT, { detail: { room: part.id } }))}>答えを見る</Button>
-      </div>
-    </LayerCard>
+      </LayerCard>
+    );
+  }
+  if (lost) return <Text size="sm" variant="secondary" as="p">答えを読めませんでした。もう一度聞いてください。</Text>;
+  return (
+    <div ref={box} className="flex min-w-0 flex-col items-start gap-3">
+      <TurnAnswers turn={turn} people={people} />
+      {turn.open && !turn.closing ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          type="button"
+          disabled={stopping}
+          icon={<StopIcon size={16} weight="fill" aria-hidden />}
+          onClick={() => {
+            setStopping(true);
+            void botActions.stopRoom(part.id, part.turn).then((done) => {
+              if (!done.ok) setStopping(false);
+            });
+          }}
+        >
+          止める
+        </Button>
+      ) : null}
+    </div>
   );
 }
 

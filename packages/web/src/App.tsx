@@ -97,6 +97,7 @@ import {
   fileToSpeakAttach,
   getSession,
   openBrowserHandoffComplete,
+  mentionBots,
   openSpeak,
   openSpeakStream,
   postBrowserHandoffType,
@@ -139,6 +140,8 @@ import { McpConfigureDialog } from "./ui/mcpConfigureDialog";
 import { ActionConfirmDialog, readActionConfirm, type ActionConfirm } from "./ui/ActionConfirmDialog";
 import { OPEN_WORKSPACE_EVENT } from "./ui/WorkspaceLinkPart";
 import { OPEN_BOT_EVENT } from "./ui/BotCardPart";
+import { MentionList, useMention } from "./MentionList";
+import { mentionedBots, splitMentions, type MentionBot } from "./mention";
 import { BotsPane } from "./BotsPane";
 import { ElementCommentLayer } from "./ui/ElementComment";
 import { pickSelectionText, placeSelectionText } from "./ui/parts";
@@ -665,6 +668,24 @@ export function App() {
       target = await making;
       setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, threadId: target })));
     }
+    // @ で呼んだ Bot がいれば、その Bot だけに聞く。答えは、この会話に届いた順に出る。
+    const called = mentionedBots(utterance, viewRef.current?.bots ?? [], pickedBots.current);
+    if (called.length > 0) {
+      pickedBots.current = [];
+      const asked = await mentionBots({ threadId: target, text: utterance, bots: called, ...(canvas && canvas.picks.length > 0 ? { about: { canvas: canvas.speak.id, items: canvas.speak.selected } } : {}) });
+      dropRun(key);
+      if (!asked.ok) {
+        giveBack();
+        setError(asked.message);
+        return;
+      }
+      // 待っている間に別の会話へ移っていたら、そちらを動かさない。
+      const here = viewRef.current?.activeThreadId ?? null;
+      if (here !== target) return setView(await getSession().catch(() => viewRef.current!));
+      if (target === null) bornThread.current = asked.view.activeThreadId;
+      setView(asked.view);
+      return;
+    }
     let response: Response;
     try {
       response = await openSpeak(utterance, payloads, { signal: abort.signal, threadId: target, ...(canvas ? { canvas: canvas.speak } : {}) });
@@ -744,7 +765,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    // 返答の入口（bot_card、bot_room）から、Bot の画面のその Bot か会話を開く。
+    // 返答の入口（bot_card）から、Bot の画面のその Bot か会話を開く。
     const onOpen = (event: Event) => {
       const { id, room } = (event as CustomEvent<{ id?: unknown; room?: unknown }>).detail ?? {};
       if (typeof id !== "string" && typeof room !== "string") return;
@@ -805,12 +826,19 @@ export function App() {
     await attachSpeakStream(response, key);
   }
 
+  /** 候補から選んだ Bot。同じ名前の Bot がいるときに、どちらを呼んだかを見分ける。 */
+  const pickedBots = useRef<string[]>([]);
+
   function sendDraft() {
     const picked = livePick(skillPick, viewRef.current?.skills ?? []);
     const utterance = picked ? skillUtterance(picked, draft) : draft.trim();
     if (!utterance && attachments.length === 0) return;
     if (utterance.length > 20_000) {
       setError("メッセージは 20,000 文字以内で入力してください");
+      return;
+    }
+    if ((attachments.length > 0 || picked) && mentionedBots(draft, viewRef.current?.bots ?? [], pickedBots.current).length > 0) {
+      setError("Bot に渡せるのは、文と、Canvas で選んだ項目だけです。資料かスキルを外すか、@ を外してください");
       return;
     }
     setSkillPick(null);
@@ -980,6 +1008,8 @@ export function App() {
             else reportOpFailure(error);
           });
         }}
+        bots={view.bots ?? []}
+        onPickBot={(id) => { pickedBots.current = [...pickedBots.current, id]; }}
         onDraft={setDraft}
         onKeyDown={onDraftKey}
         onSend={sendDraft}
@@ -1902,6 +1932,9 @@ function ChatPane(props: {
   model: string;
   modelChoices: ChatModelChoice[];
   onModel: (model: string) => void;
+  /** @ から選ぶ Bot。 */
+  bots: readonly MentionBot[];
+  onPickBot: (id: string) => void;
   onDraft: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onSend: () => void;
@@ -1935,6 +1968,17 @@ function ChatPane(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  /** 入力欄に、@ の案内まで1行で入る幅か。 */
+  const [roomy, setRoomy] = useState(false);
+  useEffect(() => {
+    const box = composerRef.current;
+    if (!box) return;
+    // Canvas の横では、広い画面でも欄が狭い。画面ではなく、欄の幅で決める。
+    const observer = new ResizeObserver(() => setRoomy(box.offsetWidth >= 480));
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+  const mention = useMention({ bots: props.bots, draft: props.draft, onDraft: props.onDraft, onPick: props.onPickBot, box: composerRef });
   const [tokenCapHidden, setTokenCapHidden] = useState(false);
   const speaking = props.runs.some((run) => run.speaking);
   const runningCount = props.runs.filter((run) => run.speaking).length;
@@ -2142,7 +2186,7 @@ function ChatPane(props: {
         <div
           ref={composerRef}
           data-ai-active={speaking ? "" : undefined}
-          className="flex items-center gap-1.5 rounded-[1.75rem] bg-kumo-tint p-1.5 ring ring-kumo-line"
+          className="relative flex items-center gap-1.5 rounded-[1.75rem] bg-kumo-tint p-1.5 ring ring-kumo-line"
         >
           <Button
             size="sm"
@@ -2156,17 +2200,21 @@ function ChatPane(props: {
           >
             <PlusIcon size={16} aria-hidden />
           </Button>
+          <MentionList mention={mention} />
           <InputArea
             aria-label="メッセージ"
+            {...mention.field}
             className="min-w-0 flex-1 border-0 bg-transparent py-1.5 shadow-none ring-0 focus-visible:ring-0"
-            placeholder="メッセージ"
+            placeholder={roomy && props.bots.some((bot) => bot.status === "active") ? "メッセージ（@ で Bot）" : "メッセージ"}
             value={props.draft}
             maxLength={20000}
             autoResize
             minRows={1}
             maxRows={6}
             onValueChange={props.onDraft}
-            onKeyDown={props.onKeyDown}
+            onKeyDown={(event) => {
+              if (!mention.onKey(event)) props.onKeyDown(event);
+            }}
           />
           <ModelPicker
             model={props.model}
@@ -4542,6 +4590,10 @@ function Message({
           {showText ? (
             statusPending ? (
               <p className="fudo-status-shimmer m-0 text-sm text-kumo-default">{line.text}</p>
+            ) : line.mentions ? (
+              <p className="m-0 text-sm whitespace-pre-wrap break-words">
+                {splitMentions(line.text, line.mentions).map((part, index) => (part.mention ? <span key={index} className="font-medium text-kumo-link">{part.text}</span> : part.text))}
+              </p>
             ) : (
               <ChatMarkdown text={line.text} />
             )

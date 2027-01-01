@@ -132,6 +132,20 @@ export async function postJson(path: string, body: unknown = {}): Promise<Produc
   return readView(response);
 }
 
+/** チャットで @ を付けて Bot に聞く。断られたら、わけを返す。 */
+export async function mentionBots(body: { threadId: string | null; text: string; bots: string[]; about?: { canvas: string; items: string[] } }): Promise<{ ok: true; view: ProductView } | { ok: false; message: string }> {
+  ownWrite.at = Date.now();
+  const missed = "送れませんでした。書いた内容は、送った会話の入力欄に戻しました";
+  try {
+    const response = await apiFetch("/api/bots/mention", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (response.ok) return { ok: true, view: await readView(response) };
+    const payload = (await response.json().catch(() => ({}))) as { constraint?: string };
+    return { ok: false, message: payload.constraint ?? missed };
+  } catch {
+    return { ok: false, message: missed };
+  }
+}
+
 /** 題か発言に語を含む会話を探す。 */
 export async function searchThreads(query: string): Promise<{ id: string; title: string; snippet: string }[]> {
   const response = await apiFetch(`/api/threads?q=${encodeURIComponent(query)}`);
