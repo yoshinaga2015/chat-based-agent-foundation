@@ -8,7 +8,8 @@ export function useFileDrop({
   onFiles
 }: {
   enabled: boolean;
-  onFiles: (files: File[]) => void;
+  /** at は、落とした所（画面の上の位置）。 */
+  onFiles: (files: File[], at: { x: number; y: number }) => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const accepts = (event: DragEvent<HTMLElement>) =>
@@ -33,7 +34,7 @@ export function useFileDrop({
       if (!accepts(event)) return;
       event.preventDefault();
       const files = Array.from(event.dataTransfer.files);
-      if (files.length > 0) onFiles(files);
+      if (files.length > 0) onFiles(files, { x: event.clientX, y: event.clientY });
     }
   };
 

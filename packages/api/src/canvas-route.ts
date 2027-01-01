@@ -19,7 +19,7 @@ import {
 import type { LineRef, Session } from "session";
 import type { CanvasReply, CanvasRequest, CanvasState } from "./canvas-store";
 import { STUB_USER_ID } from "./constants";
-import { listDocuments } from "./documents";
+import { listFiles } from "./documents";
 import { canvasCall, loadFullSession } from "./store";
 
 export type CanvasItemView = AssetView & { missing: boolean };
@@ -54,7 +54,7 @@ export function canvasSelection(raw: unknown): CanvasSelection | null {
   return { id: body["id"], selected: strings(body["selected"]).slice(0, SELECTED_MAX), view: rect };
 }
 
-const documentsOf = async (env: Env): Promise<AssetWorld["documents"]> => (env.DOCS ? await listDocuments(env.DOCS, STUB_USER_ID) : []);
+const documentsOf = async (env: Env): Promise<AssetWorld["documents"]> => (env.DOCS ? await listFiles(env.DOCS, STUB_USER_ID) : []);
 
 function worldOf(session: Session, documents: AssetWorld["documents"]): AssetWorld {
   const { desk } = session;
@@ -242,7 +242,7 @@ export async function aboutItems(env: Env, raw: unknown): Promise<{ shown: strin
   const items = reply.ok ? reply.canvas?.items.filter((item) => wanted.includes(item.id)) ?? [] : [];
   if (items.length === 0) return null;
   const world = worldOf(await loadFullSession(env), items.some((item) => item.kind === "document") ? await documentsOf(env) : []);
-  /** 中身を添えるのは、read_records では読めない付箋と写しだけ。数が多いほど短くし、選んだものを全部載せる。 */
+  /** 中身を添えるのは、ツールでは読めない付箋と写しだけ。数が多いほど短くし、選んだものを全部載せる。 */
   const inline = items.filter((item) => item.kind === "text" || item.kind === "snapshot").length;
   const each = Math.max(40, Math.floor((ROOM_NOTE_MAX - 200 - items.length * 90) / Math.max(1, inline)));
   const cut = (text: string, max: number) => ([...text].length > max ? `${[...text].slice(0, max).join("")}…` : text);
@@ -252,12 +252,13 @@ export async function aboutItems(env: Env, raw: unknown): Promise<{ shown: strin
     const told = item.kind === "section" ? `グループ「${name}」`
       : item.kind === "text" ? `付箋: ${cut(item.text, each)}`
         : item.kind === "snapshot" ? `「${name}」: ${cut(item.text, each)}`
-          : `「${name}」（${item.kind === "record" ? item.ref : `${item.kind} の ${item.ref}`}）`;
+          : item.kind === "document" ? `${view.detail || "ファイル"}「${name}」（read_file の id: ${item.ref}）`
+            : `「${name}」（${item.kind === "record" ? item.ref : `${item.kind} の ${item.ref}`}）`;
     return { name, told, ref: { canvas, item: item.id, kind: item.kind, ref: item.ref, title: name } };
   });
   return {
     refs: rows.map((row) => row.ref),
     shown: `${rows.slice(0, SHOWN_NAMES).map((row) => `「${row.name}」`).join("")}${rows.length > SHOWN_NAMES ? `ほか${rows.length - SHOWN_NAMES}件` : ""}`,
-    told: `選んだもの（${rows.length}件。種類と id のあるものは read_records で読める）:\n${rows.map((row) => `- ${row.told}`).join("\n")}`
+    told: `選んだもの（${rows.length}件。種類と id のあるものは read_records、ファイルは read_file で読める）:\n${rows.map((row) => `- ${row.told}`).join("\n")}`
   };
 }

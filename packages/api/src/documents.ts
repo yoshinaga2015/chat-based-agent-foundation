@@ -2,9 +2,9 @@
  * 書類の置き場（R2）。保存のたびに新しい版を足し、既存の版は上書きしない。
  * キー: docs/{userId}/{docId}/v{n}。名前と種類は customMetadata に持つ。
  */
+import { FILE_MAX_BYTES, mediaOf, type FileView } from "agent";
 import type { DocumentStore } from "session";
 
-export const MAX_DOC_BYTES = 20 * 1024 * 1024;
 const NAME_MAX = 120;
 
 export type DocumentRef = {
@@ -87,16 +87,17 @@ export async function readDocument(
   return { ref, bytes: await object.arrayBuffer() };
 }
 
+/** bytes が流れ（ReadableStream）なら、大きさは呼ぶ前に確かめておく。大きな動画を、メモリに広げずに置く。 */
 export async function createDocument(
   bucket: R2Bucket,
   userId: string,
-  input: { name: string; media: string; bytes: ArrayBuffer }
+  input: { name: string; media: string; bytes: ArrayBuffer | ReadableStream }
 ): Promise<{ ok: true; ref: DocumentRef } | DocumentFail> {
   const name = safeDocName(input.name);
   if (!name) return { ok: false, status: 400, reason: "invalid_name" };
-  if (input.bytes.byteLength > MAX_DOC_BYTES) return { ok: false, status: 413, reason: "too_large" };
+  if (input.bytes instanceof ArrayBuffer && input.bytes.byteLength > FILE_MAX_BYTES) return { ok: false, status: 413, reason: "too_large" };
   const docId = crypto.randomUUID();
-  return { ok: true, ref: await putVersion(bucket, userId, docId, 1, name, input.media, input.bytes) };
+  return { ok: true, ref: await putVersion(bucket, userId, docId, 1, name, mediaOf(name, input.media), input.bytes) };
 }
 
 /** 既存の書類に新しい版を足す。名前と種類は直前の版を引き継ぐ。 */
@@ -106,7 +107,7 @@ export async function addVersion(
   docId: string,
   bytes: ArrayBuffer
 ): Promise<{ ok: true; ref: DocumentRef } | DocumentFail> {
-  if (bytes.byteLength > MAX_DOC_BYTES) return { ok: false, status: 413, reason: "too_large" };
+  if (bytes.byteLength > FILE_MAX_BYTES) return { ok: false, status: 413, reason: "too_large" };
   const previous = (await listVersions(bucket, userId, docId)).at(-1);
   if (!previous) return { ok: false, status: 404, reason: "document_not_found" };
   return {
@@ -122,13 +123,30 @@ async function putVersion(
   version: number,
   name: string,
   media: string,
-  bytes: ArrayBuffer
+  bytes: ArrayBuffer | ReadableStream
 ): Promise<DocumentRef> {
-  await bucket.put(documentKey(userId, docId, version), bytes, {
+  const saved = await bucket.put(documentKey(userId, docId, version), bytes, {
     customMetadata: { name, media },
     httpMetadata: { contentType: media }
   });
-  return { docId, name, media, version, bytes: bytes.byteLength, updatedAt: Date.now() };
+  if (!saved) throw new Error("document_not_saved");
+  return { docId, name, media, version, bytes: saved.size, updatedAt: Date.now() };
+}
+
+/** 読み取ったもの（区切りごとの文、画像、音声）と、縮めた絵。元のファイルとは別の所に置き、書類の一覧に混ぜない。 */
+export const readingKey = (userId: string, docId: string, version: number, name: string): string => `docs-read/${userId}/${docId}/v${version}/${name}`;
+/** 縮めた絵（thumb）と、読み取りが済んだ印（ready）。一覧1回で、全部のファイルの分が分かる。 */
+export const markKey = (userId: string, docId: string, version: number, name: "thumb" | "ready"): string => `docs-thumb/${userId}/${docId}/v${version}/${name}`;
+
+/** 書類の一覧に、縮めた絵の大きさと、読み取りが済んだかを添える。 */
+export async function listFiles(bucket: R2Bucket, userId: string): Promise<(DocumentRef & { file: FileView })[]> {
+  const [documents, marks] = await Promise.all([listDocuments(bucket, userId), listAll(bucket, `docs-thumb/${userId}/`)]);
+  const byKey = new Map(marks.map((mark) => [mark.key, mark]));
+  return documents.map((doc) => {
+    const thumb = byKey.get(markKey(userId, doc.docId, doc.version, "thumb"))?.customMetadata;
+    const [w, h] = [Number(thumb?.["w"]), Number(thumb?.["h"])];
+    return { ...doc, file: { version: doc.version, ready: byKey.has(markKey(userId, doc.docId, doc.version, "ready")), ...(w > 0 && h > 0 ? { thumb: { w, h } } : {}) } };
+  });
 }
 
 /** パックの資料の原本の置き場。キーはパックが決める。 */

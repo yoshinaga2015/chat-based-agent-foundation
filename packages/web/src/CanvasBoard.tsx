@@ -1,7 +1,7 @@
 /** Canvas の盤面。React Flow の上に、アセットの静かなカードと付箋とグループを置く。Canvas を開いたときだけ読み込む。 */
 import "@xyflow/react/dist/base.css";
 import { Button } from "@cloudflare/kumo";
-import { CornersOutIcon, MinusIcon, PlusIcon } from "@phosphor-icons/react";
+import { CornersOutIcon, MinusIcon, PlayIcon, PlusIcon } from "@phosphor-icons/react";
 import {
   NodeResizer,
   Panel,
@@ -15,19 +15,24 @@ import {
   type NodeTypes,
   type Viewport
 } from "@xyflow/react";
-import { CANVAS_KIND_LABEL, dropOps, type CanvasItem, type CanvasOp, type CanvasRect } from "agent";
+import { CANVAS_KIND_LABEL, FILE_CAPTION, dropOps, fileKind, type CanvasItem, type CanvasOp, type CanvasPoint, type CanvasRect, type FileKind } from "agent";
 import { AiTrail } from "ai-glow";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { thumbHref } from "./api";
 import { itemTitle, useMedia, type ItemView, type ItemViews } from "./canvas";
 import { NameField, NoteField, type CanvasWriting, type WritingSave } from "./CanvasEditors";
+import { useFileDrop } from "./FileDrop";
 import { CanvasKindIcon } from "./ui/CanvasKindIcon";
+import type { CanvasUpload } from "./useCanvasFiles";
 
-type ItemNode = Node<{ item: CanvasItem; title: string; view: ItemView | undefined; touched: number | undefined }>;
+type ItemNode = Node<{ item: CanvasItem; title: string; view: ItemView | undefined; touched: number | undefined; upload?: CanvasUpload }>;
 
 export interface CanvasBoardProps {
   canvasId: string;
   items: readonly CanvasItem[];
   views: ItemViews;
+  /** この Canvas へ預けている途中のファイル。 */
+  uploads: readonly CanvasUpload[];
   selected: readonly string[];
   touched: ReadonlyMap<string, number>;
   /** 指の画面で、押すたびに足したり外したりする。 */
@@ -43,6 +48,8 @@ export interface CanvasBoardProps {
   onOps: (ops: CanvasOp[]) => void;
   onRemove: (ids: string[]) => void;
   onOpen: (id: string) => void;
+  /** ファイルを落とした。at は盤面の上の位置。 */
+  onFiles: (files: File[], at: CanvasPoint) => void;
   /** 見えている範囲。 */
   onView: (view: CanvasRect) => void;
   /** まだ保存していない移動を、今すぐ保存する関数を入れておく所。元に戻す前に呼ぶ。 */
@@ -126,13 +133,14 @@ interface BoardActions extends Pick<CanvasBoardProps, "writing" | "onWrite" | "o
 }
 const Actions = createContext<BoardActions>({ hold: () => undefined, resize: () => undefined, sizing: null, writing: null, onWrite: () => undefined, onLeave: () => undefined });
 
-function Frame(props: { id: string; min: { w: number; h: number } }) {
+function Frame(props: { id: string; min: { w: number; h: number }; keepRatio?: boolean }) {
   const { hold, resize, sizing } = useContext(Actions);
   return (
     <NodeResizer
       isVisible={sizing === props.id}
       minWidth={props.min.w}
       minHeight={props.min.h}
+      keepAspectRatio={props.keepRatio ?? false}
       color="var(--color-kumo-brand)"
       handleStyle={{ width: 10, height: 10, borderRadius: 3 }}
       onResizeStart={() => hold(props.id)}
@@ -141,8 +149,48 @@ function Frame(props: { id: string; min: { w: number; h: number } }) {
   );
 }
 
+/** 絵の下に名前を出すか、絵だけを見せるか。画像は、絵だけで何か分かる。 */
+function Picture(props: { src: string; kind: FileKind; media: string; name: string; children?: React.ReactNode }) {
+  const { kind } = props;
+  return (
+    <>
+      <div className={`relative min-h-0 flex-1 ${kind === "image" ? "" : "bg-kumo-recessed"}`}>
+        <img src={props.src} alt="" draggable={false} className={`absolute inset-0 h-full w-full ${kind === "pdf" ? "object-cover object-top" : "object-contain"}`} />
+        {kind === "video" ? (
+          <span className="absolute inset-0 flex items-center justify-center">
+            <span className="flex size-10 items-center justify-center rounded-full bg-black/60 text-white"><PlayIcon size={18} weight="fill" aria-hidden /></span>
+          </span>
+        ) : null}
+        {props.children}
+      </div>
+      {kind === "image" ? null : (
+        <span className="flex min-w-0 shrink-0 items-center gap-1.5 border-t border-kumo-hairline px-2.5 text-xs text-kumo-default" style={{ height: FILE_CAPTION }}>
+          <CanvasKindIcon kind="document" media={props.media} />
+          <span className="truncate">{props.name}</span>
+        </span>
+      )}
+    </>
+  );
+}
+
+/** この高さより低ければ、絵を出さずに名前だけを見せる（絵がなかったときの大きさのまま残っている項目など）。 */
+const PICTURE_MIN_H = 120;
+
 const CardNode = memo(function CardNode({ id, data, selected }: NodeProps<ItemNode>) {
   const { item, view, title } = data;
+  const media = view?.media ?? "";
+  const kind = fileKind(title, media);
+  if (view?.file?.thumb && !view.missing && (kind === "image" || item.h >= PICTURE_MIN_H)) {
+    return (
+      <div className="relative h-full w-full">
+        <Frame id={id} min={{ w: 80, h: 48 }} keepRatio={kind === "image"} />
+        <AiTrail count={data.touched} />
+        <div className={`flex h-full w-full flex-col overflow-hidden rounded-lg ${kind === "image" ? "" : "bg-kumo-base"} ${selected ? "ring-2 ring-kumo-brand" : kind === "image" ? "" : "ring ring-kumo-line"}`}>
+          <Picture src={thumbHref(item.ref, view.file.version)} kind={kind} media={media} name={title} />
+        </div>
+      </div>
+    );
+  }
   const missing = view?.missing === true;
   // 題の2行と種類の行を除いた残りに入る行数。
   const lines = Math.floor((item.h - 82) / 20);
@@ -158,6 +206,28 @@ const CardNode = memo(function CardNode({ id, data, selected }: NodeProps<ItemNo
         <span className="line-clamp-2 shrink-0 text-sm leading-snug font-medium break-words text-kumo-default">{title}</span>
         {view?.excerpt && lines > 0 ? <span className="text-xs leading-5 break-words text-kumo-subtle" style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: lines, overflow: "hidden" }}>{view.excerpt}</span> : null}
       </div>
+    </div>
+  );
+});
+
+/** 預けている途中の枠。預け終わると、同じ所に項目が置かれる。 */
+const UploadNode = memo(function UploadNode({ data }: NodeProps<ItemNode>) {
+  const { upload, title } = data;
+  if (!upload) return null;
+  const percent = Math.round(upload.ratio * 100);
+  const bar = (
+    <span role="progressbar" aria-label={`${title} を追加しています`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="absolute inset-x-2 bottom-2 h-1 overflow-hidden rounded-full bg-kumo-line">
+      <span className="block h-full rounded-full bg-kumo-brand" style={{ width: `${percent}%` }} />
+    </span>
+  );
+  return (
+    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-lg bg-kumo-base ring ring-kumo-line">
+      {upload.picture ? <Picture src={upload.picture} kind={fileKind(title, upload.media)} media={upload.media} name={title}>{bar}</Picture> : (
+        <>
+          <span className="line-clamp-2 p-3 text-sm leading-snug font-medium break-words text-kumo-subtle">{title}</span>
+          {bar}
+        </>
+      )}
     </div>
   );
 });
@@ -217,7 +287,7 @@ function SectionName(props: { writing: CanvasWriting; className: string }) {
   );
 }
 
-const NODE_TYPES: NodeTypes = { card: CardNode, text: TextNode, section: SectionNode };
+const NODE_TYPES: NodeTypes = { card: CardNode, upload: UploadNode, text: TextNode, section: SectionNode };
 
 function Board(props: CanvasBoardProps) {
   const { items, views, selected, touched, onOps, onSelect, onView, canvasId } = props;
@@ -330,6 +400,22 @@ function Board(props: CanvasBoardProps) {
     }
   }), [selected, onOps, writing, onWrite, onLeave]);
 
+  const { uploads, onFiles } = props;
+  const shown = useMemo(() => [...nodes, ...uploads.map((upload): ItemNode => ({
+    id: upload.item.id,
+    type: "upload",
+    data: { item: upload.item, title: upload.item.title, view: undefined, touched: undefined, upload },
+    position: { x: upload.item.x, y: upload.item.y },
+    width: upload.item.w,
+    height: upload.item.h,
+    measured: { width: upload.item.w, height: upload.item.h },
+    zIndex: Z.selected,
+    draggable: false,
+    selectable: false,
+    focusable: false
+  }))], [nodes, uploads]);
+  const { dragging, dropProps } = useFileDrop({ enabled: true, onFiles: (files, at) => onFiles(files, flow.screenToFlowPosition(at)) });
+
   /** 指で「選ぶ」にしている間は、押すたびに足したり外したりする。 */
   const tapping = coarse && props.picking;
   /** 開いたときに見せる所。前に見ていた所か、全体。空の盤面では決めておき、最初に置いたものへ勝手に寄せない。 */
@@ -340,7 +426,8 @@ function Board(props: CanvasBoardProps) {
   return (
     <div
       ref={box}
-      className="h-full w-full"
+      className="relative h-full w-full"
+      {...dropProps}
       onPointerDownCapture={(event) => {
         const blank = event.target instanceof Element && event.target.classList.contains("react-flow__pane");
         keeping.current = blank && event.button === 0 && (event.shiftKey || event.metaKey || event.ctrlKey) ? selected : [];
@@ -349,7 +436,7 @@ function Board(props: CanvasBoardProps) {
     >
       <Actions.Provider value={actions}>
         <ReactFlow<ItemNode>
-          nodes={nodes}
+          nodes={shown}
           nodeTypes={NODE_TYPES}
           onNodesChange={onNodesChange}
           onNodeDragStop={settle}
@@ -397,6 +484,7 @@ function Board(props: CanvasBoardProps) {
           </Panel>
         </ReactFlow>
       </Actions.Provider>
+      {dragging ? <div aria-hidden className="pointer-events-none absolute inset-0 z-10 ring-2 ring-kumo-brand ring-inset" /> : null}
     </div>
   );
 }

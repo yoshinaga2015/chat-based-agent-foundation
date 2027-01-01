@@ -7,6 +7,7 @@ import { domainPack } from "./domain";
 
 export const UNATTENDED_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   "read_records",
+  "read_file",
   "write_records",
   "activate_skill",
   "read_skill_resource",

@@ -225,7 +225,7 @@ export {
 } from "./attach";
 export type { ChatContentPart } from "./chat";
 export { aiJev, productJev, type JevFn, type JevVerdict } from "./jev";
-export { describeSpeakAttachments, describeStoredImage, type VisionDescribe } from "./vision";
+export { SPEECH_MODEL, describePicture, describeSpeakAttachments, describeStoredImage, transcribeAudio, type VisionDescribe } from "./vision";
 export {
   isDailyTokenCapReached,
   resolveDailyTokenCap,
@@ -496,6 +496,7 @@ export * from "./assets";
 export * from "./canvas";
 export * from "./canvasLayout";
 export * from "./canvasTools";
+export * from "./files";
 export * from "./botFace";
 export * from "./botRoom";
 export * from "./botTalk";

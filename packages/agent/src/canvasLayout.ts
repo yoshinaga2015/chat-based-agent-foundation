@@ -21,6 +21,8 @@ export interface CanvasNewItem {
   ref: string;
   title: string;
   text?: string;
+  /** 絵の比に合わせた大きさ。省くと種類ごとの大きさ。 */
+  size?: { w: number; h: number };
 }
 
 /** 頼みごと。near は、置く相手の項目かグループ。相手がグループなら、side を省くと中に入れ、書くとグループの外のその側に置く。at は、相手がないときに置く所（見えている範囲の真ん中など）。 */
@@ -155,7 +157,7 @@ export function planCanvasEdit(items: readonly CanvasItem[], edit: CanvasEdit, b
     if (edit.items.length === 0) return { ok: false, constraint: "置くものがありません" };
     const near = edit.near ? byId.get(edit.near) ?? null : null;
     if (edit.near && !near) return lost([edit.near]);
-    const { rects, section } = spotFor(items, edit.items.map((item) => CANVAS_SIZE[item.kind]), near, edit.side, edit.at ?? defaultSpot(items), new Set());
+    const { rects, section } = spotFor(items, edit.items.map((item) => item.size ?? CANVAS_SIZE[item.kind]), near, edit.side, edit.at ?? defaultSpot(items), new Set());
     const made = edit.items.map((item, index): CanvasItem => ({ id: newId(), kind: item.kind, ref: item.ref, title: item.title, text: item.text ?? "", ...rects[index]!, section, by }));
     return { ok: true, ops: [...made.map((item): CanvasOp => ({ op: "put", item })), ...(section ? growSection(items, section, new Map(), rects) : [])], ids: made.map((item) => item.id) };
   }
@@ -242,6 +244,12 @@ function defaultSpot(items: readonly CanvasItem[]): { x: number; y: number } {
   if (items.length === 0) return { x: 0, y: 0 };
   const box = boundsOf(items);
   return { x: box.x + box.w / 2, y: box.y + box.h + 200 };
+}
+
+/** 大きさと場所の決まった項目を置く。グループの中なら、グループを広げる。グループがもう無ければ、外に置く。 */
+export function putOps(items: readonly CanvasItem[], item: CanvasItem): CanvasOp[] {
+  const section = items.some((other) => other.id === item.section) ? item.section : null;
+  return [{ op: "put", item: { ...item, section } }, ...(section ? growSection(items, section, new Map(), [item]) : [])];
 }
 
 /** 手で動かして離した所が、どのグループの中か。真ん中で決める。 */

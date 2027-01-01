@@ -112,6 +112,7 @@ import { extractWebFacts } from "./webFacts";
 import { manageThreadTool, sessionBriefLines, setMailSendingTool, type SessionOp, type ThreadBrief } from "./sessionTools";
 import { readsOutside } from "./botProposals";
 import type { AssetWorld } from "./assets";
+import { READ_FILE_TOOL, readFileTool } from "./files";
 import { canvasBriefLines, canvasDraft, openCanvasFor, canvasEditTool, canvasReadTool, type CanvasDraft, type CanvasInput } from "./canvasTools";
 import { manageBotTool, type BotBrief } from "./botTools";
 import { saveArtifactTool, type Artifact } from "./artifacts";
@@ -1108,7 +1109,7 @@ function dropHeld(state: unknown): { domain: unknown; notice: string | null } {
 /** 読むだけのツール。これだけを使ったターンでは、何も保存していない。 */
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "web_search", "browser_fetch", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_scroll",
-  "browser_select", "browser_close", "read_records", "activate_skill", "resolve_route", "resolve_places", "mcp_list_tools"
+  "browser_select", "browser_close", "read_records", "activate_skill", "resolve_route", "resolve_places", "mcp_list_tools", READ_FILE_TOOL
 ]);
 
 /** 「保存しました」「登録しました」など、書き込んだと言い切る言い方。 */
@@ -1187,6 +1188,7 @@ async function runToolMaybeAsync(input: TurnInput, draft: Draft, call: ToolCall)
     const missing = await openCanvasFor(draft.canvas, input.canvas, call.args);
     if (missing) return missing;
   }
+  if (call.name === READ_FILE_TOOL) return readFileTool(call.args);
   if (call.name === "delegate_tasks") return delegateTasksAsync(input, draft, call.args);
   if (call.name === "web_search") return searchAsync(input, draft, call.args);
   if (call.name === "resolve_route") return resolveRouteAsync(call.args);

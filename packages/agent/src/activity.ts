@@ -48,6 +48,7 @@ const KIND_BY_TOOL: Record<string, ActivityKind> = {
   manage_bot: "automation",
   canvas_read: "memory",
   canvas_edit: "memory",
+  read_file: "memory",
   mcp_list_tools: "mcp",
   mcp_call: "mcp",
   mcp_configure: "mcp",
@@ -356,6 +357,8 @@ export function describeToolActivity(
     }
     case "canvas_read":
       return { kind, label: status === "running" ? "Canvas を見ています" : status === "ok" ? "Canvas を見た" : "Canvas を読めなかった" };
+    case "read_file":
+      return { kind, label: status === "running" ? "ファイルを読んでいます" : status === "ok" ? "ファイルを読んだ" : "ファイルを読めなかった" };
     case "canvas_edit": {
       const op = str(args, "op");
       const words = op === "undo" ? ["Canvas を元に戻しています", "Canvas を元に戻した"]

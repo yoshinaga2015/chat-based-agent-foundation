@@ -15,6 +15,7 @@ type View =
   | { status: "error" }
   | { status: "none" }
   | { status: "image"; url: string }
+  | { status: "media"; kind: "video" | "audio" }
   | { status: "text"; text: string; markdown: boolean; table: string[][] | null }
   | { status: "sheet"; sheets: PreviewSheet[] }
   | { status: "office"; text: string }
@@ -37,6 +38,12 @@ export function DocumentPreviewDialog(props: {
     let objectUrl: string | null = null;
     setView({ status: "loading" });
     setSheetIndex(0);
+    // 動画と音声は、全部を取らずに、見るところから流す。
+    const playing = previewKind(props.title, props.media);
+    if (playing === "video" || playing === "audio") {
+      setView({ status: "media", kind: playing });
+      return;
+    }
     void fetchArtifact(props.href)
       .then((artifact) => {
         if (!alive) return;
@@ -125,6 +132,12 @@ export function DocumentPreviewDialog(props: {
             <Notice>この形式はここでは開けません</Notice>
           ) : view.status === "image" ? (
             <img src={view.url} alt={props.title} className="mx-auto max-h-[70dvh] max-w-full" />
+          ) : view.status === "media" && view.kind === "video" ? (
+            <video src={props.href} controls playsInline aria-label={props.title} className="mx-auto max-h-[70dvh] max-w-full" onError={() => setView({ status: "none" })} />
+          ) : view.status === "media" ? (
+            <div className="flex h-40 items-center justify-center px-4">
+              <audio src={props.href} controls aria-label={props.title} className="w-full max-w-lg" onError={() => setView({ status: "none" })} />
+            </div>
           ) : view.status === "pdf" ? (
             <PdfPages bytes={view.bytes} />
           ) : view.status === "sheet" && sheet ? (
@@ -161,7 +174,7 @@ function viewOf(kind: PreviewKind, bytes: Uint8Array, media: string, name: strin
     const text = readOfficeText(bytes);
     return text ? { status: "office", text } : { status: "error" };
   }
-  if (kind === "none") return { status: "none" };
+  if (kind === "none" || kind === "video" || kind === "audio") return { status: "none" };
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   if (kind === "csv") {
     const table = parseCsv(text);

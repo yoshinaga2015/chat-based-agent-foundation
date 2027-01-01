@@ -116,6 +116,7 @@ import {
   listDocumentVersions,
   startMcpOAuthConnect,
   uploadDocument,
+  uploadProblem,
   type DocumentView,
   type SpeakAttachPayload
 } from "./api";
@@ -155,6 +156,7 @@ import { UnattendedCostPage, yenText, type UnattendedCost } from "./UnattendedCo
 import { renderUiParts } from "./ui/registry";
 import { FormInput, FormInputArea, FormSelect } from "./fields";
 import { FileDropZone } from "./FileDrop";
+import { prepareFile } from "./fileReading";
 import { hasMcpServiceMark, mcpServiceMark } from "./mcp-logos";
 import { shouldClearClientProgressOnStreamEnd } from "./progress-owner";
 import { applyStatusProgress, applyTokenProgress, applyToolProgress } from "./speakThreadProgress";
@@ -3686,9 +3688,10 @@ function DocumentsPane(props: { documentsEnabled: boolean }) {
     for (const file of Array.from(files)) {
       const uploaded = await uploadDocument(file).catch(() => null);
       if (!uploaded?.ok) {
-        setDocumentError(uploaded ? documentUploadError(file.name, uploaded.reason) : `${file.name} を追加できませんでした。通信を確かめて、もう一度試してください`);
+        setDocumentError(uploadProblem(file.name, uploaded));
         break;
       }
+      void prepareFile(uploaded.document, file);
     }
     await readList();
   }
@@ -3776,14 +3779,6 @@ function DocumentsPane(props: { documentsEnabled: boolean }) {
       ) : null}
     </div>
   );
-}
-
-function documentUploadError(name: string, reason: string): string {
-  if (reason === "too_large") return `${name} は 20MB を超えるため追加できません`;
-  if (reason === "invalid_name") {
-    return `${name} はファイル名に使用できない文字が含まれています（先頭のドットや一部の記号は使用不可）`;
-  }
-  return `${name} を追加できませんでした`;
 }
 
 /** 版の一覧。開いたときだけ取りに行く。選んだ版を製品内で開く。 */

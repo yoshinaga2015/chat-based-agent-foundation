@@ -1,5 +1,5 @@
 import type { CanvasSpeak } from "./canvas";
-import { isArtifactHref, type SpeakPageImage } from "agent";
+import { FILE_MAX_BYTES, FILE_MAX_LABEL, isArtifactHref, mediaOf, type SpeakPageImage } from "agent";
 import type { ProductView, UnattendedCaps } from "./types";
 import { BUILD_HEADER, BUILD_ID, STALE_BUILD_STATUS } from "./build-id";
 import { base64Of, renderPdfPages } from "./pdfPages";
@@ -316,20 +316,50 @@ export async function listDocumentVersions(docId: string): Promise<DocumentView[
   return ((await response.json()) as { versions: DocumentView[] }).versions;
 }
 
-export async function uploadDocument(file: File): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const response = await guardStale(
-    await fetch("/api/documents", {
-      method: "POST",
-      headers: withBuildHeaders({
-        "x-filename": encodeURIComponent(file.name),
-        "content-type": file.type || "application/octet-stream"
-      }),
-      body: file
-    })
-  );
-  if (response.ok) return { ok: true };
-  const body = (await response.json().catch(() => ({}))) as { reason?: string };
-  return { ok: false, reason: body.reason ?? `http_${response.status}` };
+/** ファイルを預ける。onProgress には、送り終えた割合（0〜1）を渡す。fetch では送った量が分からないので、XMLHttpRequest を使う。 */
+export async function uploadDocument(file: File, onProgress?: (ratio: number) => void): Promise<{ ok: true; document: DocumentView } | { ok: false; reason: string }> {
+  if (file.size > FILE_MAX_BYTES) return { ok: false, reason: "too_large" };
+  const request = new XMLHttpRequest();
+  request.open("POST", "/api/documents");
+  withBuildHeaders({ "x-filename": encodeURIComponent(file.name), "content-type": mediaOf(file.name, file.type) }).forEach((value, key) => request.setRequestHeader(key, value));
+  request.upload.onprogress = (event) => {
+    if (event.lengthComputable) onProgress?.(event.loaded / event.total);
+  };
+  await new Promise<void>((resolve, reject) => {
+    request.onload = () => resolve();
+    request.onerror = request.onabort = () => reject(new Error("network"));
+    request.send(file);
+  });
+  if (request.status === STALE_BUILD_STATUS) {
+    handleStaleBuildResponse(request.getResponseHeader(BUILD_HEADER));
+    throw new Error("stale_build");
+  }
+  const body = ((): { document?: DocumentView; reason?: string } => {
+    try {
+      return JSON.parse(request.responseText) as { document?: DocumentView; reason?: string };
+    } catch {
+      return {};
+    }
+  })();
+  return request.status < 300 && body.document ? { ok: true, document: body.document } : { ok: false, reason: body.reason ?? `http_${request.status}` };
+}
+
+/** 預けられなかった理由。uploaded は uploadDocument の返事で、通信できなければ null。 */
+export function uploadProblem(name: string, uploaded: { ok: false; reason: string } | null): string {
+  if (!uploaded) return `${name} を追加できませんでした。通信を確かめて、もう一度試してください`;
+  if (uploaded.reason === "too_large") return `${name} は ${FILE_MAX_LABEL} を超えるため追加できません`;
+  if (uploaded.reason === "invalid_name") return `${name} はファイル名に使用できない文字が含まれています（先頭のドットや一部の記号は使用不可）`;
+  return `${name} を追加できませんでした`;
+}
+
+/** 読み取ったものを1つ置く。size は、縮めた絵の大きさ。 */
+export async function putReading(docId: string, version: number, name: string, body: Blob | string, size?: { w: number; h: number }): Promise<boolean> {
+  const response = await apiFetch(`/api/documents/${encodeURIComponent(docId)}/reading/${name}?v=${version}`, { method: "PUT", headers: size ? { "x-size": `${size.w}x${size.h}` } : {}, body });
+  return response.ok;
+}
+
+export function thumbHref(docId: string, version: number): string {
+  return `/api/documents/${encodeURIComponent(docId)}/thumb?v=${version}`;
 }
 
 export function documentHref(docId: string, version?: number): string {

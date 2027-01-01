@@ -1,5 +1,5 @@
-import type { AgentHost, AgentRunResult, AgentWriteBackResult, PendingAgentWrite } from "agent";
-import { mediaOfName, runPrefix, type RunManifest } from "./agent-workspace";
+import { mediaOfName, type AgentHost, type AgentRunResult, type AgentWriteBackResult, type PendingAgentWrite } from "agent";
+import { runPrefix, type RunManifest } from "./agent-workspace";
 import { addVersion, createDocument, listDocuments } from "./documents";
 import { githubAppConfig, installationToken, openPullRequest, type RepoFileChange } from "./github-app";
 
@@ -82,7 +82,7 @@ async function writeDocuments(
   for (const change of manifest.changes) {
     if (change.status === "deleted") continue;
     const bytes = await stagedBytes(bucket, userId, manifest.runId, change.path);
-    if (!bytes) return { ok: false, reason: "staging_expired", detail: { constraint: `${change.path} の複製が無い` } };
+    if (!bytes) return { ok: false, reason: "staging_expired", detail: { constraint: `${change.path} の複製がない` } };
     const origin = source.files[change.path];
     const saved = origin
       ? await addVersion(bucket, userId, origin.docId, bytes)
@@ -112,7 +112,7 @@ async function writePullRequest(
       continue;
     }
     const bytes = await stagedBytes(bucket, userId, manifest.runId, change.path);
-    if (!bytes) return { ok: false, reason: "staging_expired", detail: { constraint: `${change.path} の複製が無い` } };
+    if (!bytes) return { ok: false, reason: "staging_expired", detail: { constraint: `${change.path} の複製がない` } };
     files.push({ path: change.path, mode: change.mode, content: bytes });
   }
   const title = manifest.request.prompt.split("\n")[0]!.slice(0, 72);

@@ -1,4 +1,4 @@
-export type PreviewKind = "pdf" | "image" | "markdown" | "csv" | "text" | "sheet" | "office" | "none";
+export type PreviewKind = "pdf" | "image" | "markdown" | "csv" | "text" | "sheet" | "office" | "video" | "audio" | "none";
 
 function extension(name: string): string {
   const index = name.lastIndexOf(".");
@@ -11,6 +11,8 @@ export function previewKind(name: string, media: string): PreviewKind {
   const ext = extension(name);
   if (type === "application/pdf" || ext === "pdf") return "pdf";
   if (type.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
+  if (type.startsWith("video/")) return "video";
+  if (type.startsWith("audio/")) return "audio";
   if (type.includes("spreadsheetml") || ext === "xlsx") return "sheet";
   if (type.includes("wordprocessingml") || ext === "docx") return "office";
   if (type.includes("presentationml") || ext === "pptx") return "office";
