@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyCanvasOps, joinChange, revertChanges, slimChange, type CanvasItem, type CanvasOp } from "./canvas";
-import { boundsOf, dropOps, outlineOf, planCanvasEdit, readingOrder, sectionAt, type CanvasEdit } from "./canvasLayout";
+import { applyCanvasOps, freshName, joinChange, revertChanges, slimChange, type CanvasItem, type CanvasOp } from "./canvas";
+import { boundsOf, dropOps, outlineOf, planCanvasEdit, readingOrder, sectionAt, writeOps, type CanvasEdit } from "./canvasLayout";
 import { groundCanvasLinks } from "./recordLinks";
 
 let seq = 0;
@@ -25,6 +25,44 @@ function apart(items: CanvasItem[]): boolean {
 }
 const inside = (outer: CanvasItem, inner: CanvasItem) => inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
 const byId = (items: CanvasItem[], id: string) => items.find((row) => row.id === `it-${id}`)!;
+
+describe("置いてから書く", () => {
+  const apply = (items: CanvasItem[], ops: CanvasOp[]) => {
+    const out = applyCanvasOps(items, ops);
+    if (!out.ok) throw new Error(out.constraint);
+    return out.items;
+  };
+  const note = (more: Partial<CanvasItem> = {}) => item("note", 0, 0, { kind: "text", ref: "", title: "", text: "", ...more });
+
+  it("付箋は空のまま置けて、あとから書ける。書いた文を全部消しても残る", () => {
+    let items = apply([], [{ op: "put", item: note() }]);
+    expect(items).toMatchObject([{ text: "" }]);
+    items = apply(items, writeOps(items, "it-note", "南向きを優先", ""));
+    expect(items).toMatchObject([{ text: "南向きを優先", h: 100 }]);
+    expect(apply(items, writeOps(items, "it-note", "", "南向きを優先"))).toMatchObject([{ text: "" }]);
+  });
+
+  it("区画の名前は空にできない", () => {
+    const items = run([], { op: "section", title: "無題の区画", ids: [] });
+    expect(applyCanvasOps(items, writeOps(items, items[0]!.id, "", "無題の区画"))).toMatchObject({ ok: false, reason: "invalid_value" });
+  });
+
+  it("入りきらない文なら付箋を下へ伸ばし、入っている区画も広げる。短い文では縮めない", () => {
+    const home = item("home", 0, 0, { kind: "section", ref: "", title: "候補", w: 300, h: 180 });
+    const items = [home, note({ x: 24, y: 52, section: home.id })];
+    const grown = apply(items, writeOps(items, "it-note", "長い文", "", 320.4));
+    expect(byId(grown, "note").h).toBe(321);
+    expect(inside(byId(grown, "home"), byId(grown, "note"))).toBe(true);
+    expect(byId(apply(items, writeOps(items, "it-note", "短い", "", 40)), "note").h).toBe(100);
+    expect(byId(apply(items, writeOps(items, "it-note", "とても長い", "", 9000)), "note").h).toBe(600);
+  });
+
+  it("名前を決めずに作ったものは、番号で見分けられる", () => {
+    expect(freshName("無題の区画", [])).toBe("無題の区画");
+    expect(freshName("無題の区画", ["無題の区画", "候補", "無題の区画 2"])).toBe("無題の区画 3");
+    expect(freshName("無題の区画", ["無題の区画 2"])).toBe("無題の区画");
+  });
+});
 
 describe("Canvas の並べ方", () => {
   const base = [item("aaaa", 0, 0), item("bbbb", 0, 130), item("cccc", 230, 0)];

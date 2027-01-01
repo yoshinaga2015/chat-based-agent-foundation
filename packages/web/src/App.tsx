@@ -282,6 +282,8 @@ export function App() {
   /** Canvas で選んでいる項目。チャットの画面へ移っても、外すか送るまで添える。 */
   const [canvasFocus, setCanvasFocus] = useState<CanvasFocus | null>(null);
   const [canvasChat, setCanvasChat] = useState(true);
+  /** スマホの上の帯の、画面の題を出す所。広い画面では帯がないので null。 */
+  const [mobileBar, setMobileBar] = useState<HTMLElement | null>(null);
   /** 返答が終わるたびに増やし、Canvas を読み直す。 */
   const [canvasStamp, setCanvasStamp] = useState(0);
   const canvasView = useRef<{ id: string; view: CanvasSpeak["view"] } | null>(null);
@@ -1160,7 +1162,7 @@ export function App() {
       </Sidebar>
       {/* relative で、中の位置を指定した要素（読み上げ用の隠し表など）の基準を main にする。基準が外にあると overflow で切れず、ページ全体が下へ伸びる。 */}
       <main id="main" data-pane={pane} className="app-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base">
-        <MobileSidebarOpen />
+        <MobileSidebarOpen title={setMobileBar} />
         {buildPhase === "failed" ? (
           <div className="px-5 py-3">
             <Banner
@@ -1189,6 +1191,7 @@ export function App() {
           </div>
         ) : pane === "chat" ? chatPane(view) : pane === "canvas" ? (
           <CanvasPane
+            bar={mobileBar}
             request={canvasRequest}
             onRequestDone={() => setCanvasRequest(null)}
             stamp={canvasStamp}
@@ -1335,12 +1338,13 @@ function useCloseMobileDrawer() {
   };
 }
 
-function MobileSidebarOpen() {
+function MobileSidebarOpen(props: { title: (slot: HTMLElement | null) => void }) {
   const { isMobile } = useSidebar();
   if (!isMobile) return null;
   return (
     <div className="sticky top-0 z-20 flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center border-b border-kumo-line bg-kumo-base px-3 pt-[env(safe-area-inset-top)]">
       <Sidebar.Trigger aria-label="メニューを開く" />
+      <div ref={props.title} className="flex min-w-0 flex-1 items-center" />
     </div>
   );
 }

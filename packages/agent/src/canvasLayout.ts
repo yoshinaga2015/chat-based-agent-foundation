@@ -13,6 +13,8 @@ const GAP = 24;
 const PAD = 24;
 /** 区画の名前を出す所。 */
 const HEAD = 52;
+/** 書いた文に合わせて付箋を伸ばす高さの上限。 */
+const NOTE_TALL = 600;
 
 export interface CanvasNewItem {
   kind: Exclude<CanvasItemKind, "section">;
@@ -265,6 +267,16 @@ export function dropOps(items: readonly CanvasItem[], moved: ReadonlyMap<string,
     const section = sectionAt(after, item);
     return item.x === before.x && item.y === before.y && section === before.section ? [] : [{ op: "move", ...place, section }];
   });
+}
+
+/** 付箋の文か、区画の名前を書き直す。tall は、書いた文が全部見える高さ。足りなければ付箋を下へ伸ばし、入っている区画も広げる。 */
+export function writeOps(items: readonly CanvasItem[], id: string, text: string, was: string, tall = 0): CanvasOp[] {
+  const write: CanvasOp = { op: "write", id, text, was };
+  const item = items.find((row) => row.id === id);
+  const h = Math.min(Math.ceil(tall), NOTE_TALL);
+  if (item?.kind !== "text" || h <= item.h) return [write];
+  const { x, y, w, section } = item;
+  return [write, { op: "move", id, h }, ...(section ? growSection(items, section, new Map([[id, { x, y, w, h, section }]])) : [])];
 }
 
 /** 付箋。 */

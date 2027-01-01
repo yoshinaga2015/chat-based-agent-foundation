@@ -45,6 +45,17 @@ export const CANVAS_SNAPSHOT_MAX = 60_000;
 /** 残す変更の数。これより古い変更は戻せない。 */
 export const CANVAS_BATCHES_KEEP = 100;
 const CANVAS_REACH = 200_000;
+/** 名前を決めずに作ったときの名前。 */
+export const CANVAS_UNTITLED = "無題の Canvas";
+export const SECTION_UNTITLED = "無題の区画";
+
+/** まだ使っていない名前。同じ名前があれば番号を付け、一覧で見分けられるようにする。 */
+export function freshName(base: string, taken: Iterable<string>): string {
+  const names = new Set(taken);
+  let name = base;
+  for (let count = 2; names.has(name); count += 1) name = `${base} ${count}`;
+  return name;
+}
 
 /** 1つの変更。画面も並べ方の計算も、これに直してから当てる。 */
 export type CanvasOp =
@@ -160,7 +171,10 @@ export function applyCanvasOps(items: readonly CanvasItem[], ops: readonly Canva
     if (item.kind !== "text" && !isContainer(item)) return refuse("invalid_value", "文を書けるのは、付箋と区画の名前だけです");
     if (item[key] !== op.was) return refuse("changed", "ほかで書き直されています。今の文を確かめてください");
     const text = op.text.trim();
-    if (!text || [...text].length > (key === "title" ? CANVAS_TITLE_MAX : CANVAS_TEXT_MAX)) return refuse("invalid_value", `文は1文字以上${key === "title" ? CANVAS_TITLE_MAX : CANVAS_TEXT_MAX}文字まで`);
+    // 付箋は、置いてから書く。書く前と、書いた文を消したあとは空でよい。
+    if (key === "title" && !text) return refuse("invalid_value", "区画の名前が要ります");
+    const max = key === "title" ? CANVAS_TITLE_MAX : CANVAS_TEXT_MAX;
+    if ([...text].length > max) return refuse("invalid_value", `文は${max}文字まで`);
     set(item.id, { ...item, [key]: text });
   }
   // 上限を超えていても、減らす操作と動かす操作は通す。

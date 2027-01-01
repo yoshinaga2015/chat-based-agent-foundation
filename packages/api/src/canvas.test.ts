@@ -57,6 +57,15 @@ describe("置く、動かす、戻す", () => {
     expect((await get("")).list).toMatchObject([{ id, title: "比べる", count: 1 }]);
   });
 
+  it("名前を決めずに作れて、番号で見分けられる。あとから名前を付けられ、空の名前にはできない", async () => {
+    const first = (await post({ do: "create", title: "" })).canvas!;
+    const second = (await post({ do: "create", title: " " })).canvas!;
+    expect([first.title, second.title]).toEqual(["無題の Canvas", "無題の Canvas 2"]);
+    expect((await post({ do: "rename", id: second.id, title: "内見の候補" })).canvas!.title).toBe("内見の候補");
+    expect((await post({ do: "rename", id: second.id, title: "  " })).status).toBe(400);
+    expect((await get("")).list!.map((row) => row.title)).toEqual(["内見の候補", "無題の Canvas"]);
+  });
+
   it("見ていた文と今の文が違えば、書き直しを断る", async () => {
     const id = await canvas();
     const note = put("text", "", "", 0, "初め");

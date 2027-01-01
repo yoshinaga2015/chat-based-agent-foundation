@@ -4,7 +4,7 @@
  * 座標は渡さず、モデルにも書かせない。位置は canvasLayout.ts が決める。
  */
 import { assetOf, type AssetView, type AssetWorld } from "./assets";
-import { ASSET_KINDS, CANVAS_MAX, applyCanvasOps, isContainer, newCanvasId, type AssetKind, type CanvasBrief, type CanvasItem, type CanvasOp, type CanvasRect } from "./canvas";
+import { ASSET_KINDS, CANVAS_MAX, CANVAS_UNTITLED, applyCanvasOps, freshName, isContainer, newCanvasId, type AssetKind, type CanvasBrief, type CanvasItem, type CanvasOp, type CanvasRect } from "./canvas";
 import { CANVAS_ARRANGES, CANVAS_SIDES, outlineOf, planCanvasEdit, textItem, type CanvasArrange, type CanvasEdit, type CanvasSide } from "./canvasLayout";
 
 /** 開いている Canvas。画面で開いていなければ、最後に使ったもの。 */
@@ -173,7 +173,7 @@ export function canvasEditTool(
   const op = text("op");
   if (op === "create") {
     if (input.list.length + [...draft.boards.values()].filter((board) => !input.list.some((row) => row.id === board.open.id)).length >= CANVAS_MAX) return refuse("unavailable", `Canvas は${CANVAS_MAX}枚まで。使わないものを画面で消してもらう`);
-    const title = text("title") || "無題の Canvas";
+    const title = text("title") || freshName(CANVAS_UNTITLED, [...input.list.map((row) => row.title), ...[...draft.boards.values()].map((board) => board.open.title)]);
     const made = openBoard(draft, { id: newCanvasId("cv"), title, items: [], selected: [], view: null, undo: { last: null, chat: null } });
     draft.home = made.open.id;
     push({ canvas: made.open.id, batch: made.batch, create: title });
@@ -298,5 +298,5 @@ export function canvasBriefLines(input: CanvasInput | undefined, world: AssetWor
 export function selectedLine(item: CanvasItem, world: AssetWorld): string {
   const view = canvasItemView(item, world);
   const name = view.title || view.excerpt.slice(0, 40);
-  return `[${item.id}] ${CANVAS_KIND_LABEL[item.kind]}「${name}」${item.ref && item.kind !== "snapshot" ? `（${item.kind}/${item.ref}）` : ""}`;
+  return `[${item.id}] ${CANVAS_KIND_LABEL[item.kind]}${name ? `「${name}」` : "（空）"}${item.ref && item.kind !== "snapshot" ? `（${item.kind}/${item.ref}）` : ""}`;
 }

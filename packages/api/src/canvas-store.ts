@@ -4,8 +4,10 @@ import {
   CANVAS_ITEMS_MAX,
   CANVAS_MAX,
   CANVAS_TITLE_MAX,
+  CANVAS_UNTITLED,
   adaptCanvasEdit,
   applyCanvasOps,
+  freshName,
   joinChange,
   newCanvasId,
   planCanvasEdit,
@@ -96,9 +98,7 @@ export type CanvasReply =
 
 const missing: CanvasReply = { ok: false, reason: "record_not_found", constraint: "この Canvas はもうありません" };
 
-function titleOf(raw: string): string {
-  return [...raw.trim()].slice(0, CANVAS_TITLE_MAX).join("") || "無題の Canvas";
-}
+const titleOf = (raw: string): string => [...raw.trim()].slice(0, CANVAS_TITLE_MAX).join("");
 
 export function handleCanvas(sql: SqlStorage, request: CanvasRequest, now: number): CanvasReply {
   if (request.do === "list") return { ok: true, list: listCanvases(sql) };
@@ -106,7 +106,7 @@ export function handleCanvas(sql: SqlStorage, request: CanvasRequest, now: numbe
     if (sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM canvas").one().n >= CANVAS_MAX) return { ok: false, reason: "too_many", constraint: `Canvas は${CANVAS_MAX}枚までです。使わないものを消してください` };
     const id = request.id && /^cv-[0-9a-z]{4,16}$/.test(request.id) ? request.id : newCanvasId("cv");
     // チャットの返答から作るときは id を先に決める。二度届いても、二枚作らない。
-    sql.exec("INSERT OR IGNORE INTO canvas (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)", id, titleOf(request.title), now, now);
+    sql.exec("INSERT OR IGNORE INTO canvas (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)", id, titleOf(request.title) || freshName(CANVAS_UNTITLED, listCanvases(sql).map((row) => row.title)), now, now);
     return { ok: true, canvas: readCanvas(sql, id)! };
   }
   if (!sql.exec("SELECT id FROM canvas WHERE id = ?", request.id).toArray()[0]) return missing;
@@ -114,6 +114,7 @@ export function handleCanvas(sql: SqlStorage, request: CanvasRequest, now: numbe
   switch (request.do) {
     case "read": return { ok: true, canvas: readCanvas(sql, id, request.full === true)! };
     case "rename":
+      if (!titleOf(request.title)) return { ok: false, reason: "invalid_value", constraint: "名前を書いてください" };
       sql.exec("UPDATE canvas SET title = ? WHERE id = ?", titleOf(request.title), id);
       return { ok: true, canvas: readCanvas(sql, id)! };
     case "remove":
