@@ -164,9 +164,9 @@ function withSummaryYen(session: Session, workflowId: string, at: number, yen: n
 }
 
 const REPORT_STATUS: Record<NonNullable<WorkflowRun["stopped"]> | "done", string> = {
-  done: "終わりました",
-  budget: "費用の上限で止めました",
-  timeout: "時間の上限で止めました",
+  done: "完了しました",
+  budget: "費用の上限で停止しました",
+  timeout: "時間切れで停止しました",
   no_budget: "費用の上限のため実行しませんでした",
   failed: "実行できませんでした"
 };

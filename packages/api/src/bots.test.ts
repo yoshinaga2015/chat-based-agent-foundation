@@ -466,7 +466,7 @@ describe("メールの文面", () => {
 
   it("まとめには、すぐ知らせた回と、変化のなかった回を書かない", () => {
     const run = (extra: object) => ({ id: "r", at: 10, endedAt: 11, trigger: "self", status: "finished", outcome: "progress", summary: "進めた", yen: 1, steps: [], sources: [], ...extra }) as BotDetail["runs"][number];
-    expect(digestText([{ name: "A", runs: [run({}), run({ outcome: "no_change" }), run({ mail: "sent", summary: "知らせた" })] }], 0)).toBe("■ A\n・前進: 進めた");
+    expect(digestText([{ name: "A", runs: [run({}), run({ outcome: "no_change" }), run({ mail: "sent", summary: "知らせた" })] }], 0)).toBe("■ A\n・成功: 進めた");
     expect(digestText([{ name: "A", runs: [run({ at: 1 })] }], 5)).toBeNull();
   });
 });

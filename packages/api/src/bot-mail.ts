@@ -74,7 +74,7 @@ export function digestText(bots: readonly { name: string; runs: readonly BotRunR
   const blocks = bots.flatMap(({ name, runs }) => {
     const told = runs.filter((run) => run.at >= since && run.trigger !== "trial" && run.trigger !== "talk" && run.status !== "running" && run.status !== "stopped" && run.outcome !== "no_change" && run.mail !== "sent");
     if (told.length === 0) return [];
-    return [[`■ ${name}`, ...[...told].reverse().map((run) => `・${run.outcome ? BOT_OUTCOME_LABEL[run.outcome] : "途中で止まった"}: ${run.summary}`)].join("\n")];
+    return [[`■ ${name}`, ...[...told].reverse().map((run) => `・${run.outcome ? BOT_OUTCOME_LABEL[run.outcome] : "中断"}: ${run.summary}`)].join("\n")];
   });
   return blocks.length > 0 ? blocks.join("\n\n") : null;
 }

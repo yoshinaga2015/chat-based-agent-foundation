@@ -46,12 +46,12 @@ const STATUS_VARIANT: Record<BotStatus, BadgeVariant> = { draft: "outline", acti
 const OUTCOME_VARIANT: Record<BotOutcome, BadgeVariant> = { no_change: "secondary", progress: "success", done: "info", stuck: "warning", ask: "warning" };
 /** 途中で終わった回。 */
 const STOP_LABEL: Record<Exclude<BotRunStatus, "running" | "finished">, string> = {
-  budget: "費用の上限で止めた",
-  timeout: "時間の上限で止めた",
+  budget: "費用上限で停止",
+  timeout: "時間切れ",
   failed: "失敗",
-  lost: "途中で止まった",
-  stopped: "止めた",
-  no_budget: "費用の上限"
+  lost: "中断",
+  stopped: "停止",
+  no_budget: "費用上限で未実行"
 };
 
 function whenText(at: number): string {
@@ -61,11 +61,11 @@ function whenText(at: number): string {
 }
 
 function wakeText(bot: BotView, stopped: boolean): string {
-  if (bot.summary.runningSince !== null) return "動いています";
+  if (bot.summary.runningSince !== null) return "実行中";
   if (bot.status !== "active") return BOT_STATUS_LABEL[bot.status];
   if (stopped) return "すべて停止中";
-  if (bot.summary.wakeAt === null) return "待っています";
-  return bot.summary.wakeAt <= Date.now() ? "まもなく動く" : `次 ${whenText(bot.summary.wakeAt)}`;
+  if (bot.summary.wakeAt === null) return "待機中";
+  return bot.summary.wakeAt <= Date.now() ? "まもなく実行" : `次回 ${whenText(bot.summary.wakeAt)}`;
 }
 
 /** 顔の目。持ち主を待っているときは、動いていなくても目を開ける。 */
@@ -230,7 +230,7 @@ export function BotsPane(props: {
                       <Faces people={room.members} size={22} />
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="truncate text-kumo-default">{room.last?.text ?? ""}</span>
-                        <span className="truncate text-xs text-kumo-subtle">{room.open ? "答えを待っています" : room.members.map((member) => member.name).join("、")}</span>
+                        <span className="truncate text-xs text-kumo-subtle">{room.open ? "回答待ち" : room.members.map((member) => member.name).join("、")}</span>
                       </span>
                     </button>
                   </li>
@@ -330,7 +330,7 @@ function BotDetail(props: {
               話しかける
             </Button>
             <Button size="sm" variant="secondary" type="button" disabled={running || props.stopped} onClick={() => void act(botActions.run(bot.id))}>
-              {running ? "動いています" : "今すぐ動かす"}
+              {running ? "実行中" : "今すぐ動かす"}
             </Button>
             <Button size="sm" variant="secondary" type="button" onClick={() => void act(botActions.pause(bot.id))}>
               <PauseIcon size={14} aria-hidden />
@@ -340,7 +340,7 @@ function BotDetail(props: {
         ) : (
           <>
             <Button size="sm" variant={bot.status === "draft" && !tried ? "primary" : "secondary"} type="button" disabled={running || props.stopped} onClick={props.onTrial}>
-              {running ? "試しています" : "試運転"}
+              {running ? "試運転中" : "試運転"}
             </Button>
             <Button size="sm" variant={bot.status === "draft" && !tried ? "secondary" : "primary"} type="button" disabled={running} onClick={() => void act(botActions.enable(bot.id, bot.version))}>
               <PlayIcon size={14} aria-hidden />
@@ -457,10 +457,10 @@ function RunRow(props: { run: BotRunView; names: ReadonlyMap<string, string> }) 
   return (
     <li className="flex flex-col gap-1 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        {run.status === "running" ? <Badge variant="info">動いています</Badge>
+        {run.status === "running" ? <Badge variant="info">実行中</Badge>
           : run.status === "finished" && run.outcome ? <Badge variant={OUTCOME_VARIANT[run.outcome]}>{BOT_OUTCOME_LABEL[run.outcome]}</Badge>
             : run.status === "finished" ? null : <Badge variant="secondary">{STOP_LABEL[run.status]}</Badge>}
-        {run.notified ? <Badge variant="warning">知らせ</Badge> : null}
+        {run.notified ? <Badge variant="warning">通知</Badge> : null}
         <span className="text-xs text-kumo-subtle tabular-nums">
           {whenText(run.at)}・{BOT_TRIGGER_LABEL[run.trigger]}{run.yen > 0 ? `・${yenText(run.yen)}` : ""}
         </span>

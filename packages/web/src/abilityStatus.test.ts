@@ -7,7 +7,7 @@ describe("abilityStatus", () => {
   });
 
   it("4 状態のラベル", () => {
-    expect(abilityStatusBadge("active")?.label).toBe("稼働");
+    expect(abilityStatusBadge("active")?.label).toBe("稼働中");
     expect(abilityStatusBadge("need_action")?.label).toBe("要対応");
     expect(abilityStatusBadge("error")?.label).toBe("エラー");
   });

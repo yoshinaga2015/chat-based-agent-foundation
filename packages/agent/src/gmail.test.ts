@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { GmailError, gmailCredentials, gmailSend, rfc5322 } from "./gmail";
 
 const credentials = { clientId: "cid", clientSecret: "csecret", refreshToken: "rtoken" };
-const message = { from: "owner@example.com", to: "owner@example.com", subject: "【fudo】定点観測：終わりました", text: "相場は月9.2万円でした。" };
+const message = { from: "owner@example.com", to: "owner@example.com", subject: "【fudo】定点観測：完了しました", text: "相場は月9.2万円でした。" };
 
 function decodeRaw(raw: string): string {
   const binary = atob(raw.replace(/-/g, "+").replace(/_/g, "/"));
