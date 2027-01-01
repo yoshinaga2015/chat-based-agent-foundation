@@ -51,9 +51,9 @@ export function RoomPane(props: {
 
   const people: RoomPerson[] = room?.members ?? [];
   return (
-    <section aria-label="Bot 同士の会話" className="flex min-w-0 flex-1 flex-col gap-4 p-0.5 sm:min-h-0">
+    <section aria-label="Bot 同士の会話" className="flex min-w-0 flex-col gap-4 p-0.5">
       <div className="flex items-center gap-2">
-        <Button size="sm" shape="square" variant="ghost" type="button" aria-label="一覧へ戻る" title="一覧へ戻る" className="sm:hidden" onClick={props.onBack}>
+        <Button size="sm" shape="square" variant="ghost" type="button" aria-label="戻る" title="戻る" onClick={props.onBack}>
           <ArrowLeftIcon size={16} aria-hidden />
         </Button>
         <Faces people={people} size={28} />
@@ -81,7 +81,7 @@ export function RoomPane(props: {
           </DropdownMenu>
         ) : null}
       </div>
-      <div className="flex min-w-0 flex-col gap-8 p-0.5 sm:min-h-0 sm:flex-1 sm:overflow-y-auto">
+      <div className="flex min-w-0 flex-col gap-8 p-0.5">
         {room ? room.turns.map((turn, index) => <div key={turn.id} ref={index === room.turns.length - 1 ? lastRef : undefined} className="scroll-mt-1"><Turn turn={turn} people={room.people} /></div>) : missing ? <Text variant="secondary" size="sm" as="p">この会話はもうありません</Text> : <div role="status"><Loader /><span className="sr-only">読み込み中</span></div>}
       </div>
     </section>

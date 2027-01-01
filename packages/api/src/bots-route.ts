@@ -40,6 +40,7 @@ import {
   insertReview,
   readAllStopped,
   readBot,
+  readBotMarks,
   readBotOverview,
   readOpenReview,
   readRoomRow,
@@ -433,6 +434,7 @@ export async function botsRoute(request: Request, url: URL, env: Env): Promise<R
   const now = Date.now();
   if (request.method === "GET") {
     if (url.pathname === "/api/bots") return json(200, await overview(env));
+    if (url.pathname === "/api/bots/marks") return json(200, await readBotMarks(env.DB, STUB_USER_ID));
     if (url.pathname === "/api/bots/detail") {
       const id = url.searchParams.get("id") ?? "";
       if (!(await readBot(env.DB, STUB_USER_ID, id))) return json(404, { reason: "record_not_found" });
