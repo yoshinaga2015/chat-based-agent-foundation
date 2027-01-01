@@ -43,7 +43,7 @@ function Answer(props: { ask: RoomAskView; turn: RoomTurnView; people: readonly 
   const { answer } = ask;
   /** 本文に書いてある出典は、重ねて出さない。 */
   const sources = answer?.sources.filter((url) => !answer.text.includes(url.replace(/\/$/, ""))) ?? [];
-  const mood: BotMood = ask.state === "sent" ? "working" : answer?.kind === "absent" ? "asleep" : "awake";
+  const mood: BotMood = ask.state === "sent" || ask.state === "queued" ? "working" : answer?.kind === "absent" ? "asleep" : "awake";
   return (
     <li className="flex min-w-0 items-start gap-2.5">
       <BotFace face={who.face} mood={mood} size={28} />
@@ -52,7 +52,7 @@ function Answer(props: { ask: RoomAskView; turn: RoomTurnView; people: readonly 
         {answer ? (
           answer.kind === "reply" ? <div className="min-w-0 break-words"><ChatMarkdown text={answer.text} /></div> : <p className="m-0 break-words text-kumo-subtle">{answer.kind === "decline" ? `担当ではありません。${answer.text}` : answer.text}</p>
         ) : (
-          <p role="status" className="fudo-status-shimmer m-0">{ask.state === "waiting" ? `${nested.map((item) => person(people, item.bot).name).join("、")} に聞いています…` : "考えています…"}</p>
+          <p role="status" className="fudo-status-shimmer m-0">{ask.state === "waiting" ? `${nested.map((item) => person(people, item.bot).name).join("、")} に聞いています…` : ask.held ? "順番を待っています…" : ask.looked ? "調べています…" : "考えています…"}</p>
         )}
         {sources.length > 0 ? (
           <ul aria-label="開いたページ" className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs">

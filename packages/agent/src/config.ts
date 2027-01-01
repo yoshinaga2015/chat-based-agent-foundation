@@ -9,6 +9,10 @@ export interface AiBinding {
 export interface ChatConfig {
   model: string;
   ai: AiBinding;
+  /** すぐ返す短い答え。数は出力の上限。 */
+  brief?: number;
+  /** false なら、答える前に考えさせない。Gemma は見えない所で長く考える（手元の実測で「やあ」に 8.6秒、考えなければ 0.5秒）。調べる仕事では使わない。数を間違え、頼んでいない書き込みを提案した。 */
+  think?: false;
 }
 
 /** AGENT_CHAT_MODEL 未設定時の既定。無料枠の候補で唯一、画像も同じモデルで読める。 */

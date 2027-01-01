@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { botConfigInput } from "./bots";
+import { quickAnswer, quickTalkMessages } from "./botTalk";
 import {
   ROOM_SAYS_MAX,
   ROOM_TURN_MS,
@@ -49,7 +51,10 @@ describe("部屋", () => {
     expect(JSON.stringify(dueTalks(state, "r"))).not.toContain("Aの答え");
     state = takeAnswer(state, last(state).asks[1]!.id, reply("Bの答え"), 1);
     expect(last(state)).toMatchObject({ state: "closing", yen: 2 });
-    expect(needsNote(last(state))).toBe(true);
+    // 短い答えは、並べて読むほうが早い。
+    expect(needsNote(last(state))).toBe(false);
+    const wordy = takeAnswer(takeAnswer(sendAll(room(["a", "b"])), "t1.1", reply("長".repeat(200)), 1), "t1.2", reply("長".repeat(60)), 1);
+    expect(needsNote(last(wordy))).toBe(true);
   });
 
   it("次の話には、前の話の答えが見える。答えが1つなら、まとめない", () => {
@@ -137,5 +142,23 @@ describe("部屋", () => {
     const say = { key: "a-r1", from: { kind: "bot" as const, id: "a" }, to: ["b"], text: "教えて" };
     const once = openTurn(emptyRoom(["a", "b"]), say, now);
     expect(openTurn(once, say, now)).toBe(once);
+  });
+});
+
+describe("調べずに答えさせてみる", () => {
+  const talkOf = (text: string) => dueTalks(openTurn(emptyRoom(["a"]), { from: { kind: "owner" }, to: ["a"], text }, 0), "r")[0]!.talk;
+  const checked = botConfigInput({ name: "A", purpose: "カードを見る" }, 0);
+  if (!checked.ok) throw new Error(checked.constraint);
+  const ask = (text: string) => quickTalkMessages(talkOf(text), { config: checked.config, tasks: [], recent: ["古いカードを見つけた"], waiting: [], now: "今日" });
+
+  it("挨拶や質問は試し、仕事の頼みは試さない", () => {
+    for (const text of ["やあ", "いま何してる？", "最近見つけたことを教えて", "どうして？", "もう調べてる？", "何をしてくれるの？"]) expect(ask(text), text).not.toBeNull();
+    for (const text of ["カードを足して", "期限を確認してください", "資料を作って", "追加をお願い", "長".repeat(301)]) expect(ask(text), text).toBeNull();
+    expect(ask("やあ")![1]!.content).toContain("古いカードを見つけた");
+  });
+
+  it("調べる必要があるという返事と、文でない返事は、答えにしない", () => {
+    expect(quickAnswer("こんにちは。")).toBe("こんにちは。");
+    for (const text of ["LOOK", " look。", "資料には記載されていません。", "", null, '{"reply":"x"}', "<reply>"]) expect(quickAnswer(text)).toBeNull();
   });
 });

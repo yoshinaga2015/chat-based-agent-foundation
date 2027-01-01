@@ -401,12 +401,12 @@ function reviewView(review: BotReview): Record<string, unknown> {
 }
 
 /** 画面に出す分。 */
-function roomView(row: RoomRow, state: RoomState): Record<string, unknown> {
+function roomView(row: RoomRow, state: RoomState, waits: ReadonlySet<string>): Record<string, unknown> {
   return {
     id: row.id,
     members: row.members,
     people: state.people,
-    turns: state.turns.map(roomTurnView)
+    turns: state.turns.map(roomTurnView).map((turn) => ({ ...turn, asks: turn.asks.map((ask) => (ask.state === "sent" && waits.has(ask.id) ? { ...ask, held: true } : ask)) }))
   };
 }
 
@@ -442,7 +442,8 @@ export async function botsRoute(request: Request, url: URL, env: Env): Promise<R
       const id = url.searchParams.get("id") ?? "";
       const row = await readRoomRow(env.DB, STUB_USER_ID, id);
       const state = row ? await readRoom(env, id) : null;
-      return row && state ? json(200, roomView(row, state)) : json(404, { reason: "record_not_found" });
+      const waits = new Set((await readBotOverview(env.DB, STUB_USER_ID)).bots.flatMap(({ summary }) => summary.held ?? []));
+      return row && state ? json(200, roomView(row, state, waits)) : json(404, { reason: "record_not_found" });
     }
     return json(404, { reason: "not_found" });
   }

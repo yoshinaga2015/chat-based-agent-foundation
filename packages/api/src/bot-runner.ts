@@ -1,7 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { UNATTENDED_MODEL, addSpend, costYen, roomNote, type BotPeer, type TokenUsage, aiChat, checkPages, installedAi, openTasks, productBrowserFetch, spentDayYen, spentMonthYen, unattendedCaps, type UnattendedCaps, type UnattendedSpend } from "agent";
+import { type BotTalk, UNATTENDED_MODEL, addSpend, costYen, hideIds, jstTime, linkRecords, quickAnswer, quickTalkMessages, roomNote, type BotPeer, type TokenUsage, aiChat, checkPages, installedAi, openTasks, productBrowserFetch, spentDayYen, spentMonthYen, unattendedCaps, type UnattendedCaps, type UnattendedSpend } from "agent";
 import { mergeCommit, runBot, settleDeskHitl, type Session } from "session";
-import type { BotRunJob, BotRunReport } from "./bot-do";
+import type { BotDetail, BotRunJob, BotRunReport } from "./bot-do";
 import { readBotOverview, reservedYen, reserveYen } from "./bot-store";
 import { botBrowserSession } from "./browser-act-do";
 import { STUB_USER_ID } from "./constants";
@@ -40,6 +40,7 @@ export class BotRunner extends WorkerEntrypoint {
     applyProcessEnv(env);
     applyAi(env);
     if (new URL(request.url).pathname === "/note") return Response.json(await runRoomNote(env, (await request.json()) as RoomNoteJob));
+    if (new URL(request.url).pathname === "/quick") return Response.json(await runQuickTalk(env, (await request.json()) as QuickJob));
     const job = (await request.json()) as BotRunJob;
     return Response.json(await runBotJob(env, job));
   }
@@ -112,6 +113,62 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
   return { kind, end, summary, yen, steps, sources, notify, proposal, ask, sites, answer, ...(pages && end.stopped === undefined ? { pages: pages.marks } : {}) };
 }
 
+const QUICK_TOKENS = 300;
+const NOTE_TOKENS = 700;
+/** すぐ返すための判断が、これより長くかかるなら待たない。 */
+const QUICK_WAIT_MS = 12_000;
+const QUICK_RUNS = 5;
+
+export interface QuickJob {
+  bot: string;
+  talk: BotTalk;
+  at: number;
+}
+
+/** text が null なら、調べてから答える。 */
+export interface QuickReport {
+  text: string | null;
+  outside: boolean;
+  yen: number;
+}
+
+/**
+ * 声をかけられた Bot が、手元の記録だけで答えられるなら、すぐ返す。ツールは渡さない。
+ * Bot の作業の順番を待たずに動くので、作業中でも返せる。何も変えないので、並んで動いてもぶつからない。
+ */
+export async function runQuickTalk(env: Env, job: QuickJob): Promise<QuickReport> {
+  const none = { text: null, outside: false, yen: 0 };
+  const ai = installedAi();
+  if (!ai) return none;
+  const [{ bots, reviews }, detail, base] = await Promise.all([
+    readBotOverview(env.DB, STUB_USER_ID),
+    env.BOT.get(env.BOT.idFromName(job.bot)).fetch("https://bot/detail").then(async (response) => (await response.json()) as BotDetail),
+    loadFullSession(env)
+  ]);
+  const bot = bots.find((row) => row.bot.id === job.bot)?.bot;
+  if (!bot || bot.status !== "active") return none;
+  const spend = base.desk.unattendedSpend;
+  const caps = unattendedCaps(process.env, base.desk.unattendedCaps);
+  // 使い切っていれば、ふつうの回が、そのことを答える。
+  if (spentDayYen(spend, job.at) >= caps.perDayYen || spentMonthYen(spend, job.at) >= caps.perMonthYen) return none;
+  const messages = quickTalkMessages(job.talk, {
+    config: bot.config,
+    tasks: openTasks(detail.state.tasks).map((task) => task.title),
+    recent: detail.runs.filter((run) => run.trigger !== "trial" && run.trigger !== "talk" && run.status === "finished").slice(0, QUICK_RUNS).map((run) => `${jstTime(run.at)}: ${run.summary}`),
+    waiting: reviews.filter((review) => review.botId === job.bot).map((review) => review.title),
+    now: jstTime(job.at)
+  });
+  if (!messages) return none;
+  const asked = aiChat({ model: UNATTENDED_MODEL, ai, brief: QUICK_TOKENS, think: false })({ messages, tools: [] }).catch(() => null);
+  const out = await Promise.race([asked, new Promise<null>((resolve) => setTimeout(() => resolve(null), QUICK_WAIT_MS))]);
+  if (!out) return none;
+  const yen = costYen(UNATTENDED_MODEL, out.usage ?? { input: 0, output: Math.max(0, out.tokens ?? 0) }) ?? 0;
+  const said = quickAnswer(out.content);
+  const names = new Map([...[...base.desk.board.cards].map(([id, card]): [string, string] => [id, card.title]), ...bots.map((row): [string, string] => [row.bot.id, row.bot.config.name])]);
+  await commitSession(env, { ...base, desk: { ...base.desk, unattendedSpend: addSpend(spend, job.at, yen) } }, base);
+  return { text: said === null ? null : hideIds(linkRecords(said, base.desk.domain), names), outside: detail.state.outside || job.talk.outside, yen };
+}
+
 export interface RoomNoteJob {
   messages: { role: "system" | "user"; content: string }[];
   at: number;
@@ -131,7 +188,7 @@ export async function runRoomNote(env: Env, job: RoomNoteJob): Promise<RoomNoteR
   const caps = unattendedCaps(process.env, base.desk.unattendedCaps);
   const budget = botRunBudget(caps, base.desk.unattendedSpend, { monthYen: 0, capYen: Number.POSITIVE_INFINITY }, await reservedYen(env.DB, STUB_USER_ID), job.at);
   if (!budget.ok) return none;
-  const chat = aiChat({ model: UNATTENDED_MODEL, ai });
+  const chat = aiChat({ model: UNATTENDED_MODEL, ai, brief: NOTE_TOKENS, think: false });
   let usage: TokenUsage = { input: 0, output: 0 };
   const summary = await roomNote(async (request) => {
     const out = await chat(request);

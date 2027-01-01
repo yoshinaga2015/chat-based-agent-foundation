@@ -72,6 +72,8 @@ export interface BotSummary {
   wakeAt: number | null;
   /** 走っている回が始まった時刻。走っていなければ無い。 */
   runningSince: number | null;
+  /** 声をかけられたが、前の作業をしていて、まだ読んでいない依頼。 */
+  held?: string[];
   last: { at: number; outcome: BotOutcome | null; text: string } | null;
   monthYen: number;
 }

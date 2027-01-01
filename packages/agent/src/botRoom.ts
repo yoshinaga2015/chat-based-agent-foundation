@@ -66,6 +66,8 @@ export interface RoomAsk {
   state: "queued" | "sent" | "waiting" | "done";
   /** もうほかの Bot に頼んだ。頼めるのは1回だけ。 */
   asked: boolean;
+  /** すぐには答えられず、調べてから答えることにした。 */
+  looked?: true;
   answer: RoomAnswer | null;
 }
 
@@ -225,6 +227,12 @@ export function markSent(state: RoomState, askId: string): RoomState {
   return changeTurn(state, found.turn.id, (turn) => ({ ...turn, asks: turn.asks.map((ask) => (ask.id === askId ? { ...ask, state: "sent" } : ask)) }));
 }
 
+/** すぐには答えられないと分かった。次からは、Bot の作業として届ける。 */
+export function markLooked(state: RoomState, askId: string): RoomState {
+  const found = turnOfAsk(state, askId);
+  return found ? changeTurn(state, found.turn.id, (turn) => ({ ...turn, asks: turn.asks.map((ask) => (ask.id === askId ? { ...ask, looked: true } : ask)) })) : state;
+}
+
 /** 答えを受け取る。止めた話や、期限の過ぎた話への答えは捨てるが、使った額だけは数える。 */
 export function takeAnswer(state: RoomState, askId: string, answer: RoomAnswer, yen: number): RoomState {
   const found = turnOfAsk(state, askId);
@@ -368,6 +376,10 @@ export interface RoomAskView {
   by: string | null;
   text: string;
   state: RoomAsk["state"];
+  /** Bot が前の作業をしているか、費用の枠が空くのを待っていて、まだ読んでいない。 */
+  held?: true;
+  /** すぐには答えられず、調べている。 */
+  looked?: true;
   answer: { kind: RoomAnswerKind; text: string; sources: string[] } | null;
 }
 
@@ -388,7 +400,7 @@ export interface RoomTurnView {
 export function roomTurnView({ id, at, from, text, state, end, asks, summary, yen }: RoomTurn): RoomTurnView {
   return {
     id, at, from, text, open: state !== "closed", closing: state === "closing", end, summary, yen,
-    asks: asks.map((ask) => ({ id: ask.id, bot: ask.bot, by: ask.by, text: ask.text, state: ask.state, answer: ask.answer ? { kind: ask.answer.kind, text: ask.answer.text, sources: ask.answer.sources } : null }))
+    asks: asks.map((ask) => ({ id: ask.id, bot: ask.bot, by: ask.by, text: ask.text, state: ask.state, ...(ask.looked && ask.state !== "done" ? { looked: true as const } : {}), answer: ask.answer ? { kind: ask.answer.kind, text: ask.answer.text, sources: ask.answer.sources } : null }))
   };
 }
 
@@ -411,6 +423,8 @@ export interface BotTalk {
   from: string;
   /** 持ち主が画面で書いた言葉か。 */
   owner: boolean;
+  /** 調べずに答えられるか、まだ試していない。 */
+  fresh: boolean;
   text: string;
   /** Bot から頼まれたとき、その元の話。 */
   about: string | null;
@@ -463,6 +477,7 @@ export function dueTalks(state: RoomState, roomId: string): { bot: string; talk:
           ask: ask.id,
           from: parent ? `Bot「${personName(state, parent.bot)}」` : speaker(state, turn.from),
           owner: !parent && turn.from.kind === "owner",
+          fresh: !parent && turn.from.kind === "owner" && !ask.looked && !ask.asked,
           text: !parent && turn.note ? `${ask.text}\n\n${turn.note}` : ask.text,
           about: parent ? `${speaker(state, turn.from)}: ${clip(turn.text, BEFORE_CHARS)}` : null,
           before: before.lines,
@@ -490,10 +505,14 @@ export function turnReplies(state: RoomState, turn: RoomTurn): { text: string; o
   };
 }
 
-/** 進行役がまとめるか。答えが2つ以上あるときだけ。 */
+/** これより短い答えは、並べて読むほうが早いので、まとめない（全員の合計の文字数）。 */
+const NOTE_MIN_CHARS = 240;
+
+/** 進行役がまとめるか。答えが2つ以上あり、読み比べるのに手間がかかるときだけ。 */
 export function needsNote(turn: RoomTurn): boolean {
   if (turn.from.kind === "bot" || turn.end === "stopped") return false;
-  return turn.asks.filter((ask) => ask.by === null && ask.answer?.kind === "reply").length >= 2;
+  const replies = turn.asks.filter((ask) => ask.by === null && ask.answer?.kind === "reply");
+  return replies.length >= 2 && replies.reduce((sum, ask) => sum + [...ask.answer!.text].length, 0) >= NOTE_MIN_CHARS;
 }
 
 const NOTE_SYSTEM = [
