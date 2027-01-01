@@ -18,6 +18,8 @@ export function shortcutHelp(mod: string): { action: string; keys: string[] }[] 
     { action: "1つ新しい会話へ移動", keys: [`${mod}⇧↑`] },
     { action: "1つ古い会話へ移動", keys: [`${mod}⇧↓`] },
     { action: "メッセージ欄にカーソル", keys: [`${mod}⇧M`] },
+    { action: "1つ前の自分の発言へ移動", keys: ["↑"] },
+    { action: "1つ後の自分の発言へ移動", keys: ["↓"] },
     { action: "応答を止める", keys: ["Esc"] }
   ];
 }
@@ -33,4 +35,15 @@ export function matchShortcut(event: ShortcutKey): Shortcut | null {
   if (mod && event.shiftKey && key === "m") return "focus-composer";
   if (!mod && !event.shiftKey && event.key === "Escape") return "stop";
   return null;
+}
+
+/**
+ * 自分の発言をたどる。at は今いる発言の番号で、メッセージ欄にいるときは count（いちばん新しい発言の次）。
+ * 返すのは次の番号。count ならメッセージ欄へ戻る。null は、たどる操作ではない。
+ */
+export function stepOwnLine(key: string, at: number, count: number): number | null {
+  if (key === "ArrowUp") return count === 0 ? null : Math.max(0, at - 1);
+  if (at >= count) return null;
+  if (key === "ArrowDown") return at + 1;
+  return key === "Escape" ? count : null;
 }

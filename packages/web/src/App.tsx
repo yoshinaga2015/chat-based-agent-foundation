@@ -80,7 +80,7 @@ import {
   type KeyboardEvent,
   type ReactNode
 } from "react";
-import { matchShortcut, shortcutHelp } from "./shortcuts";
+import { matchShortcut, shortcutHelp, stepOwnLine } from "./shortcuts";
 import {
   capabilityCatalog,
   MCP_FREE_BEARER_HINT,
@@ -1986,9 +1986,24 @@ function ChatPane(props: {
   useEffect(() => {
     if (!props.tokenCapReached) setTokenCapHidden(false);
   }, [props.tokenCapReached]);
+  /** 自分の発言をたどる。使ったキーなら true。欄の中の文字の移動は奪わないので、欄からは文の初めにいるときだけ。 */
+  function stepOwn(event: KeyboardEvent<HTMLElement>, from: HTMLElement | null): boolean {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return false;
+    const own = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-own-line]") ?? [])];
+    const next = stepOwnLine(event.key, from ? own.indexOf(from) : own.length, own.length);
+    if (next === null) return false;
+    // Esc で、走っている返答まで止めない。
+    event.preventDefault();
+    const target = own[next] ?? composerRef.current?.querySelector("textarea");
+    target?.focus({ preventScroll: true });
+    if (own[next]) own[next].scrollIntoView({ block: "nearest" });
+    return true;
+  }
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
+    // 前の発言を見ている間は、返答が進んでも引き戻さない。
+    if (document.activeElement instanceof HTMLElement && document.activeElement.matches("[data-own-line]:focus-visible")) return;
     // スマホ幅では会話の枠は伸びきり、文書がスクロールする。広い画面では枠の中でスクロールする。
     if (getComputedStyle(list).overflowY === "visible") {
       const page = document.scrollingElement;
@@ -2051,7 +2066,14 @@ function ChatPane(props: {
       {/* 画面に見出しは出さないが、読み上げで今どの画面かが分かるようにする（ほかの画面は見出しを出している）。 */}
       <h1 className="sr-only">会話</h1>
       <ReportDialog threadId={props.threadId} lineIndex={reportIndex} onOpenChange={(open) => { if (!open) setReportIndex(null); }} />
-      <div ref={listRef} className="chat-list relative flex min-h-0 flex-1 flex-col overflow-auto">
+      <div
+        ref={listRef}
+        className="chat-list relative flex min-h-0 flex-1 flex-col overflow-auto"
+        onKeyDown={(event) => {
+          // 押して選んだだけの発言では、矢印でふつうに送れるようにする。
+          if (event.target instanceof HTMLElement && event.target.matches("[data-own-line]:focus-visible")) stepOwn(event, event.target);
+        }}
+      >
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pt-0.5 pb-1">
         {props.lines.length === 0 && props.runs.length === 0 ? (
           <Empty title="まだやり取りはありません" />
@@ -2213,7 +2235,10 @@ function ChatPane(props: {
             maxRows={6}
             onValueChange={props.onDraft}
             onKeyDown={(event) => {
-              if (!mention.onKey(event)) props.onKeyDown(event);
+              if (mention.onKey(event)) return;
+              const { selectionStart, selectionEnd } = event.currentTarget;
+              if (selectionStart === 0 && selectionEnd === 0 && stepOwn(event, null)) return;
+              props.onKeyDown(event);
             }}
           />
           <ModelPicker
@@ -4568,7 +4593,8 @@ function Message({
         ) : null}
         {showBubble ? (
         <div
-          className={`rounded-2xl px-3.5 py-2.5 ${mine ? "bg-fudo-chat-mine" : "flex flex-col gap-3 bg-transparent"}`}
+          className={`rounded-2xl px-3.5 py-2.5 ${mine ? "scroll-my-3 bg-fudo-chat-mine outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand" : "flex flex-col gap-3 bg-transparent"}`}
+          {...(mine ? { "data-own-line": "", tabIndex: -1, role: "group", "aria-label": "自分の発言" } : {})}
         >
           {line.attachments && line.attachments.length > 0 ? (
             <Text variant="secondary" size="sm" as="p">
