@@ -44,7 +44,11 @@ export function presentDraftTool(args: unknown): unknown {
   if (!isRecord(args) || typeof args.body !== "string") {
     return { ok: false, reason: "invalid_value", detail: { constraint: "body が要る" } };
   }
-  const body = args.body.trim();
+  // 記録へのリンクは製品の中でしか開けない。外で使う文には、題だけを残す。
+  const body = args.body.trim().replace(/\[([^\]]+)\]\((?:record|#)[^)]*\)/g, "$1");
+  if (/^\s*\|.*\|\s*\n\s*\|[\s:|-]+\|\s*$/m.test(body)) {
+    return { ok: false, reason: "invalid_value", detail: { constraint: "文案の面では Markdown の表が記号のまま出る。表は compare_rows の columns と rows で出す" } };
+  }
   if (!body) {
     return { ok: false, reason: "invalid_value", detail: { constraint: "body が空" } };
   }

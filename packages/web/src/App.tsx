@@ -8,8 +8,10 @@ import {
   Dialog,
   DropdownMenu,
   Empty,
+  Input,
   InputArea,
   LayerCard,
+  LayerDialog,
   Link,
   Loader,
   Select,
@@ -31,6 +33,7 @@ import {
   CircleDashedIcon,
   ClockIcon,
   DotsSixVerticalIcon,
+  DotsThreeIcon,
   FlowArrowIcon,
   FrameCornersIcon,
   HourglassMediumIcon,
@@ -42,6 +45,7 @@ import {
   NoteIcon,
   PaperclipIcon,
   PaperPlaneTiltIcon,
+  PencilSimpleIcon,
   PlugsConnectedIcon,
   PlayIcon,
   PlusIcon,
@@ -51,6 +55,7 @@ import {
   SparkleIcon,
   StopIcon,
   TerminalWindowIcon,
+  TrashIcon,
   CalculatorIcon,
   EnvelopeSimpleIcon,
   FileTextIcon,
@@ -67,6 +72,7 @@ import {
   Fragment,
   Suspense,
   useEffect,
+  useId,
   useRef,
   useState,
   type DragEvent,
@@ -95,6 +101,8 @@ import {
   openSpeakStream,
   postBrowserHandoffType,
   postJson,
+  searchThreads,
+  submit,
   deleteVault,
   apiFetch,
   postMail,
@@ -110,6 +118,11 @@ import {
   type SpeakAttachPayload
 } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { NEW_DRAFT, readDraft, saveDraft } from "./drafts";
+import { placeSearch, readPlace } from "./place";
+import { PostError, reportOpFailure } from "./opFailure";
+import { OpFailureNotice } from "./OpFailureNotice";
+import { ErrorBoundary, LoadFailure } from "./ui/ErrorBoundary";
 import { clockText, dayBreaks, dayKey, dayLabel, fullTimeText } from "./chatTime";
 import { abilityStatusBadge, mcpConnectionStatus, type AbilityStatus } from "./abilityStatus";
 import {
@@ -215,27 +228,26 @@ import { AiTrail, ContextTrail, TouchedContext, useAiTouched } from "ai-glow";
 const ATTACH_HINT = `PDF / PNG / JPEG、${SPEAK_ATTACH_MAX_COUNT}件まで、1件3MB・合計12MBまで`;
 const CARD_DRAG = "application/x-fudo-card";
 
+/** まだ何も話していない会話の見え方。 */
+const BLANK_THREAD = {
+  activeThreadId: null,
+  lines: [],
+  planPending: false,
+  pendingPlan: null,
+  pendingHeld: false,
+  pendingDelete: null,
+  pendingMcp: null,
+  pendingWorkflow: null,
+  pendingAgentWrite: null,
+  pendingBrowserHandoff: null
+} satisfies Partial<ProductView>;
+
 export function App() {
   const restored = useRef(takeRestoreState());
   const [view, setView] = useState<ProductView | null>(null);
   const [pane, setPane] = useState<Pane>(() => {
-    const fromQuery = new URLSearchParams(window.location.search).get("pane");
-    if (
-      fromQuery === "ability" ||
-      fromQuery === "kanban" ||
-      fromQuery === "chat" ||
-      fromQuery === "documents" ||
-      fromQuery === "settings" ||
-      fromQuery === "workspace" ||
-      fromQuery === "artifacts" ||
-      fromQuery === "bots" ||
-      fromQuery === "canvas"
-    ) {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("pane");
-      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
-      return fromQuery;
-    }
+    const here = readPlace(window.location.search).pane;
+    if (here) return here;
     return restored.current?.pane ?? "chat";
   });
   const [colorPreference, setColorPreference] = useState<ColorPreference>(() => readColorPreference());
@@ -250,7 +262,16 @@ export function App() {
     setFormsGallery(false);
     clearGallerySearchParam();
   }
-  const [draft, setDraft] = useState(() => restored.current?.draft ?? "");
+  const [draft, setDraftNow] = useState(() => restored.current?.draft ?? "");
+  /** 入力欄が指している会話。書きかけは会話ごとに覚える。 */
+  const draftKey = useRef<string | null>(null);
+  const setDraft = useCallback((next: string | ((now: string) => string)) => {
+    setDraftNow((now) => {
+      const text = typeof next === "function" ? next(now) : next;
+      if (draftKey.current) saveDraft(draftKey.current, text);
+      return text;
+    });
+  }, []);
   const [error, setError] = useState("");
   const [attachments, setAttachments] = useState<SpeakAttachPayload[]>([]);
   /** チャット欄の下で選んだスキル。次に送る発言に添える。 */
@@ -300,14 +321,22 @@ export function App() {
     return () => media.removeEventListener("change", onChange);
   }, [colorPreference]);
 
-  useEffect(() => {
-    clearReloadedFlag();
+  /** 最初の読み込みができなかった。 */
+  const [bootFailed, setBootFailed] = useState(false);
+  function boot() {
+    setBootFailed(false);
     void getSession().then((next) => {
       setView(next);
       viewingThreadIdRef.current = next.activeThreadId;
       const running = next.activeSpeaks ?? (next.activeSpeak ? [next.activeSpeak] : []);
       for (const run of running) void resumeSpeakRun(run.runId, run.threadId, lineFromLabel(run.label));
-    });
+      goToThread(readPlace(window.location.search).thread, next);
+    }).catch(() => setBootFailed(true));
+  }
+  useEffect(() => {
+    clearReloadedFlag();
+    boot();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -339,6 +368,73 @@ export function App() {
   }, [pane, draft]);
 
   useEffect(() => subscribeReloadPhase(() => setBuildPhase(reloadPhase())), []);
+
+  /** 会話を移っている途中（moving）か、移り終えたところ（moved）か。 */
+  const threadMove = useRef<"moving" | "moved" | null>(null);
+  const [placeTick, setPlaceTick] = useState(0);
+  const placeBefore = useRef<Pane | null>(null);
+  const loaded = view !== null;
+  const openThreadId = view?.activeThreadId ?? null;
+  useEffect(() => {
+    // 会話を開いている途中は待つ。途中の会話まで「戻る」の行き先に残さない。
+    if (!loaded || threadMove.current === "moving") return;
+    const moved = threadMove.current === "moved" || (placeBefore.current !== null && placeBefore.current !== pane);
+    threadMove.current = null;
+    placeBefore.current = pane;
+    const next = placeSearch(window.location.search, { pane, thread: openThreadId });
+    if (next === window.location.search) return;
+    // 自分で移ったときだけ履歴に足す。ほかの端末で会話が替わったときなどは、今の行き先を書き換えるだけにする。
+    window.history[moved ? "pushState" : "replaceState"]({}, "", window.location.pathname + next + window.location.hash);
+  }, [loaded, pane, openThreadId, placeTick]);
+  useEffect(() => {
+    const onPop = () => {
+      const place = readPlace(window.location.search);
+      // 戻った先を、もう一度履歴に足さない。
+      placeBefore.current = null;
+      setEditingThreadId(null);
+      setPane(place.pane ?? "chat");
+      goToThread(place.thread);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** 会話ごとの、まだ送っていない添付と選んだスキル。文は端末に残し、こちらは画面を閉じるまで覚える。 */
+  const parked = useRef(new Map<string, { attachments: SpeakAttachPayload[]; skill: string | null }>());
+  const composerNow = useRef({ attachments, skill: skillPick });
+  composerNow.current = { attachments, skill: skillPick };
+  /** この画面で作った会話。新しい会話の入力欄に書いていたものを、その会話へ引き継ぐ。 */
+  const bornThread = useRef<string | null>(null);
+
+  /** 入力欄を、別の会話のものに替える。carry なら、今の中身を持っていく。 */
+  function switchComposer(key: string, carry: boolean) {
+    const before = draftKey.current;
+    if (before === key) return;
+    draftKey.current = key;
+    const kept = readDraft(key);
+    if (carry) {
+      if (before) saveDraft(before, "");
+      setDraft((now) => [kept, now].filter((part) => part.trim()).join("\n\n"));
+      return;
+    }
+    if (before) parked.current.set(before, composerNow.current);
+    const next = parked.current.get(key);
+    parked.current.delete(key);
+    setAttachments(next?.attachments ?? []);
+    setSkillPick(next?.skill ?? null);
+    setDraftNow(kept);
+  }
+  useEffect(() => {
+    if (!loaded) return;
+    const before = draftKey.current;
+    const born = openThreadId !== null && bornThread.current === openThreadId;
+    if (born) bornThread.current = null;
+    // 更新の再読み込みから戻した書きかけも、開いた会話のものにする。
+    const restoredDraft = before === null && draft.trim() !== "" && readDraft(openThreadId ?? NEW_DRAFT).trim() === "";
+    switchComposer(openThreadId ?? NEW_DRAFT, restoredDraft || (born && before === NEW_DRAFT));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, openThreadId]);
 
   useEffect(() => {
     return () => {
@@ -388,6 +484,7 @@ export function App() {
           // 新しい会話で送ったときは、サーバーが受け付けた時点で会話を作る。まだ新しい会話を見ていれば、その会話を開いたことにする。
           if (threadId && run.threadId === null && viewingThreadIdRef.current === null) {
             showThreadProgress(threadId);
+            bornThread.current = threadId;
             setView((current) => (current && current.activeThreadId === null ? { ...current, activeThreadId: threadId } : current));
           }
         }
@@ -483,8 +580,8 @@ export function App() {
 
   async function resumeSpeakRun(runId: string, threadId: string | null, line: ThreadLine | null) {
     if (runsRef.current.some((run) => run.runId === runId)) return;
+    // 画面は移さない。返答が走っている会話には、一覧に印が出る。
     const { key, abort } = beginRun({ threadId, line, runId }, "再開しています…");
-    showChat();
     let response: Response;
     try {
       response = await openSpeakStream(runId, { signal: abort.signal });
@@ -517,7 +614,7 @@ export function App() {
     return { speak: { id: focus.id, selected: focus.picks.map((pick) => pick.id), view: seen?.id === focus.id ? seen.view : { x: 0, y: 0, w: 0, h: 0 } }, picks: focus.picks };
   }
 
-  async function send(text: string, payloads: SpeakAttachPayload[], started?: { key: string; abort: AbortController }, written = false) {
+  async function send(text: string, payloads: SpeakAttachPayload[], started?: { key: string; abort: AbortController }, written = false, typed?: { text: string; skill: string | null }) {
     const utterance = text.trim();
     if (!utterance && payloads.length === 0) {
       if (started) dropRun(started.key);
@@ -528,8 +625,25 @@ export function App() {
       return;
     }
     // 走っている返答があっても止めない。この指示は別の返答として並んで走る。
-    const originThreadId = viewRef.current?.activeThreadId ?? null;
+    // 新しい会話を作っている途中なら、作り終えるのを待って、その会話に送る。
+    const making = creating.current;
+    let target = making ? null : viewRef.current?.activeThreadId ?? null;
     const canvas = canvasForSpeak(written);
+    /** 届かなかった文、添付、添えた項目を入力欄へ戻す。待つ間に書き足した文は、後ろに残す。 */
+    const giveBack = () => {
+      const home = target ?? NEW_DRAFT;
+      if (draftKey.current !== home) {
+        // 送ったあとで別の会話へ移っていた。今の会話に混ぜず、送った会話の欄に戻す。
+        const held = parked.current.get(home);
+        saveDraft(home, [typed?.text ?? utterance, readDraft(home)].filter((part) => part.trim()).join("\n\n"));
+        parked.current.set(home, { attachments: [...payloads, ...(held?.attachments ?? [])], skill: held?.skill ?? typed?.skill ?? null });
+        return;
+      }
+      setDraft((now) => [typed?.text ?? utterance, now].filter((part) => part.trim()).join("\n\n"));
+      if (typed?.skill) setSkillPick((now) => now ?? typed.skill);
+      setAttachments((now) => [...payloads, ...now]);
+      if (written && canvas) setCanvasFocus((focus) => (focus && focus.id === canvas.speak.id && focus.picks.length === 0 ? { ...focus, picks: canvas.picks } : focus));
+    };
     setError("");
     setDraft("");
     setAttachments([]);
@@ -543,21 +657,29 @@ export function App() {
       ...(canvas && canvas.picks.length > 0 ? { refs: canvas.picks.map((pick) => ({ canvas: canvas.speak.id, item: pick.id, kind: pick.kind, ref: "", title: pick.title })) } : {}),
       at: Date.now()
     };
-    const { key, abort } = started ?? beginRun({ threadId: originThreadId, line });
+    const { key, abort } = started ?? beginRun({ threadId: target, line });
     if (started) setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, line, status: "送っています…" })));
+    if (making) {
+      target = await making;
+      setRuns((prev) => patchRun(prev, key, (item) => ({ ...item, threadId: target })));
+    }
     let response: Response;
     try {
-      response = await openSpeak(utterance, payloads, { signal: abort.signal, ...(canvas ? { canvas: canvas.speak } : {}) });
+      response = await openSpeak(utterance, payloads, { signal: abort.signal, threadId: target, ...(canvas ? { canvas: canvas.speak } : {}) });
     } catch {
       const aborted = abort.signal.aborted;
       dropRun(key);
-      if (!aborted) setError("送信に失敗しました");
+      if (!aborted) {
+        giveBack();
+        setError("送れませんでした。書いた内容は、送った会話の入力欄に戻しました");
+      }
       return;
     }
     if (!response.ok) {
       dropRun(key);
+      giveBack();
       const body = await response.json().catch(() => ({})) as { reason?: string };
-      setError(speakError(body.reason) || "送信に失敗しました");
+      setError(speakError(body.reason) || "送れませんでした。書いた内容は、送った会話の入力欄に戻しました");
       return;
     }
     await attachSpeakStream(response, key);
@@ -613,7 +735,7 @@ export function App() {
         setArtifactSelect((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 }));
         leaveGallery();
         setPane("artifacts");
-      });
+      }).catch(reportOpFailure);
     };
     window.addEventListener("fudo-artifact", onArtifact);
     return () => window.removeEventListener("fudo-artifact", onArtifact);
@@ -690,7 +812,7 @@ export function App() {
       return;
     }
     setSkillPick(null);
-    void send(utterance, attachments, undefined, true);
+    void send(utterance, attachments, undefined, true, { text: draft, skill: skillPick });
   }
 
   /** 返答を止める。key を渡せばその返答だけ、なければ今の会話で走っている返答をすべて。ほかの会話の返答は止めない。 */
@@ -722,28 +844,74 @@ export function App() {
     }
   }
 
+  /** 会話を移る頼みの番号。あとから別の会話へ移ったら、前の頼みの応答で画面を変えない。 */
+  const moveSeq = useRef(0);
+  /** 開くのを頼んでいる会話。 */
+  const wantThread = useRef<string | null>(null);
+  /** 作っている途中の会話。作れたら id、作れなければ null。 */
+  const creating = useRef<Promise<string | null> | null>(null);
+
+  /** 会話を移り終えた。push なら「戻る」の行き先に足す。移れなかったら、開いたままの会話の進み具合を見る。 */
+  function settleMove(seq: number, moved: boolean, push: boolean) {
+    if (seq !== moveSeq.current) return;
+    wantThread.current = null;
+    if (!moved) showThreadProgress(viewRef.current?.activeThreadId ?? null);
+    threadMove.current = moved && push ? "moved" : null;
+    setPlaceTick((tick) => tick + 1);
+  }
+
+  function selectThread(id: string, push: boolean) {
+    const seq = ++moveSeq.current;
+    wantThread.current = id;
+    threadMove.current = "moving";
+    showThreadProgress(id);
+    void submit("/api/thread", { id }, (next) => {
+      if (seq !== moveSeq.current) return;
+      setView(next);
+      showThreadProgress(next.activeThreadId);
+    }).then((moved) => settleMove(seq, moved, push));
+  }
+
+  /** URL の指す会話を開く（再読み込み、戻る、進む）。消えた会話なら、今の会話のまま。 */
+  function goToThread(id: string | null, now: ProductView | null = viewRef.current) {
+    if (!id || !now || id === (wantThread.current ?? now.activeThreadId) || !now.threads.some((thread) => thread.id === id)) return;
+    selectThread(id, false);
+  }
+
   function createThread() {
     setEditingThreadId(null);
     leaveGallery();
     setPane("chat");
+    const before = viewRef.current;
+    const seq = ++moveSeq.current;
+    wantThread.current = null;
+    threadMove.current = "moving";
     showThreadProgress(null);
-    void postJson("/api/thread", {}).then((next) => {
+    // 作り終えるのを待たずに空の会話を見せる。すぐに書き始めた文が、前の会話の書きかけに混ざらない。
+    if (before) setView({ ...before, ...BLANK_THREAD });
+    setComposerFocusNonce((n) => n + 1);
+    let made: string | null = null;
+    const work = submit("/api/thread", {}, (next) => {
+      made = next.activeThreadId;
+      if (seq !== moveSeq.current) return;
+      bornThread.current = made;
       setView(next);
-      showThreadProgress(next.activeThreadId);
-      setComposerFocusNonce((n) => n + 1);
+      showThreadProgress(made);
+    }).then((moved) => {
+      if (creating.current === work) creating.current = null;
+      if (!moved && seq === moveSeq.current && before) setView(before);
+      settleMove(seq, moved, true);
+      return made;
     });
+    creating.current = work;
   }
 
   function openThread(id: string) {
     setEditingThreadId(null);
     leaveGallery();
     setPane("chat");
-    if (id === viewRef.current?.activeThreadId) return;
-    showThreadProgress(id);
-    void postJson("/api/thread", { id }).then((next) => {
-      setView(next);
-      showThreadProgress(next.activeThreadId);
-    });
+    if (id === (wantThread.current ?? viewRef.current?.activeThreadId)) return;
+    selectThread(id, true);
   }
 
   function stepThread(delta: -1 | 1) {
@@ -798,12 +966,16 @@ export function App() {
           const threadId = view.activeThreadId;
           const target = threadId
             ? Promise.resolve(threadId)
-            : postJson("/api/thread", {}).then((next) => next.activeThreadId);
+            : postJson("/api/thread", {}).then((next) => {
+              bornThread.current = next.activeThreadId;
+              return next.activeThreadId;
+            });
           void target.then(async (id) => {
             if (!id) return;
-            const next = await postJson("/api/thread", { id, model });
-            if (Array.isArray(next.threads)) setView(next);
-            else setError("このモデルは選択できません");
+            setView(await postJson("/api/thread", { id, model }));
+          }).catch((error: unknown) => {
+            if (error instanceof PostError && error.status === 400) setError("このモデルは選択できません");
+            else reportOpFailure(error);
           });
         }}
         onDraft={setDraft}
@@ -813,12 +985,12 @@ export function App() {
           void stopSpeaking(key);
         }}
         onDismissNotice={() => {
-          void postJson("/api/notice", { scope: "notice" }).then(setView);
+          void submit("/api/notice", { scope: "notice" }, setView);
         }}
         onPlan={(decision) => {
           // 削除とパックの保留は承認時に卓が適用済み。「続けて。」だと、済んだ操作をもう一度承認待ちと言い直す。
           const skipContinue = decision === "approve" && (view.pendingDelete !== null || view.pendingMcp !== null || view.pendingWorkflow !== null || view.pendingHeld === true);
-          void postJson("/api/plan", { decision, threadId: view.activeThreadId }).then((next) => {
+          void submit("/api/plan", { decision, threadId: view.activeThreadId }, (next) => {
             setView(next);
             if (decision === "approve" && !skipContinue) void send("続けて。", []);
           });
@@ -856,7 +1028,7 @@ export function App() {
             setError("このフォームは送れません");
             return;
           }
-          void postJson(request.path, request.body).then(setView);
+          void submit(request.path, request.body, setView);
         }}
         onBrowserHandoffComplete={(outcome) => {
           void completeHandoff(outcome ?? "done");
@@ -892,6 +1064,7 @@ export function App() {
 
   return (
     <>
+    <OpFailureNotice />
     <ActionConfirmDialog
       confirm={actionAsk?.confirm ?? null}
       onCancel={() => setActionAsk(null)}
@@ -967,8 +1140,9 @@ export function App() {
             onOpenThread={openThread}
           />
         </Sidebar.Content>
-        <Sidebar.Footer className="group-data-[state=collapsed]/sidebar:h-auto group-data-[state=collapsed]/sidebar:py-2">
-          <div className="flex w-full items-center gap-1 group-data-[state=collapsed]/sidebar:flex-col">
+        {/* 幅が足りなければ折り返す。1行に固定すると、端のボタンが切れて押せない。指で使う画面はボタンが大きいので、間を詰めて1行に収める。 */}
+        <Sidebar.Footer className="h-auto min-h-12 py-2">
+          <div className="flex w-full flex-wrap items-center gap-1 pointer-coarse:-mx-2 pointer-coarse:w-[calc(100%+1rem)] pointer-coarse:justify-between pointer-coarse:gap-0 group-data-[state=collapsed]/sidebar:flex-col">
           <SidebarPaneButtons
             pane={pane}
             documentsEnabled={view?.documentsEnabled === true}
@@ -1001,10 +1175,13 @@ export function App() {
             />
           </div>
         ) : null}
+        <ErrorBoundary resetKey={`${pane}:${openThreadId ?? ""}`}>
         {dashboardGallery ? (
           <DashboardGallery />
         ) : formsGallery ? (
           <FormsGallery />
+        ) : !view && bootFailed ? (
+          <LoadFailure onRetry={boot} />
         ) : !view ? (
           <div role="status" className="flex min-h-0 flex-1 items-center justify-center">
             <Loader />
@@ -1046,12 +1223,16 @@ export function App() {
             unattendedCost={view?.unattendedCost ?? null}
             botAskFirst={view?.botAskFirst === true}
             onBotAskFirst={(on) => {
-              void botActions.askFirst(on).then(() => getSession()).then(setView).catch(() => undefined);
+              void botActions.askFirst(on).then(async (result) => {
+                if (!result.ok) throw new PostError(500, null);
+                setView(await getSession());
+              }).catch(reportOpFailure);
             }}
             onMailEnabled={(enabled) => {
               void postMailEnabled(enabled).then((result) => {
-                if (result.ok) setView(result.view);
-              });
+                if (!result.ok) throw new PostError(500, result.reason);
+                setView(result.view);
+              }).catch(reportOpFailure);
             }}
             developerMode={developerMode}
             colorPreference={colorPreference}
@@ -1091,10 +1272,11 @@ export function App() {
             onChange={setView}
           />
         )}
+        </ErrorBoundary>
         {/* ワークスペースは一度開いたら作り直さず隠す。戻ったときに手元の内容をすぐ出し、裏で読み直す。 */}
         {view && !dashboardGallery && !formsGallery && workspaceOpened.current && registeredWorkspace() ? (
           <div className={pane === "workspace" ? "contents" : "hidden"}>
-            <WorkspaceFrame target={workspaceTarget} active={pane === "workspace"} />
+            <ErrorBoundary resetKey={pane}><WorkspaceFrame target={workspaceTarget} active={pane === "workspace"} /></ErrorBoundary>
           </div>
         ) : null}
       </main>
@@ -1398,6 +1580,30 @@ function ShortcutKeys(props: {
   return null;
 }
 
+/** 発言まで含めて探す。打つ手が止まってから送る。結果は会話の id と、見つかったところの前後。null はまだ届いていない。 */
+function useThreadSearch(query: string | null): Map<string, string> | null {
+  const [found, setFound] = useState<Map<string, string> | null>(null);
+  const word = (query ?? "").trim();
+  useEffect(() => {
+    setFound(null);
+    if (!word) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      void searchThreads(word).then((rows) => {
+        if (!stale) setFound(new Map(rows.map((row) => [row.id, row.snippet])));
+      }).catch(() => {
+        // 発言の中は探せなくても、題の一致は出ている。
+        if (!stale) setFound(new Map());
+      });
+    }, 250);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [word]);
+  return found;
+}
+
 function SidebarThreadList(props: {
   pane: Pane;
   threads: ProductView["threads"];
@@ -1411,12 +1617,36 @@ function SidebarThreadList(props: {
 }) {
   const closeDrawer = useCloseMobileDrawer();
   const running = new Set(props.runningThreadIds);
+  /** 探している語。null は探していない。 */
+  const [query, setQuery] = useState<string | null>(null);
+  const found = useThreadSearch(query);
+  const key = (query ?? "").normalize("NFKC").toLowerCase().trim();
+  // 題の一致はその場で出し、発言の一致はサーバーの結果が届いたら足す。
+  const shown = key
+    ? props.threads.flatMap((thread) => {
+      const hit = found?.get(thread.id);
+      return hit !== undefined || thread.title.normalize("NFKC").toLowerCase().includes(key) ? [{ ...thread, snippet: hit ?? "" }] : [];
+    })
+    : props.threads.map((thread) => ({ ...thread, snippet: "" }));
   // AI が会話の題を付けたり変えたりしたら、題に光を流す。新しく作った会話は光らせない。
   const threadTouched = useAiTouched("threads", Object.fromEntries(props.threads.map((thread) => [thread.id, thread.title])), { ignoreNew: true });
   return (
     <Sidebar.Group>
       <div className="mt-4 mb-2 flex items-center gap-1 px-1 group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:px-0 [[data-sidebar=group]:first-child_&]:mt-2">
         <span className="min-w-0 flex-1 truncate px-2 text-sm font-medium text-kumo-subtle group-data-[state=collapsed]/sidebar:hidden">会話</span>
+        <Button
+          size="sm"
+          shape="square"
+          variant={query === null ? "ghost" : "secondary"}
+          type="button"
+          aria-label="会話を探す"
+          title="会話を探す"
+          aria-expanded={query !== null}
+          className="group-data-[state=collapsed]/sidebar:hidden"
+          onClick={() => setQuery(query === null ? "" : null)}
+        >
+          <MagnifyingGlassIcon size={14} aria-hidden />
+        </Button>
         <Button
           size="sm"
           shape="square"
@@ -1433,21 +1663,44 @@ function SidebarThreadList(props: {
           <PlusIcon size={14} aria-hidden />
         </Button>
       </div>
+      {query !== null ? (
+        <div className="mb-2 px-1 group-data-[state=collapsed]/sidebar:hidden">
+          <Input
+            size="sm"
+            type="search"
+            autoFocus
+            aria-label="会話を探す"
+            placeholder="題や発言の語"
+            className="w-full"
+            value={query}
+            onValueChange={setQuery}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery(null);
+            }}
+          />
+          {key && shown.length === 0 && found ? <p role="status" className="m-0 px-2 pt-3 text-sm text-kumo-subtle">見つかりません</p> : null}
+        </div>
+      ) : null}
       {/* 閉じた細い帯では題が1字に切れて読めないので、一覧は出さない。新しい会話のボタンだけ残す。 */}
       <Sidebar.Menu className="group-data-[state=collapsed]/sidebar:hidden">
-        {props.threads.map((thread) => (
-          <Sidebar.MenuItem key={thread.id}>
+        {shown.map((thread) => (
+          <Sidebar.MenuItem key={thread.id} className="group/thread relative">
             {props.editingThreadId === thread.id ? (
               <ThreadTitleEditor
                 title={thread.title}
                 onCancel={() => props.onEditingThreadId(null)}
                 onSave={(title) => {
                   props.onEditingThreadId(null);
-                  void postJson("/api/thread", { id: thread.id, title }).then(props.onView);
+                  void submit("/api/thread", { id: thread.id, title }, props.onView);
                 }}
               />
             ) : (
+              <>
               <Sidebar.MenuButton
+                className={`pr-9 ${thread.snippet ? "h-auto min-h-8.5 py-1.5" : ""}`}
                 active={props.pane === "chat" && thread.id === props.activeThreadId}
                 onClick={() => {
                   closeDrawer();
@@ -1461,6 +1714,7 @@ function SidebarThreadList(props: {
                 <span className="relative min-w-0 flex-1 truncate rounded-sm">
                   <AiTrail count={threadTouched.get(thread.id)} />
                   {thread.title}
+                  {thread.snippet ? <span className="block truncate text-xs font-normal text-kumo-subtle">{thread.snippet}</span> : null}
                 </span>
                 {running.has(thread.id) ? null : thread.awaiting === "handoff" ? (
                   <span className="flex shrink-0 text-kumo-warning" role="img" aria-label="ブラウザ使用中" title="ブラウザ使用中">
@@ -1480,6 +1734,41 @@ function SidebarThreadList(props: {
                   </span>
                 ) : null}
               </Sidebar.MenuButton>
+              <DropdownMenu>
+                <DropdownMenu.Trigger
+                  render={
+                    <Button
+                      size="sm"
+                      shape="square"
+                      variant="ghost"
+                      type="button"
+                      aria-label={`「${thread.title}」の操作`}
+                      title="会話の操作"
+                      className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/thread:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100 pointer-coarse:opacity-60"
+                    >
+                      <DotsThreeIcon size={16} weight="bold" aria-hidden />
+                    </Button>
+                  }
+                />
+                <DropdownMenu.Content>
+                  <DropdownMenu.Item icon={PencilSimpleIcon} onClick={() => props.onEditingThreadId(thread.id)}>名前を変える</DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    icon={TrashIcon}
+                    variant="danger"
+                    disabled={running.has(thread.id)}
+                    onClick={() => {
+                      if (!window.confirm(`「${thread.title}」を消します。元に戻せません。`)) return;
+                      void submit("/api/thread/delete", { id: thread.id }, (next) => {
+                        saveDraft(thread.id, "");
+                        props.onView(next);
+                      });
+                    }}
+                  >
+                    消す
+                  </DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu>
+              </>
             )}
           </Sidebar.MenuItem>
         ))}
@@ -1529,7 +1818,7 @@ function ThreadTitleEditor(props: {
             props.onCancel();
             return;
           }
-          if (event.key === "Enter") {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             event.currentTarget.blur();
           }
@@ -1717,7 +2006,7 @@ function ChatPane(props: {
       <div ref={listRef} className="chat-list relative flex min-h-0 flex-1 flex-col overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pt-0.5 pb-1">
         {props.lines.length === 0 && props.runs.length === 0 ? (
-          <Empty title="まだ発話はない。" />
+          <Empty title="まだやり取りはありません" />
         ) : null}
         {props.lines.map((line, index) => (
           <Fragment key={index}>
@@ -1940,11 +2229,12 @@ function KanbanPane(props: {
   const [title, setTitle] = useState("");
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
   // AI が足したり動かしたりしたカードに光を流す。
   const cardTouched = useAiTouched("cards", Object.fromEntries(props.cards.map((card) => [card.id, JSON.stringify(card)])));
 
   function moveCard(id: string, state: string) {
-    void postJson("/api/move", { id, state }).then(props.onChange);
+    void submit("/api/move", { id, state }, props.onChange);
   }
 
   function discardDraft() {
@@ -1960,7 +2250,12 @@ function KanbanPane(props: {
     }
     setAddingState(null);
     setTitle("");
-    void postJson("/api/card", { title: next, state }).then(props.onChange);
+    void submit("/api/card", { title: next, state }, props.onChange).then((saved) => {
+      // 届かなかったら、書いた件名を欄に戻す。ほかを書き始めていれば、それを残す。
+      if (saved) return;
+      setAddingState((now) => now ?? state);
+      setTitle((now) => now || next);
+    });
   }
 
   function acceptLaneDrag(event: DragEvent<HTMLElement>, state: string) {
@@ -1987,7 +2282,7 @@ function KanbanPane(props: {
         <DismissibleNoticeBanner
           title={props.notice}
           onDismiss={() => {
-            void postJson("/api/notice", { scope: "notice" }).then(props.onChange);
+            void submit("/api/notice", { scope: "notice" }, props.onChange);
           }}
         />
       ) : null}
@@ -2078,7 +2373,15 @@ function KanbanPane(props: {
                       <DotsSixVerticalIcon size={16} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <Text as="p" DANGEROUS_className="break-keep">{card.title}</Text>
+                      <button
+                        type="button"
+                        className="block w-full cursor-pointer rounded-sm border-0 bg-transparent p-0 text-left text-base/[inherit] break-keep text-kumo-default [overflow-wrap:anywhere] hover:underline focus-visible:ring-2 focus-visible:ring-kumo-brand"
+                        aria-label={`「${card.title}」を開く`}
+                        onClick={() => setOpened(card.id)}
+                      >
+                        {card.title}
+                      </button>
+                      {card.body ? <p className="m-0 mt-1 line-clamp-2 text-sm break-words text-kumo-subtle">{card.body}</p> : null}
                       <div className="mt-2 flex flex-wrap items-center gap-2" data-no-drag>
                         <Select
                           className="min-w-0 flex-1"
@@ -2102,7 +2405,61 @@ function KanbanPane(props: {
           );
         })}
       </div>
+      <CardDialog key={opened ?? "none"} card={props.cards.find((card) => card.id === opened) ?? null} onClose={() => setOpened(null)} onChange={props.onChange} />
     </div>
+  );
+}
+
+/** カードの件名と本文を直す。消すのもここから。 */
+function CardDialog(props: { card: CardView | null; onClose: () => void; onChange: (view: ProductView) => void }) {
+  const { card } = props;
+  const [title, setTitle] = useState(card?.title ?? "");
+  const [body, setBody] = useState(card?.body ?? "");
+  const [saving, setSaving] = useState(false);
+  const formId = useId();
+  async function send(path: string, request: Record<string, unknown>) {
+    setSaving(true);
+    const done = await submit(path, request, props.onChange);
+    setSaving(false);
+    if (done) props.onClose();
+  }
+  return (
+    <LayerDialog.Root open={card !== null} onOpenChange={(open) => (open ? undefined : props.onClose())}>
+      <LayerDialog.Content size="base" closeLabel="閉じる">
+        <LayerDialog.Title>カード</LayerDialog.Title>
+        <LayerDialog.Body>
+          <form
+            id={formId}
+            className="flex flex-col gap-4 p-0.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (card) void send("/api/card", { id: card.id, title, body });
+            }}
+          >
+            <FormInput label="件名" value={title} onValueChange={setTitle} required />
+            <FormInputArea label="本文" value={body} onValueChange={setBody} rows={6} />
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={saving}
+                onClick={() => {
+                  if (!card || !window.confirm(`「${card.title}」を消します。`)) return;
+                  void send("/api/delete", { kind: "card", id: card.id });
+                }}
+              >
+                <TrashIcon size={14} aria-hidden />
+                カードを消す
+              </Button>
+            </div>
+          </form>
+        </LayerDialog.Body>
+        <LayerDialog.Actions dismissLabel="やめる">
+          <LayerDialog.Action type="submit" form={formId} disabled={saving || !title.trim()}>保存</LayerDialog.Action>
+        </LayerDialog.Actions>
+      </LayerDialog.Content>
+    </LayerDialog.Root>
   );
 }
 
@@ -2143,7 +2500,7 @@ function KanbanTitleDraft(props: {
             props.onDiscard();
             return;
           }
-          if (event.key === "Enter") {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             event.currentTarget.blur();
           }
@@ -2255,7 +2612,7 @@ function AbilityPane(props: {
       const id = server.id;
       timers.push(
         window.setTimeout(() => {
-          void postJson("/api/notice", { scope: "ability", id }).then(props.onChange);
+          void submit("/api/notice", { scope: "ability", id }, props.onChange);
         }, wait)
       );
     }
@@ -2301,11 +2658,11 @@ function AbilityPane(props: {
       return;
     }
     if (entry.auth.includes("none")) {
-      void postJson("/api/mcp", {
+      void submit("/api/mcp", {
         op: "upsert",
         catalogId: entry.id,
         auth: "none"
-      }).then(props.onChange);
+      }, props.onChange);
     }
   }
 
@@ -2328,7 +2685,7 @@ function AbilityPane(props: {
           size="sm"
           variant="ghost"
           type="button"
-          onClick={() => void postJson("/api/delete", { kind: "note", id: note.id }).then(props.onChange)}
+          onClick={() => void submit("/api/delete", { kind: "note", id: note.id }, props.onChange)}
         >
           削除
         </Button>
@@ -2345,7 +2702,7 @@ function AbilityPane(props: {
           size="sm"
           variant="ghost"
           type="button"
-          onClick={() => void postJson("/api/delete", { kind: "thread_memo", id: memo.id }).then(props.onChange)}
+          onClick={() => void submit("/api/delete", { kind: "thread_memo", id: memo.id }, props.onChange)}
         >
           削除
         </Button>
@@ -2366,7 +2723,7 @@ function AbilityPane(props: {
             size="sm"
             variant="ghost"
             type="button"
-            onClick={() => void postJson("/api/delete", { kind: "skill", id: skill.name }).then(props.onChange)}
+            onClick={() => void submit("/api/delete", { kind: "skill", id: skill.name }, props.onChange)}
           >
             削除
           </Button>
@@ -2385,7 +2742,7 @@ function AbilityPane(props: {
             size="sm"
             variant="secondary"
             type="button"
-            onClick={() => void postJson("/api/enable", { id: flow.id, enabled: !flow.enabled }).then(props.onChange)}
+            onClick={() => void submit("/api/enable", { id: flow.id, enabled: !flow.enabled }, props.onChange)}
           >
             {flow.enabled ? "止める" : "有効にする"}
           </Button>
@@ -2393,7 +2750,7 @@ function AbilityPane(props: {
             size="sm"
             variant="ghost"
             type="button"
-            onClick={() => void postJson("/api/delete", { kind: "workflow", id: flow.id }).then(props.onChange)}
+            onClick={() => void submit("/api/delete", { kind: "workflow", id: flow.id }, props.onChange)}
           >
             削除
           </Button>
@@ -2407,7 +2764,7 @@ function AbilityPane(props: {
       detail: props.ran.includes(name) ? "実行済み" : "未実行",
       icon: PlayIcon,
       action: (
-        <Button size="sm" variant="secondary" type="button" onClick={() => void postJson("/api/job", { name }).then(props.onChange)}>
+        <Button size="sm" variant="secondary" type="button" onClick={() => void submit("/api/job", { name }, props.onChange)}>
           起動
         </Button>
       )
@@ -2491,8 +2848,7 @@ function AbilityPane(props: {
               aria-label={`${server.name}の接続をテスト`}
               onClick={() => {
                 setProbingId(server.id);
-                void postJson("/api/mcp", { op: "probe", id: server.id })
-                  .then(props.onChange)
+                void submit("/api/mcp", { op: "probe", id: server.id }, props.onChange)
                   .finally(() => setProbingId(null));
               }}
             >
@@ -2502,7 +2858,7 @@ function AbilityPane(props: {
               size="sm"
               variant="ghost"
               type="button"
-              onClick={() => void postJson("/api/mcp", { op: "remove", id: server.id }).then(props.onChange)}
+              onClick={() => void submit("/api/mcp", { op: "remove", id: server.id }, props.onChange)}
             >
               切断
             </Button>
@@ -2549,11 +2905,11 @@ function AbilityPane(props: {
               className="flex flex-wrap items-center gap-2"
               onSubmit={(event: FormEvent) => {
                 event.preventDefault();
-                void postJson("/api/clock", {
+                void submit("/api/clock", {
                   date: clockDate,
                   hour: Number(clockHour),
                   minute: Number(clockMinute)
-                }).then(props.onChange);
+                }, props.onChange);
               }}
             >
               <FormInput label="日付" type="date" size="sm" value={clockDate} onValueChange={setClockDate} required />
@@ -2612,7 +2968,7 @@ function AbilityPane(props: {
         <DismissibleNoticeBanner
           title={props.notice}
           onDismiss={() => {
-            void postJson("/api/notice", { scope: "ability" }).then(props.onChange);
+            void submit("/api/notice", { scope: "ability" }, props.onChange);
           }}
         />
       ) : null}
@@ -2742,15 +3098,14 @@ function AbilityPane(props: {
         onReload={() => {
           if (!configureId) return;
           setProbingId(configureId);
-          void postJson("/api/mcp", { op: "probe", id: configureId })
-            .then(props.onChange)
+          void submit("/api/mcp", { op: "probe", id: configureId }, props.onChange)
             .finally(() => setProbingId(null));
         }}
         onDisconnect={() => {
           if (!configureId) return;
           const id = configureId;
           setConfigureId(null);
-          void postJson("/api/mcp", { op: "remove", id }).then(props.onChange);
+          void submit("/api/mcp", { op: "remove", id }, props.onChange);
         }}
       />
     </div>
@@ -3172,41 +3527,40 @@ function VaultDeleteDialog(props: {
 }
 
 function DocumentsPane(props: { documentsEnabled: boolean }) {
-  const [documents, setDocuments] = useState<DocumentView[]>([]);
+  /** null は読んでいる途中。 */
+  const [documents, setDocuments] = useState<DocumentView[] | null>(null);
+  const [listFailed, setListFailed] = useState(false);
   const [documentError, setDocumentError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ name: string; media: string; href: string } | null>(null);
   const documentInput = useRef<HTMLInputElement>(null);
   const documentsEnabled = props.documentsEnabled;
 
+  const readList = useCallback(async () => {
+    setListFailed(false);
+    try {
+      setDocuments(await listDocuments());
+    } catch {
+      setListFailed(true);
+    }
+  }, []);
   useEffect(() => {
-    if (!documentsEnabled) return;
-    let alive = true;
-    listDocuments()
-      .then((rows) => {
-        if (alive) setDocuments(rows);
-      })
-      .catch(() => {
-        if (alive) setDocumentError("書類一覧を読み込めませんでした");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [documentsEnabled]);
+    if (documentsEnabled) void readList();
+  }, [documentsEnabled, readList]);
 
   async function addDocuments(files: FileList | null) {
     if (!files || files.length === 0) return;
     setDocumentError(null);
     for (const file of Array.from(files)) {
-      const uploaded = await uploadDocument(file);
-      if (!uploaded.ok) {
-        setDocumentError(documentUploadError(file.name, uploaded.reason));
+      const uploaded = await uploadDocument(file).catch(() => null);
+      if (!uploaded?.ok) {
+        setDocumentError(uploaded ? documentUploadError(file.name, uploaded.reason) : `${file.name} を追加できませんでした。通信を確かめて、もう一度試してください`);
         break;
       }
     }
-    setDocuments(await listDocuments());
+    await readList();
   }
 
-  const items: AbilityItem[] = documents.map((doc) => ({
+  const items: AbilityItem[] = (documents ?? []).map((doc) => ({
     id: `doc:${doc.docId}`,
     kind: "document",
     title: doc.name,
@@ -3262,8 +3616,12 @@ function DocumentsPane(props: { documentsEnabled: boolean }) {
         />
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-0.5">
-        {items.length === 0 ? (
-          <Empty title="まだない。" />
+        {listFailed ? (
+          <LoadFailure onRetry={() => void readList()} />
+        ) : documentsEnabled && documents === null ? (
+          <div role="status" className="flex justify-center p-10"><Loader /><span className="sr-only">読み込み中</span></div>
+        ) : items.length === 0 ? (
+          <Empty title="書類はまだありません" />
         ) : (
           <ul className="divide-y divide-kumo-hairline border-t border-kumo-hairline">
             {items.map((item) => (
@@ -3542,12 +3900,12 @@ function CreateNoteForm(props: { formId: string; onChange: (view: ProductView) =
       onSubmit={(event) => {
         event.preventDefault();
         const parsed = value.trim() === "" ? undefined : Number(value);
-        void postJson("/api/note", {
+        void submit("/api/note", {
           id: noteId,
           title,
           body,
           ...(parsed !== undefined && Number.isFinite(parsed) ? { value: parsed } : {})
-        }).then(props.onChange);
+        }, props.onChange);
       }}
     >
       <FormInput label="ID" value={noteId} onValueChange={setNoteId} required />
@@ -3567,7 +3925,7 @@ function CreateMemoForm(props: { formId: string; onChange: (view: ProductView) =
       className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        void postJson("/api/memo", { id: memoId, body: memoBody }).then(props.onChange);
+        void submit("/api/memo", { id: memoId, body: memoBody }, props.onChange);
       }}
     >
       <FormInput label="ID" value={memoId} onValueChange={setMemoId} required />
@@ -3587,12 +3945,12 @@ function CreateSkillForm(props: { formId: string; onChange: (view: ProductView) 
       className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        void postJson("/api/skill", {
+        void submit("/api/skill", {
           name,
           description,
           body,
           material: memo ? "memo" : "utterance"
-        }).then(props.onChange);
+        }, props.onChange);
       }}
     >
       <FormInput label="名称" value={name} onValueChange={setName} required />
@@ -3646,12 +4004,12 @@ function EditSkillForm(props: {
       className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        void postJson("/api/skill", {
+        void submit("/api/skill", {
           name: props.skill.name,
           description,
           body,
           material: props.skill.material
-        }).then(props.onChange);
+        }, props.onChange);
       }}
     >
       <FormInput label="利用場面" value={description} onValueChange={setDescription} required />
@@ -3694,12 +4052,12 @@ function ConnectCatalogMcpDialog(props: {
           onSubmit={(event) => {
             event.preventDefault();
             if (!secret.trim()) return;
-            void postJson("/api/mcp", {
+            void submit("/api/mcp", {
               op: "upsert",
               catalogId: entry.id,
               auth: "bearer",
               secret: secret.trim()
-            }).then(props.onChange);
+            }, props.onChange);
           }}
         >
           <McpBearerSecretField hint={hint} value={secret} onValueChange={setSecret} />
@@ -3768,14 +4126,14 @@ function CreateMcpForm(props: {
         event.preventDefault();
         if (!known && !confirmUnknown) return;
         if (!canConnect) return;
-        void postJson("/api/mcp", {
+        void submit("/api/mcp", {
           op: "upsert",
           name,
           url,
           auth,
           ...(auth === "bearer" ? { secret: secret.trim() } : {}),
           confirmUnknownHost: !known && confirmUnknown
-        }).then(props.onChange);
+        }, props.onChange);
       }}
     >
       <FormInput label="名称" value={name} onValueChange={setName} placeholder="例: docs" required />
@@ -3834,7 +4192,7 @@ function CreateWorkflowForm(props: {
       className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        void postJson("/api/workflow", {
+        void submit("/api/workflow", {
           name,
           post,
           schedule,
@@ -3847,7 +4205,7 @@ function CreateWorkflowForm(props: {
                 ...(schedule === "monthly" ? { date: Number(monthDate) } : {})
               }),
           ...(kind === "job" ? { job } : {})
-        }).then(props.onChange);
+        }, props.onChange);
       }}
     >
       <FormInput label="名称" value={name} onValueChange={setName} required />
@@ -3953,7 +4311,7 @@ function activityGlyph(row: ToolProgress): ReactNode {
 
 function activitySummary(rows: NonNullable<ToolProgress[] | ThreadLine["activities"]>): string {
   const fail = rows.filter((row) => row.status === "fail").length;
-  return fail > 0 ? `${rows.length}件 · 失敗 ${fail}` : `${rows.length}件`;
+  return fail > 0 ? `${rows.length}件の作業 · 失敗 ${fail}` : `${rows.length}件の作業`;
 }
 
 function ActivityRows({ rows }: { rows: NonNullable<ToolProgress[] | ThreadLine["activities"]> }) {
@@ -4158,7 +4516,7 @@ function Message({
         ) : null}
         {showBubble ? (
         <div
-          className={`rounded-2xl px-3.5 py-2.5 ${mine ? "bg-fudo-chat-mine" : "bg-transparent"}`}
+          className={`rounded-2xl px-3.5 py-2.5 ${mine ? "bg-fudo-chat-mine" : "flex flex-col gap-3 bg-transparent"}`}
         >
           {line.attachments && line.attachments.length > 0 ? (
             <Text variant="secondary" size="sm" as="p">

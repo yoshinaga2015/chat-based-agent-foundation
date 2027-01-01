@@ -27,7 +27,10 @@ import {
   draftSpeak,
   enableFlow,
   interruptTurn,
+  deleteThread,
+  editCard,
   moveCard,
+  searchThreads,
   proposePlan,
   completeMcpOAuth,
   createThread,
@@ -178,6 +181,9 @@ export async function handleApi(
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeadersFor(request, env) });
     }
+    if (request.method === "GET" && url.pathname === "/api/threads") {
+      return json(200, { threads: searchThreads(await loadFullSession(env), url.searchParams.get("q")?.slice(0, 200) ?? "") });
+    }
     if (request.method === "GET" && url.pathname === "/api/artifact/shares") {
       const shares = await listShares(env.DB, STUB_USER_ID, url.searchParams.get("id") ?? "", Date.now());
       return json(200, { shares: shares.map((row) => shareView(row, env, request)) });
@@ -259,8 +265,16 @@ export async function handleApi(
       const busy = new Set((await runningSpeakRuns(env)).flatMap((run) => (run.threadId ? [run.threadId] : [])));
       return mutate(env, (s) => createThread(s, Date.now(), busy));
     }
+    if (url.pathname === "/api/thread/delete") {
+      const id = text(await readJson(request), "id");
+      // 返答の走っている会話を消すと、終わった返答の行き場がなくなる。
+      if ((await runningSpeakRuns(env)).some((run) => run.threadId === id)) return json(409, { reason: "speak_active" });
+      return mutate(env, (s) => deleteThread(s, id));
+    }
     if (url.pathname === "/api/card") {
       const body = await readJson(request);
+      // id があれば書き直し、なければ足す。
+      if (text(body, "id")) return mutate(env, (s) => editCard(s, text(body, "id"), { title: text(body, "title"), body: text(body, "body") }, Date.now()));
       const state = text(body, "state");
       return mutate(env, (s) => addCard(s, text(body, "title"), Date.now(), state || undefined));
     }
@@ -603,9 +617,14 @@ async function speak(
 
   // 後から送った指示で、前の指示の返答を止めない。止めるのは、利用者が止める操作をしたときだけ。
   const mine = await currentGeneration(env);
-  let committed = await loadFullSession(env);
+  const loaded = await loadFullSession(env);
+  let committed = loaded;
+  // 送った画面が開いていた会話に返す。開いている会話はほかの端末と共有なので、それだけを見ると別の会話に入ることがある。
+  // threadId が null なら新しい会話、ない（古い画面）なら今の会話。消えた会話なら、新しい会話にする。
+  if (body["threadId"] !== undefined) committed = inSpokenThread(committed, body["threadId"]);
   // 会話がまだなければ、受け付けた時点で作る。返答ごとに作ると、続けて送った返答が同じ id の会話を別々に作り、片方が消えるため。
-  if (!committed.activeThreadId) committed = await commitSession(env, createThread(committed, Date.now()), committed);
+  if (!committed.activeThreadId) committed = createThread(committed, Date.now());
+  if (committed !== loaded) committed = await commitSession(env, committed, loaded);
   const runId = newSpeakRunId();
   const originThreadId = committed.activeThreadId;
   await startSpeakRun(env, { runId, threadId: originThreadId, generation: mine, label: speakRunLabel(textValue, parsed.attachments) });
@@ -625,6 +644,12 @@ async function speak(
     corsHeadersFor(request, env),
     Math.max(20, gapMs)
   );
+}
+
+/** 送った画面が開いていた会話を、今の会話にする。 */
+function inSpokenThread(session: Session, threadId: unknown): Session {
+  const id = typeof threadId === "string" && session.threads.some((thread) => thread.id === threadId) ? threadId : null;
+  return id === session.activeThreadId ? session : { ...session, activeThreadId: id };
 }
 
 export interface SpeakTurnInput {

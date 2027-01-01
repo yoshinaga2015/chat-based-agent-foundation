@@ -135,6 +135,7 @@ export type ChartPartBody = {
 
 export type CompareTablePartBody = {
   kind: "compare_table";
+  title?: string;
   columns: { id: string; label: string }[];
   rows: { id: string; cells: Record<string, string | number | null> }[];
 };

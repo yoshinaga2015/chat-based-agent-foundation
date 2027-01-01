@@ -121,21 +121,24 @@ function cartesian(
 ): KumoChartOption {
   const categories = cats(part);
   const horizontal = options.horizontal === true;
-  return {
+  return option({
     color: colors(part.series.length),
     legend: { data: part.series.map((s) => s.name), bottom: 0, left: 0 },
-    grid: { left: 4, right: 16, top: 12, bottom: 36, containLabel: true },
-    xAxis: horizontal ? { type: "value" } : { type: "category", data: categories },
-    yAxis: horizontal ? { type: "category", data: categories } : { type: "value" },
+    grid: { left: 4, right: horizontal ? 64 : 16, top: 12, bottom: 36, containLabel: true },
+    // 横の棒は、値を棒の先に書く。狭い画面で、軸の桁の多い数どうしが重なるため。
+    xAxis: horizontal ? { type: "value", axisLabel: { show: false }, splitLine: { show: false } } : { type: "category", data: categories },
+    // 横の棒は、渡された順に上から並べ、名前を省かない。
+    yAxis: horizontal ? { type: "category", data: categories, inverse: true, axisLabel: { interval: 0, width: 150, overflow: "truncate" } } : { type: "value" },
     series: part.series.map((s) => ({
       name: s.name,
       type: seriesType,
       showSymbol: seriesType === "scatter",
+      ...(horizontal ? { label: { show: true, position: "right", formatter: (row: { value: number }) => compactValue(row.value) } } : {}),
       ...(options.area && seriesType === "line" ? { areaStyle: {} } : {}),
       ...(options.step && seriesType === "line" ? { step: options.step } : {}),
       data: seriesType === "scatter" ? s.data.map((v, i) => [i, v]) : s.data
     }))
-  };
+  });
 }
 
 function pieLike(
@@ -150,7 +153,7 @@ function pieLike(
     };
   }
   const coxcomb = kind === "coxcomb";
-  return {
+  return option({
     color: colors(data.length),
     series: [
       {
@@ -161,10 +164,12 @@ function pieLike(
             ? (["42%", "68%"] as [string, string])
             : "68%",
         ...(coxcomb ? { roseType: "area" as const } : {}),
-        data
+        // 大きさの差が見えるように、名前に値を添える。0 の切れ端は、名前だけが重なるので出さない。
+        label: { formatter: (row: { name: string; value: number }) => `${row.name} ${formatChartValue(row.value)}` },
+        data: data.filter((row) => row.value !== 0)
       }
     ]
-  };
+  });
 }
 
 function radarOption(part: ChartPartData): KumoChartOption {
@@ -1191,6 +1196,14 @@ const AXIS_TOOLTIP_TYPES = new Set<ChartType>([
   "qq"
 ]);
 
+/** 棒の先に書く短い数。万と億でまとめる。 */
+export function compactValue(value: number): string {
+  const size = Math.abs(value);
+  if (size >= 1e8) return `${formatChartValue(Math.round(value / 1e6) / 100)}億`;
+  if (size >= 1e4) return `${formatChartValue(Math.round(value / 1e3) / 10)}万`;
+  return formatChartValue(value);
+}
+
 export function formatChartValue(value: unknown): string {
   if (value == null || value === "") return "—";
   if (typeof value === "number" && Number.isFinite(value)) {
@@ -1364,6 +1377,7 @@ function muteAxis(axis: unknown): unknown {
     axisTick: { show: false },
     axisLabel: {
       color: labelColor,
+      hideOverlap: true,
       ...(typeof a.axisLabel === "object" && a.axisLabel ? a.axisLabel : {})
     },
     splitLine: {
@@ -1533,7 +1547,9 @@ export function buildChartOption(
   return withChartA11y(surfaced, part, type, reduceMotion);
 }
 
-export function chartHeight(chartType: ChartType, span: 1 | 2 = 1): number {
+/** rows は、横の棒の本数。名前が重ならない高さにする。 */
+export function chartHeight(chartType: ChartType, span: 1 | 2 = 1, rows = 0): number {
+  if (chartType === "bar_horizontal") return Math.max(span === 2 ? 220 : 176, rows * 26 + 56);
   const tall =
     chartType === "radar" ||
     chartType === "sunburst" ||

@@ -119,7 +119,7 @@ export function TableFrame(props: {
         </div>
       </LayerCard.Secondary>
       <LayerCard.Primary className="p-0">
-        <div ref={body} className={`overflow-auto p-0.5 ${props.bodyClassName ?? ""}`}>
+        <div ref={body} tabIndex={0} role="region" aria-label={props.title ?? "表"} className={`overflow-auto p-0.5 focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none ${props.bodyClassName ?? ""}`}>
           {props.children}
         </div>
       </LayerCard.Primary>

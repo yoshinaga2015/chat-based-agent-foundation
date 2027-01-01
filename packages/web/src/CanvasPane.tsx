@@ -1,4 +1,5 @@
 /** Canvas の画面。アセットを自由に置き、選んだものについてチャットや Bot と話す。盤面と同じ内容を、一覧でも扱える。 */
+import { LoadFailure } from "./ui/ErrorBoundary";
 import { Banner, Button, Checkbox, DropdownMenu, Empty, Loader } from "@cloudflare/kumo";
 import {
   ArrowClockwiseIcon,
@@ -309,13 +310,15 @@ export function CanvasPane(props: {
           <Button size="sm" shape="square" variant={asList ? "secondary" : "ghost"} type="button" aria-label="一覧で見る" title="一覧で見る" aria-pressed={asList} onClick={() => setAsList(!asList)}><ListBulletsIcon size={16} aria-hidden /></Button>
           {wide ? <Button size="sm" shape="square" variant={props.chatOpen ? "secondary" : "ghost"} type="button" aria-label="チャットを並べる" title="チャットを並べる" aria-pressed={props.chatOpen} onClick={() => props.onChatOpen(!props.chatOpen)}><ChatIcon size={16} aria-hidden /></Button> : null}
         </div>
-        {error ? (
+        {error && canvas ? (
           <div className="p-3">
             <Banner variant="error" size="sm" title={error} action={<Banner.Action type="button" onClick={() => { setListError(""); setNote(""); open.dismissError(); }}>閉じる</Banner.Action>} />
           </div>
         ) : null}
         <div className="relative min-h-0 flex-1">
-          {!canvas ? (
+          {!canvas && error ? (
+            <div className="flex h-full"><LoadFailure onRetry={() => { void reloadList(); open.retry(); }} /></div>
+          ) : !canvas ? (
             <div role="status" className="flex h-full items-center justify-center"><Loader /><span className="sr-only">読み込み中</span></div>
           ) : asList ? (
             <ItemList items={items} views={views} selected={selected} touched={touched} onSelect={select} onOpen={openItem} />

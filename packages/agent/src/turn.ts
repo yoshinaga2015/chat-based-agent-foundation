@@ -5,6 +5,7 @@ import { openVaultLogin, redactSecrets, vaultKeyFromEnv, vaultLoginReport } from
 import { numberTokens } from "./grounding";
 import { groundLinks, groundedUrls } from "./linkGrounding";
 import { reviewAnswer } from "./answer";
+import { SURFACE_NUDGE, claimsMissingSurface, hasRows, presentRowsTool } from "./presentRows";
 import { FINAL_REPORT_NUDGE, PROMISE_CONTINUE_NUDGE, endsWithPromise, pickFinalReply } from "./finalizeReply";
 import { userContentWithAttachments, type SpeakAttachment } from "./attach";
 import type { ChatComplete, ChatMessage, ChatToolCall, ChatToolDef } from "./chat";
@@ -490,6 +491,7 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
     let calls = 0;
     let tokensUsed = 0;
     let promiseNudged = false;
+    let surfaceNudged = false;
     let endNudged = false;
 
     if (timedOut()) return timeStop(tokensUsed);
@@ -590,6 +592,13 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
         promiseNudged = true;
         messages.push({ role: "assistant", content: completion.content ?? "" });
         messages.push({ role: "user", content: PROMISE_CONTINUE_NUDGE });
+        continue;
+      }
+      // 出していないグラフや表を「出しました」と書いた本文は、そのまま見せない。一度だけ、出すか書き直させる。
+      if (!surfaceNudged && calls < maxCalls && offered.has("compare_rows") && !draft.okTools.some((name) => WRITES_SURFACE.has(name)) && claimsMissingSurface(completion.content ?? "", draft.uiParts.map((part) => part.kind))) {
+        surfaceNudged = true;
+        messages.push({ role: "assistant", content: completion.content ?? "" });
+        messages.push({ role: "user", content: SURFACE_NUDGE });
         continue;
       }
       // ツール後に空本文で終わるのはハーネス上の失敗。テキスト専用で一回だけ報告を取り直す。
@@ -1259,6 +1268,19 @@ async function runToolAsync(input: TurnInput, draft: Draft, call: ToolCall): Pro
   return runTool(input, draft, call);
 }
 
+/** ほかの所に表やグラフを書き出すツール。使ったあとの「表にまとめました」は、その中身を指す。 */
+const WRITES_SURFACE = new Set(["save_artifact", "canvas_edit", "run_agent", "mcp_call"]);
+
+/** 表やグラフに入れてよい数の出どころ。このターンのツールの結果と、会話。 */
+function numberSources(input: TurnInput, draft: Draft): unknown[] {
+  const history = "history" in input && Array.isArray(input.history) ? (input.history as ChatMessage[]) : [];
+  return [
+    ...draft.toolLog,
+    input.userText ?? "",
+    ...history.map((message) => (typeof message.content === "string" ? message.content : ""))
+  ];
+}
+
 function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   if ((input.toolElapsedMs ?? 0) >= TOOL_TIMEOUT_MS) {
     return { ok: false, reason: "timeout", detail: { constraint: "ツール1回は20秒" } };
@@ -1276,7 +1298,8 @@ function runTool(input: TurnInput, draft: Draft, call: ToolCall): unknown {
   if (call.name === "run_calc") return registered(input.calcs, call.args);
   if (call.name === "compare_rows") {
     const compare = domainPack().compareRows;
-    return compare ? compare(input.domain) : { ok: false, reason: "unknown_tool", detail: { name: call.name } };
+    // 列と行がなければ、パックの決まった比較を出す。
+    return hasRows(call.args) || !compare ? presentRowsTool(call.args, numberSources(input, draft)) : compare(input.domain);
   }
   if (call.name === "present_checklist") return presentChecklistTool(call.args);
   if (call.name === "present_draft") return presentDraftTool(call.args);

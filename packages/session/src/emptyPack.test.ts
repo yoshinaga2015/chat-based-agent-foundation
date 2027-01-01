@@ -48,7 +48,9 @@ describe("ドメインのパックが無い殻", () => {
     expect(seen).toHaveLength(1);
     const tools = names(seen[0]);
     expect(tools).not.toContain("run_calc");
-    expect(tools).not.toContain("compare_rows");
+    // 表とグラフは殻のもの。台帳の比較のことは、パックがあるときだけ書く。
+    expect(tools).toContain("compare_rows");
+    expect(seen[0]!.find((tool) => tool.function.name === "compare_rows")?.function.description).not.toContain("台帳");
     expect(tools).toEqual(expect.arrayContaining(["web_search", "browser_fetch", "write_records", "kanban_add"]));
     const write = seen[0]!.find((tool) => tool.function.name === "write_records");
     expect(JSON.stringify(write?.function.parameters)).not.toContain("property");

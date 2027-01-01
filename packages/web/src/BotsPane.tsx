@@ -1,4 +1,5 @@
 /** Bot の画面。目的を持って自分で動く Bot を作り、試し、有効にする。書き込みの提案と質問は、ここに集まる。 */
+import { LoadFailure } from "./ui/ErrorBoundary";
 import { Badge, Banner, Button, Checkbox, DropdownMenu, Empty, InputArea, Loader, Text } from "@cloudflare/kumo";
 import {
   ArrowLeftIcon,
@@ -86,13 +87,15 @@ export function BotsPane(props: {
   const [detail, setDetail] = useState<{ id: string; body: BotDetailView } | null>(null);
   const [editing, setEditing] = useState<"new" | "current" | null>(null);
   const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
   const { onRefresh } = props;
 
   const reload = useCallback(async () => {
     try {
       setView(await getBots());
+      setFailed(false);
     } catch {
-      setError("Bot を読み込めませんでした。画面を開き直してください");
+      setFailed(true);
     }
   }, []);
   useEffect(() => void reload(), [reload]);
@@ -154,11 +157,8 @@ export function BotsPane(props: {
   }
 
   if (!view) {
-    return (
-      <div role="status" className="flex min-h-0 flex-1 items-center justify-center">
-        {error ? <Banner variant="error" size="sm" title={error} /> : <><Loader /><span className="sr-only">読み込み中</span></>}
-      </div>
-    );
+    if (failed) return <LoadFailure onRetry={() => void reload()} />;
+    return <div role="status" className="flex min-h-0 flex-1 items-center justify-center"><Loader /><span className="sr-only">読み込み中</span></div>;
   }
 
   return (

@@ -93,6 +93,8 @@ export {
   type UiPartMeta
 } from "./uiParts";
 export { presentChecklistTool, presentDraftTool } from "./presentSurfaces";
+export { claimsMissingSurface, numbersIn, presentRowsTool } from "./presentRows";
+export { shownText } from "./shownText";
 export {
   EMPTY_DOMAIN_PACK,
   domainPack,
@@ -521,6 +523,7 @@ export {
   deskEnable,
   deskInterrupt,
   deskJobs,
+  deskEditCard,
   deskMoveCard,
   deskProposePlan,
   deskClearBrowserHandoff,

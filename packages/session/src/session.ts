@@ -15,6 +15,7 @@ import {
   deskDraftSkill,
   deskEnable,
   deskInterrupt,
+  deskEditCard,
   deskMoveCard,
   deskProposePlan,
   deskResolvePlan,
@@ -93,7 +94,8 @@ import {
   toolEffect,
   type ToolCall,
   type ToolProgress,
-  type UiPart
+  type UiPart,
+  shownText
 } from "agent";
 import {
   browserHandoffThreadId,
@@ -271,6 +273,44 @@ export function renameThread(session: Session, id: string, title: string): Sessi
   };
 }
 
+/** 会話を消す。開いていた会話なら、新しい会話の画面にする。 */
+export function deleteThread(session: Session, id: string): Session {
+  if (!session.threads.some((thread) => thread.id === id)) return session;
+  return {
+    ...session,
+    threads: session.threads.filter((thread) => thread.id !== id),
+    activeThreadId: session.activeThreadId === id ? null : session.activeThreadId
+  };
+}
+
+const THREAD_HITS_MAX = 50;
+const SNIPPET_BEFORE = 12;
+const SNIPPET_CHARS = 60;
+
+/** 大文字と小文字、全角と半角を区別しない。 */
+const searchKey = (text: string): string => text.normalize("NFKC").toLowerCase();
+
+/** 題か発言に語を含む会話を、新しい順に返す。snippet は、発言で見つかったところの前後。 */
+export function searchThreads(session: Session, query: string): { id: string; title: string; snippet: string }[] {
+  const words = searchKey(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const out: { id: string; title: string; snippet: string; at: number }[] = [];
+  for (const thread of session.threads) {
+    const title = searchKey(thread.title);
+    const line = [...thread.lines].reverse().find((item) => words.every((word) => searchKey(item.text).includes(word)));
+    if (!line && !words.every((word) => title.includes(word))) continue;
+    out.push({ id: thread.id, title: thread.title, snippet: line ? snippetAt(line.text, words[0]!) : "", at: thread.updatedAt });
+  }
+  return out.sort((left, right) => right.at - left.at).slice(0, THREAD_HITS_MAX).map(({ id, title, snippet }) => ({ id, title, snippet }));
+}
+
+function snippetAt(text: string, word: string): string {
+  const flat = text.normalize("NFKC").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>|]/g, "").replace(/\s+/g, " ").trim();
+  const at = flat.toLowerCase().indexOf(word);
+  const from = Math.max(0, at - SNIPPET_BEFORE);
+  return `${from > 0 ? "…" : ""}${flat.slice(from, from + SNIPPET_CHARS)}${flat.length > from + SNIPPET_CHARS ? "…" : ""}`;
+}
+
 /** 一覧の外のモデル名は保存しない（null を返す）。 */
 export function setThreadModel(session: Session, id: string, model: string): Session | null {
   const next = model.trim();
@@ -342,14 +382,21 @@ export function mergeDesk(base: Desk, ours: Desk, theirs: Desk, merged: Desk = m
  */
 export function mergeSpeakCommit(latest: Session, spoken: Session, originThreadId: string, base?: Session): Session {
   const desk = base ? mergeDesk(base.desk, spoken.desk, latest.desk) : spoken.desk;
-  if (base) spoken = { ...spoken, desk };
+  if (base) {
+    // 回している間に消された会話は、消えたままにする。回し始めたときの写しから戻さない。
+    const kept = new Set(latest.threads.map((thread) => thread.id));
+    const removed = new Set(base.threads.filter((thread) => !kept.has(thread.id)).map((thread) => thread.id));
+    spoken = { ...spoken, desk, ...(removed.size > 0 ? { threads: spoken.threads.filter((thread) => !removed.has(thread.id)) } : {}) };
+  }
   const spokenOrigin = spoken.threads.find((thread) => thread.id === originThreadId);
   if (!spokenOrigin) {
+    const threads = mergeThreadRoster(latest.threads, spoken.threads);
+    const active = latest.activeThreadId ?? spoken.activeThreadId;
     return {
       ...spoken,
       desk: { ...spoken.desk, workflows: mergeWorkflowBookkeeping(spoken.desk.workflows, latest.desk.workflows) },
-      activeThreadId: latest.activeThreadId ?? spoken.activeThreadId,
-      threads: mergeThreadRoster(latest.threads, spoken.threads),
+      activeThreadId: threads.some((thread) => thread.id === active) ? active : null,
+      threads,
       seq: Math.max(latest.seq, spoken.seq)
     };
   }
@@ -409,6 +456,10 @@ export function saveArtifact(session: Session, input: ArtifactInput, now: number
 /** Artifact を消す。共有リンクは api が D1 から消す。 */
 export function deleteArtifact(session: Session, id: string): Session {
   return { ...session, desk: { ...session.desk, artifacts: removeArtifact(session.desk.artifacts, id) } };
+}
+
+export function editCard(session: Session, id: string, fields: { title: string; body: string }, now: number): Session {
+  return { ...session, desk: deskEditCard(session.desk, id, fields, now) };
 }
 
 export function moveCard(session: Session, id: string, state: string, now: number): Session {
@@ -931,6 +982,8 @@ async function autoTitleIfNeeded(
 
 /** 対話モデルに渡す、前の発言の数。 */
 const HISTORY_LINES = 12;
+/** 画面に出した表やグラフの中身まで渡す、直近の発話の数。 */
+const HISTORY_SHOWN_LINES = 6;
 
 /** 前の返答のうち、モデルに渡すものの中で、外のページや添付の資料を読んでいるか。 */
 function heardOutside(session: Session): boolean {
@@ -941,7 +994,14 @@ function heardOutside(session: Session): boolean {
 function activeHistory(session: Session): { role: "user" | "assistant"; content: string }[] {
   const thread = session.threads.find((item) => item.id === session.activeThreadId);
   if (!thread) return [];
-  return thread.lines.slice(-HISTORY_LINES).map((line) => ({ role: line.role, content: line.refs && line.refs.length > 0 ? `${line.text}\n（このとき Canvas で選んでいた項目: ${line.refs.map((ref) => `「${ref.title}」${ref.ref ? `${ref.kind}/${ref.ref}` : ref.item}`).join("、")}）` : line.text }));
+  const lines = thread.lines.slice(-HISTORY_LINES);
+  // 画面に出した表やグラフは、新しい返答の分だけ添える。古い分まで毎回送ると、費用がかさむ。
+  const shownFrom = lines.length - HISTORY_SHOWN_LINES;
+  return lines.map((line, index) => {
+    const refs = line.refs && line.refs.length > 0 ? `\n（このとき Canvas で選んでいた項目: ${line.refs.map((ref) => `「${ref.title}」${ref.ref ? `${ref.kind}/${ref.ref}` : ref.item}`).join("、")}）` : "";
+    const shown = index >= shownFrom && line.role === "assistant" ? shownText(line.ui) : "";
+    return { role: line.role, content: `${line.text}${refs}${shown ? `\n\n（この返答で画面に出したもの。本文には繰り返さない）\n${shown}` : ""}` };
+  });
 }
 
 function applyTurn(session: Session, turn: Awaited<ReturnType<typeof runLiveTurn>>): Session {

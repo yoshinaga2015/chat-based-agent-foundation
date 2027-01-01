@@ -61,7 +61,8 @@ export async function tickClock(env: Env, now: number): Promise<ClockTick> {
   const reported = await sendReports(env, out.session, out.runs);
   const latest = await loadFullSession(env);
   // 同期の段の投稿は表示中のスレッドに、無人のターンはワークフローのスレッドに書かれる。
-  const threadIds = [...new Set([committed.activeThreadId, ...out.runs.map((run) => run.threadId)])]
+  // 何も開いていないときの投稿は、回している間に作った会話（out 側の今の会話）に入る。
+  const threadIds = [...new Set([committed.activeThreadId, out.session.activeThreadId, ...out.runs.map((run) => run.threadId)])]
     .filter((id): id is string => id !== null && out.session.threads.some((thread) => thread.id === id));
   // 回している間にほかが保存した記録を、回し始めたときの状態で上書きしない。
   const mergedDesk = mergeDesk(committed.desk, reported.desk, latest.desk);

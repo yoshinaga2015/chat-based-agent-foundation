@@ -5,7 +5,7 @@
 import { Banner, Button, ClipboardText, Dialog, Empty, Input, InputArea, Radio, Select, Text } from "@cloudflare/kumo";
 import { ArrowLeftIcon, PencilSimpleIcon, ShareNetworkIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
-import { apiFetch, postJson } from "./api";
+import { apiFetch, submit } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { ArtifactView, ProductView, ShareView } from "./types";
 import { AiTrail, useAiTouched } from "ai-glow";
@@ -92,7 +92,7 @@ export function ArtifactsPane(props: {
                   title="消す"
                   onClick={() => {
                     if (!window.confirm(`「${current.title}」を消します。共有リンクも開けなくなります。`)) return;
-                    void postJson("/api/artifact/delete", { id: current.id }).then((view) => {
+                    void submit("/api/artifact/delete", { id: current.id }, (view) => {
                       setSelected(null);
                       props.onChange(view);
                     });
@@ -118,7 +118,7 @@ export function ArtifactsPane(props: {
                       size="sm"
                       variant="secondary"
                       type="button"
-                      onClick={() => void postJson("/api/artifact", { id: current.id, title: shown.title, body: shown.body }).then((view) => {
+                      onClick={() => void submit("/api/artifact", { id: current.id, title: shown.title, body: shown.body }, (view) => {
                         setVersion(null);
                         props.onChange(view);
                       })}
