@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { botConfigInput, type BotConfig } from "./bots";
-import { hideIds, hideRecordIds } from "./botRun";
+import { hideIds } from "./botRun";
 import { plainAnswer, plainReport } from "./botTalk";
 import {
   BOT_EVENT_DELAY_MS,
@@ -157,13 +157,37 @@ describe("質問と持ち主の言葉の行き違い", () => {
 });
 
 describe("持ち主に見せる文", () => {
-  it("記録の id と、id が無いと開けないリンク、id だけの見出しを消す", () => {
-    expect(hideIds("- card-123456: 整理する\n[直す](record:card/card-123456)（card-123456）", ["card-123456"])).toBe("- 整理する\n直す");
+  const names = new Map([["card-15-1798032206194", "屋根の確認"], ["card-16", "外の確認"], ["card-17", "中の確認"], ["roof-workshop-note", "早見表"], ["art-7e19f4d3", "比べた表"], ["p-000123", ""]]);
+  const shown = (text: string) => hideIds(text, names);
+
+  it("文の中の記録の id を、題に置き換える", () => {
+    expect(shown("card-15-1798032206194 の内容を確認し、カードを提案する")).toBe("「屋根の確認」の内容を確認し、カードを提案する");
+    expect(shown("まず card-16、card-17 を読む")).toBe("まず「外の確認」、「中の確認」を読む");
+    expect(shown("カード card-16 を直す")).toBe("カード「外の確認」を直す");
   });
 
-  it("やることの中の id は、見せるときだけ隠す", () => {
-    expect(hideRecordIds("card-15-1798032206194「屋根」の期限を決める（art-7e19f4d3）")).toBe("「屋根」の期限を決める");
-    expect(hideRecordIds("bot-management と card-payment の記事を読む")).toBe("bot-management と card-payment の記事を読む");
+  it("題の分からない id は呼び名にし、文に穴を空けない", () => {
+    expect(shown("card-99 の内容を確認する")).toBe("カードの内容を確認する");
+    expect(shown("カード card-99 を直す")).toBe("カードを直す");
+    expect(shown("card-98、card-99 を直す")).toBe("カードを直す");
+    expect(shown("p-000123 を消す")).toBe("を消す");
+  });
+
+  it("id だけの括弧、id だけの見出し、id が無いと開けないリンクは消す", () => {
+    expect(shown("D1 関連の未着手カード（card-31,32,33）の内容を整理する")).toBe("D1 関連の未着手カードの内容を整理する");
+    expect(shown("「光の確認」シリーズ（card-16,17,19,20）の優先度を検討する")).toBe("「光の確認」シリーズの優先度を検討する");
+    expect(shown("「早見表」カード（roof-workshop-note）の内容を精査する")).toBe("「早見表」カードの内容を精査する");
+    expect(shown("- card-16: 整理する\n[直す](record:card/card-16)（card-16）")).toBe("- 整理する\n直す");
+  });
+
+  it("題がすぐ横にあれば、id だけを消す", () => {
+    expect(shown("card-15-1798032206194「屋根」の期限を決める（art-7e19f4d3）")).toBe("「屋根」の期限を決める");
+    expect(shown("「外の確認」card-16 を読む")).toBe("「外の確認」を読む");
+  });
+
+  it("id に似た言葉と、別の id の一部には触らない", () => {
+    expect(shown("bot-management と card-payment の記事を読む")).toBe("bot-management と card-payment の記事を読む");
+    expect(shown("card-160 を読む（2027-01-01、3件）")).toBe("カードを読む（2027-01-01、3件）");
   });
 
   it("文の中に書かれたツールの呼び出しを、答えに出さない", () => {
