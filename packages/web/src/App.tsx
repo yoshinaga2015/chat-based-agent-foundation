@@ -908,10 +908,11 @@ export function App() {
     selectThread(id, false);
   }
 
-  function createThread() {
+  /** besideCanvas なら、Canvas を開いたまま、横のチャットだけを新しい会話にする。 */
+  function createThread(besideCanvas = false) {
     setEditingThreadId(null);
     leaveGallery();
-    setPane("chat");
+    if (!besideCanvas) setPane("chat");
     const before = viewRef.current;
     const seq = ++moveSeq.current;
     wantThread.current = null;
@@ -1132,7 +1133,7 @@ export function App() {
         }}
       />
       <ShortcutKeys
-        onNewThread={createThread}
+        onNewThread={() => createThread()}
         onPrevThread={() => stepThread(-1)}
         onNextThread={() => stepThread(1)}
         onStop={() => void stopSpeaking()}
@@ -1168,7 +1169,7 @@ export function App() {
               setView(next);
               showThreadProgress(next.activeThreadId);
             }}
-            onCreateThread={createThread}
+            onCreateThread={() => createThread()}
             onOpenThread={openThread}
           />
         </Sidebar.Content>
@@ -1232,6 +1233,7 @@ export function App() {
             chat={chatPane(view)}
             chatOpen={canvasChat}
             onChatOpen={setCanvasChat}
+            onNewThread={() => createThread(true)}
             onTalk={focusComposer}
             onPane={setPane}
             onThread={openThread}
