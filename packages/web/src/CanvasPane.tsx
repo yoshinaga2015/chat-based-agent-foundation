@@ -63,6 +63,8 @@ export function CanvasPane(props: {
   chat: ReactNode;
   chatOpen: boolean;
   onChatOpen: (open: boolean) => void;
+  /** Canvas を開いたまま、横のチャットを新しい会話にする。 */
+  onNewThread: () => void;
   /** 選んだものについて話す。 */
   onTalk: () => void;
   onPane: (pane: Pane) => void;
@@ -475,7 +477,17 @@ export function CanvasPane(props: {
         <aside aria-label={panel ? "中身" : "チャット"} className="flex min-h-0 w-[24rem] shrink-0 flex-col border-l border-kumo-line">
           {openedItem?.kind === "document" ? null : panel}
           {/* 中身を開いている間も、チャットは作り直さない。 */}
-          <div className={panel && openedItem?.kind !== "document" ? "hidden" : "flex min-h-0 flex-1 flex-col"}>{props.chatOpen ? props.chat : null}</div>
+          <div className={panel && openedItem?.kind !== "document" ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+            {props.chatOpen ? (
+              <>
+                <div className="flex h-12 shrink-0 items-center gap-2 border-b border-kumo-line pr-3 pl-5">
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{props.product.threads.find((thread) => thread.id === props.product.activeThreadId)?.title ?? "新しい会話"}</span>
+                  <Button size="sm" shape="square" variant="ghost" type="button" aria-label="新しい会話" title="新しい会話" onClick={props.onNewThread}><PlusIcon size={16} aria-hidden /></Button>
+                </div>
+                {props.chat}
+              </>
+            ) : null}
+          </div>
         </aside>
       ) : null}
       {!wide || openedItem?.kind === "document" ? panel : null}
