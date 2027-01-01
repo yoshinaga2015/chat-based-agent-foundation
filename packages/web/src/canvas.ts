@@ -138,6 +138,8 @@ export interface OpenCanvas {
   gone: boolean;
   error: string;
   dismissError: () => void;
+  /** 読めなかった Canvas を読み直す。 */
+  retry: () => void;
   /** 手元に当ててから送る。quiet なら、失敗は呼んだ側が見せる。 */
   run: (ops: CanvasOp[], quiet?: boolean) => Promise<RunResult>;
   undo: () => Promise<void>;
@@ -273,6 +275,10 @@ export function useOpenCanvas(id: string | null, stamp: number): OpenCanvas {
     gone,
     error,
     dismissError: () => setError(""),
+    retry: () => {
+      setError("");
+      if (id) void reload(id);
+    },
     run,
     undo: () => step({ do: "undo" }),
     redo: () => step({ do: "redo" }),

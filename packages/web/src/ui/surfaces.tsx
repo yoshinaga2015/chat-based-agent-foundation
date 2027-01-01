@@ -139,7 +139,7 @@ export function ChartPart(props: {
         </Text>
       ) : null}
       <LazyChart
-        height={chartHeight(part.chartType, span)}
+        height={chartHeight(part.chartType, span, (part.categories?.length ?? 0) * Math.max(1, Math.ceil(part.series.length / 2)))}
         options={options}
         isDarkMode={isDarkMode}
       />
@@ -415,8 +415,8 @@ export function DashboardPart(props: {
                       isSource ? "fudo-dash-handle-active" : ""
                     }`}
                     draggable
-                    aria-grabbed={isSource}
-                    aria-label={`${label}を並べ替え`}
+                    // 読み上げとキーボードでは、横の上下のボタンで並べ替える。
+                    aria-hidden
                     title="ドラッグして並べ替え"
                     onDragStart={(event) => {
                       event.dataTransfer.setData(DASH_WIDGET_DRAG, widget.id);
@@ -573,18 +573,26 @@ function DashboardWidgetBody(props: {
   return null;
 }
 
+/** 右にそろえる数の欄か。「9,800,000円」「14.5%」のような単位付きも数とみなす。 */
+function isNumericCell(value: string | number | null | undefined): boolean {
+  return typeof value === "number" || (typeof value === "string" && /^[-−¥￥]?[\d,]+(?:\.\d+)?\s*(?:円\/月|円|%|％|㎡|戸|件|年|棟|倍|万円|億円|pt)?$/.test(value));
+}
+
 export function CompareTablePart(props: {
   part: Extract<UiPart, { kind: "compare_table" }>;
   onPickRow?: (rowId: string) => void;
   disabled?: boolean;
 }): ReactNode {
+  // 行を選べるのは、候補や記録を並べた比較だけ。列と行を渡した表の1列目は、ただの名前。
+  const pickable = props.part.columns[0]?.id === "title";
+  const numeric = new Set(props.part.columns.slice(1).filter((col) => props.part.rows.some((row) => isNumericCell(row.cells[col.id])) && props.part.rows.every((row) => row.cells[col.id] == null || isNumericCell(row.cells[col.id]))).map((col) => col.id));
   return (
-    <TableFrame bodyClassName="max-h-64">
+    <TableFrame title={props.part.title} bodyClassName="max-h-96">
       <table className="w-full border-collapse text-left text-sm">
         <thead>
           <tr>
             {props.part.columns.map((col) => (
-              <th key={col.id} className="border-b border-kumo-line px-2 py-1.5 font-medium">
+              <th key={col.id} className={`border-b border-kumo-line px-2 py-1.5 font-medium whitespace-nowrap first:min-w-32 ${numeric.has(col.id) ? "text-right" : ""}`}>
                 {col.label}
               </th>
             ))}
@@ -596,12 +604,12 @@ export function CompareTablePart(props: {
               {props.part.columns.map((col, colIndex) => {
                 const cell = row.cells[col.id];
                 const text = cell === null || cell === undefined ? "—" : String(cell);
-                if (colIndex === 0 && props.onPickRow && !props.disabled) {
+                if (colIndex === 0 && pickable && props.onPickRow && !props.disabled) {
                   return (
                     <td key={col.id} className="px-2 py-1.5">
                       <button
                         type="button"
-                        className="text-left text-kumo-interact hover:underline"
+                        className="cursor-pointer border-0 bg-transparent p-0 text-left text-kumo-link underline underline-offset-2"
                         aria-label={`${text}を採用`}
                         onClick={() => props.onPickRow?.(row.id)}
                       >
@@ -611,7 +619,7 @@ export function CompareTablePart(props: {
                   );
                 }
                 return (
-                  <td key={col.id} className="px-2 py-1.5 text-kumo-default">
+                  <td key={col.id} className={`px-2 py-1.5 text-kumo-default ${numeric.has(col.id) ? "text-right whitespace-nowrap tabular-nums" : ""}`}>
                     {text}
                   </td>
                 );

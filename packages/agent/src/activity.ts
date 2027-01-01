@@ -79,6 +79,13 @@ export function activityKindForTool(name: string): ActivityKind {
   return KIND_BY_TOOL[name] ?? "other";
 }
 
+/** compare_rows が出すものの呼び名。 */
+function rowsNoun(args: unknown): string {
+  const view = str(args, "view");
+  if (view === "bar" || view === "line" || view === "donut") return "グラフ";
+  return args && typeof args === "object" && "rows" in args ? "表" : "比較";
+}
+
 function str(args: unknown, key: string): string {
   if (!args || typeof args !== "object" || !(key in args)) return "";
   const value = (args as Record<string, unknown>)[key];
@@ -380,7 +387,7 @@ export function describeToolActivity(
     case "compare_rows":
       return {
         kind,
-        label: status === "running" ? "比較を出しています" : status === "ok" ? "比較を出した" : "比較を出せなかった"
+        label: `${rowsNoun(args)}${status === "running" ? "を出しています" : status === "ok" ? "を出した" : "を出せなかった"}`
       };
     case "present_checklist":
       return {

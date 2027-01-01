@@ -132,6 +132,13 @@ export function deskMoveCard(desk: Desk, id: string, state: string, now: number)
   return applyCard(desk, { id, state }, now);
 }
 
+/** 件名と本文を書き直す。空の件名は受けない。 */
+export function deskEditCard(desk: Desk, id: string, fields: { title: string; body: string }, now: number): Desk {
+  const title = fields.title.trim();
+  if (!title) return { ...desk, notice: "件名を入力してください" };
+  return applyCard(desk, { id, title, body: fields.body.trim() }, now);
+}
+
 export function deskSaveWorkflow(desk: Desk, raw: unknown, now = Date.now()): Desk {
   const saved = saveWorkflow(raw, desk.registries, new Set(domainPack().mail?.templates ?? []), { sendEnabled: desk.sendEnabled }, now);
   if (!saved.ok) return { ...desk, notice: saved.reason };
@@ -389,7 +396,8 @@ export function deskDeleteItem(desk: Desk, pending: PendingDelete, now: number):
   });
   return {
     ...deskApplyTurn(desk, turn),
-    notice: turn.operation.ok ? "削除しました" : `削除に失敗しました（${turn.operation.reason}）`
+    // カードは、消えたのが画面で見える。閉じるまで残る帯は出さない。
+    notice: turn.operation.ok ? (pending.kind === "card" ? null : "削除しました") : `削除に失敗しました（${turn.operation.reason}）`
   };
 }
 

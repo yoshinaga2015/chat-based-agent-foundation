@@ -118,6 +118,11 @@ body {
     font-size: 0.875rem;
   }
 
+  /* 入力欄の横のモデルの欄もこれなので、幅は変えず高さだけ足す。 */
+  [role="combobox"].h-6\.5 {
+    height: 2.25rem;
+  }
+
   [data-kumo-component="Sidebar"][data-kumo-part="trigger"] {
     width: 2.75rem;
     height: 2.75rem;

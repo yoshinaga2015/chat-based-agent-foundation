@@ -5,6 +5,7 @@ import { domainPack } from "./domain";
 import { RECORD_LINK_PROMPT } from "./recordLinks";
 import { CARD_STATES, STATE_CONSTRAINT } from "./kanban";
 import { listTools, type Registries } from "./registry";
+import { ROWS_VIEWS } from "./presentRows";
 import type { AgentWorkspaceCatalog } from "./runAgent";
 
 /** 殻が持つ記録のうち、read_records で読めるもの。 */
@@ -570,11 +571,32 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
   },
   compare_rows: {
     description: [
-      "揃った数値行を比較する画面を出す。どっちがよいか・列で並べて見たいときに使う。",
-      "今の発話が比較を求めているときだけ。チェックリストや下書きと同時に出さない（両方なら delegate_tasks）。",
-      "使わない: 方針や概念の説明、候補の探し方、検索ヒットの名称並べ（web_search）、雑談、前ターンの比較の再掲。"
+      "数字や項目を、表かグラフで画面に出す。「比べて」「表にして」「グラフにして」「一覧で見せて」のときに使う。",
+      "先に値を読み、columns に値の列、rows に行（label と、columns と同じ順の values）を入れる。数は読んだ値か run_code で計算した値だけ。単位は columns の unit に書き、values には数だけを入れる。",
+      "棒グラフは view: bar、推移は view: line、構成比は view: donut。頼まれた形で出す。単位の違う列は1つのグラフに混ぜない。",
+      "今の発話が求めているときだけ。チェックリストや下書きと同時に出さない（両方なら delegate_tasks）。",
+      "使わない: 方針や概念の説明、候補の探し方、検索ヒットの名称並べ（web_search）、雑談。"
     ].join(" "),
-    parameters: { type: "object", properties: {} }
+    parameters: {
+      type: "object",
+      properties: {
+        view: { type: "string", enum: [...ROWS_VIEWS], description: "省略時は table" },
+        title: { type: "string" },
+        label: { type: "string", description: "行の名前の列の見出し（例: 商品、月）" },
+        columns: {
+          type: "array",
+          items: { type: "object", properties: { label: { type: "string" }, unit: { type: "string", description: "円、%、㎡ など" } }, required: ["label"] }
+        },
+        rows: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { label: { type: "string" }, values: { type: "array", items: { type: ["number", "string", "null"] } } },
+            required: ["label", "values"]
+          }
+        }
+      }
+    }
   },
   present_checklist: {
     description: [
@@ -634,7 +656,7 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
       "外で使える文案プレビューを出す。連絡文・投稿案・メモ案など、コピーして使うときに使う。",
       "body に本文。",
       "今の発話が文案を求めているときだけ。チェックリストや比較表と同時に出さない（両方なら delegate_tasks）。前ターンの面を付け足さない。",
-      "使わない: 読めば足りる説明・要約・方針だけ、雑談、手順チェックリストだけの依頼、候補の1件選択（それは picks／compare）。"
+      "使わない: 読めば足りる説明・要約・方針だけ、雑談、手順チェックリストだけの依頼、候補の1件選択（それは picks／compare）、表や一覧（それは compare_rows）。"
     ].join(" "),
     parameters: {
       type: "object",
@@ -714,7 +736,6 @@ export function runAgentToolDef(catalog: AgentWorkspaceCatalog): ChatToolDef {
 export function toolDefs(registries: Registries): ChatToolDef[] {
   const pack = domainPack();
   const base = listTools(registries).flatMap((name) => {
-    if (name === "compare_rows" && !pack.compareRows) return [];
     const def = withDomain(name, DEFS[name], pack, registries);
     if (!def) return [];
     return [{ type: "function" as const, function: { name, ...def } }];
@@ -843,8 +864,9 @@ export const SYSTEM_PROMPT = [
   "ライブ市況・公式画面の確認が要る／公開ページで数値が取れないときは推測で埋めず欠測とし、残予算内で別ホストを fetchするか、ユーザー操作が本当に要るときだけ browser_request_handoff。画像失敗や壁だけの handoff は禁止。",
   "run_calc が出した試算の金額だけを確定値とする。Web の市況・株価・統計の数値にはこの制限を当てない（出典付き本文の明示値なら可）。",
   "検索候補・出典・台帳数値・カンバン変更・試算グラフは画面上のカードやグラフとして自動で表示される。同じ一覧や数値列を本文で長々と繰り返さない。ユーザー向けの本文では『部品』『面』などの内部用語を使わない。ユーザーが候補行を採用したらその1件で続ける。",
+  "グラフと表は compare_rows で出す（登録済みの計算の年次と感度は run_calc）。画面に出していないグラフや表を『出しました』『表示します』と書かない。頼まれた形で出せないときは、出せないことと理由を書く。",
   "チャートや比較表を data:image/svg・ASCII アート・Markdown 表で代替しない。run_calc / web_search / compare_rows / present_checklist / present_draft 等のツール結果が面になる。",
-  "数値行の比較は compare_rows。手順を進める追跡は present_checklist。外で使う文案プレビューは present_draft。面が出たら本文は短く、同じ内容を長文で繰り返さない。",
+  "数値行の比較、一覧、グラフは compare_rows。手順を進める追跡は present_checklist。外で使う文案プレビューは present_draft。面が出たら本文は短く、同じ内容を長文で繰り返さない。",
   "compare_rows / present_checklist / present_draft は、今の発話が明示したジョブの面だけ出す。前ターンの面の再掲や、今求めていない他の present 面の同時出しはしない。独立した複数ジョブを同時に出すときは delegate_tasks。",
   "方針の説明・概念の解説・一度きりの助言・雑談では compare_rows / present_checklist / present_draft を使わない。長文になるからといって面にしない。",
   "互いに依存しない調査・試算・下書きが2件以上あり同時に進められるときは delegate_tasks（最大3）。単一ゴールの深掘り・雑談・順序依存の手順では使わず、親が直接ツールを呼ぶ。子に人格名を付けない。",

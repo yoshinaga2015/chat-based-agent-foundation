@@ -10,6 +10,7 @@ import {
   type MediaImage
 } from "./media";
 import { haversineMeters } from "./places";
+import { ROWS_MAX } from "./presentRows";
 
 export const UI_PART_MAX = 3;
 export const UI_ITEMS_MAX = 8;
@@ -191,6 +192,7 @@ export type ChartPartBody = {
 
 export type CompareTablePartBody = {
   kind: "compare_table";
+  title?: string;
   columns: { id: string; label: string }[];
   rows: { id: string; cells: Record<string, string | number | null> }[];
 };
@@ -401,14 +403,16 @@ export type CompareTableRow = {
 /** 汎用核。揃った行が2件未満なら出さない。 */
 export function mapRowsToCompareTable(
   columns: { id: string; label: string }[],
-  rows: CompareTableRow[]
+  rows: CompareTableRow[],
+  title?: string
 ): UiPart[] {
   if (columns.length < 2 || rows.length < 2) return [];
   return [
     {
       kind: "compare_table",
+      ...(title ? { title } : {}),
       columns,
-      rows: rows.slice(0, UI_ITEMS_MAX)
+      rows: rows.slice(0, ROWS_MAX)
     }
   ];
 }
@@ -847,6 +851,14 @@ export function mapToolToUiParts(name: string, args: unknown, result: unknown): 
 
 function mapCompareRowsResult(result: unknown): UiPart[] {
   if (!isRecord(result) || result.ok !== true) return [];
+  const title = typeof result.title === "string" && result.title ? result.title : undefined;
+  if (Array.isArray(result.categories) && Array.isArray(result.series)) {
+    const categories = result.categories.filter((item): item is string => typeof item === "string");
+    const series = result.series.flatMap((row) =>
+      isRecord(row) && typeof row.name === "string" && Array.isArray(row.data) ? [{ name: row.name, data: row.data.filter((value): value is number => typeof value === "number") }] : []);
+    const chartType = result.view === "line" || result.view === "donut" ? result.view : categories.some((name) => [...name].length > 5) ? "bar_horizontal" : "bar";
+    return [{ kind: "chart", ...(title ? { title } : {}), chartType, categories, series }];
+  }
   if (!Array.isArray(result.columns) || !Array.isArray(result.rows)) return [];
   const columns: { id: string; label: string }[] = [];
   for (const col of result.columns) {
@@ -864,7 +876,7 @@ function mapCompareRowsResult(result: unknown): UiPart[] {
     }
     rows.push({ id: row.id, cells });
   }
-  return mapRowsToCompareTable(columns, rows);
+  return mapRowsToCompareTable(columns, rows, title);
 }
 
 function mapPresentChecklistResult(result: unknown): UiPart[] {
@@ -1047,6 +1059,8 @@ function mergeFactRows(
     if (!title && part.title) title = part.title;
     if (!sourceUrl && part.sourceUrl) sourceUrl = part.sourceUrl;
     for (const row of part.rows) {
+      // 何の値か読み取れなかった行と、表の記号が残った行は、並べても意味が伝わらない。
+      if (row.label === "値" || row.label.startsWith("|")) continue;
       const key = `${row.asOf ?? ""}:${row.value}:${row.label}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1200,7 +1214,9 @@ export function mergeUiParts(parts: readonly UiPart[]): UiPart[] {
   const progress = lastOfKind(parts, "job_progress");
   if (progress) out.push(progress);
   const factRows = parts.filter((p): p is Extract<UiPart, { kind: "fact_rows" }> => p.kind === "fact_rows");
-  const f = mergeFactRows(factRows);
+  // 頼まれて表やグラフを出した返答には、ページから拾っただけの値を重ねない。
+  const asked = parts.some((part) => part.sourceTool === "compare_rows");
+  const f = asked ? null : mergeFactRows(factRows);
   if (f) out.push(f);
   const s = mergeSources(sources);
   if (s) out.push(s);

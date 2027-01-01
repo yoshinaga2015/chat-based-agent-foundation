@@ -5,6 +5,7 @@ import { BUILD_HEADER, BUILD_ID, STALE_BUILD_STATUS } from "./build-id";
 import { base64Of, renderPdfPages } from "./pdfPages";
 import { handleStaleBuildResponse } from "./stale-build";
 import { ownWrite } from "ai-glow";
+import { clearOpFailure, PostError, reportOpFailure } from "./opFailure";
 import { applySeen, registerBuildHeaders, withSeenHeaders } from "./seenSync";
 
 /** 版の見出しを添える。前に見た状態のまだ送っていない分も、ここで相乗りさせる。 */
@@ -32,9 +33,15 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   return guardStale(await fetch(path, { ...init, headers: withBuildHeaders(init.headers) }));
 }
 
+/** 画面の状態として使える応答か。エラーの応答を画面の状態として使うと、画面全体が描けなくなる。 */
+async function readView(response: Response): Promise<ProductView & { seen?: unknown }> {
+  const payload = (await response.json().catch(() => null)) as (ProductView & { seen?: unknown; reason?: unknown }) | null;
+  if (payload && Array.isArray(payload.threads) && Array.isArray(payload.lines)) return payload;
+  throw new PostError(response.status, typeof payload?.reason === "string" ? payload.reason : null);
+}
+
 export async function getSession(): Promise<ProductView> {
-  const response = await fetch("/api/session", { headers: withBuildHeaders(undefined, true) });
-  const view = (await response.json()) as ProductView & { seen?: unknown };
+  const view = await readView(await fetch("/api/session", { headers: withBuildHeaders(undefined, true) }));
   // ほかの端末で見た状態を受け取る。
   if (view.seen) applySeen(view.seen);
   return view;
@@ -122,7 +129,28 @@ export async function postJson(path: string, body: unknown = {}): Promise<Produc
       body: JSON.stringify(body)
     })
   );
-  return response.json() as Promise<ProductView>;
+  return readView(response);
+}
+
+/** 題か発言に語を含む会話を探す。 */
+export async function searchThreads(query: string): Promise<{ id: string; title: string; snippet: string }[]> {
+  const response = await apiFetch(`/api/threads?q=${encodeURIComponent(query)}`);
+  if (!response.ok) throw new PostError(response.status, null);
+  return ((await response.json()) as { threads: { id: string; title: string; snippet: string }[] }).threads;
+}
+
+/** 画面の操作を送り、返ってきた状態を渡す。届かなければ画面の上に知らせて false を返す。 */
+export async function submit(path: string, body: unknown, onView: (view: ProductView) => void): Promise<boolean> {
+  let view: ProductView;
+  try {
+    view = await postJson(path, body);
+  } catch (error) {
+    reportOpFailure(error);
+    return false;
+  }
+  clearOpFailure();
+  onView(view);
+  return true;
 }
 
 export async function startMcpOAuthConnect(body: {
@@ -153,13 +181,13 @@ export interface SpeakAttachPayload {
 export async function openSpeak(
   text: string,
   attachments: SpeakAttachPayload[] = [],
-  init: { signal?: AbortSignal; canvas?: CanvasSpeak } = {}
+  init: { signal?: AbortSignal; canvas?: CanvasSpeak; /** 送る会話。null は新しい会話。 */ threadId?: string | null } = {}
 ): Promise<Response> {
   return guardStale(
     await fetch("/api/speak", {
       method: "POST",
       headers: withBuildHeaders({ "content-type": "application/json" }),
-      body: JSON.stringify({ text, attachments, ...(init.canvas ? { canvas: init.canvas } : {}) }),
+      body: JSON.stringify({ text, attachments, ...(init.threadId !== undefined ? { threadId: init.threadId } : {}), ...(init.canvas ? { canvas: init.canvas } : {}) }),
       signal: init.signal
     })
   );
