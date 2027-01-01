@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { roomIdOf, type BotOp, type SessionOp } from "agent";
 import { BotDO, type BotDetail } from "./bot-do";
 import { BotRunner, botRunBudget } from "./bot-runner";
-import { reserveYen } from "./bot-store";
+import { insertReview, reserveYen } from "./bot-store";
 import { applyBotOps, botsRoute } from "./bots-route";
 import { canvasRoute, type CanvasAnswer } from "./canvas-route";
+import { STUB_USER_ID } from "./constants";
 import { fakeD1, fakeNamespace, type FakeNamespace } from "./platform-fake";
 import { RoomDO } from "./room-do";
 import { SessionDO } from "./session-do";
@@ -85,6 +86,8 @@ async function enable(id: string): Promise<void> {
 
 async function create(config: Record<string, unknown> = {}): Promise<string> {
   const { view: made } = await post("save", { config: { name: "整理役", purpose: "カードを整える", ...config } });
+  // 自分で書き込ませる Bot の試験は、もう任せたところから始める。
+  if (config["autonomy"] === "act") await post("trust", { id: made.created! });
   return made.created!;
 }
 
@@ -93,20 +96,48 @@ const finish = (extra: Record<string, unknown> = {}): Call => ["finish_run", { r
 const cards = async () => [...(await loadFullSession(env)).desk.board.cards.values()].filter((card) => card.deletedAt === null).map((card) => card.title);
 
 describe("Bot を作って動かす", () => {
-  it("下書きは自分では動かない。試運転は結果だけを見せ、記録も確認待ちも作らない", async () => {
+  it("下書きは、有効にするまで動かない", async () => {
     const id = await create();
     expect(bots.alarmOf(id)).toBeNull();
-    await post("trial", { id });
-    turns = [{ calls: [["update_tasks", { tasks: [{ title: "見積もり" }] }], add("見積もりを取る")] }, { calls: [finish({ memo: "カードを足した" })] }];
+    expect((await post("run", { id })).status).toBe(400);
+    expect((await view()).bots[0]).toMatchObject({ status: "draft", summary: { wakeAt: null, last: null } });
+  });
+
+  it("範囲内で実行する Bot も、最初の提案を承認するまでは提案で出し、承認したあとは自分で書き込む", async () => {
+    const id = (await post("save", { config: { name: "整理役", purpose: "カードを整える", autonomy: "act" } })).view.created!;
+    await enable(id);
+    turns = [{ calls: [add("一枚目")] }, { calls: [finish()] }];
     await bots.fire(id);
     expect(await cards()).toEqual([]);
-    const now = await view();
-    expect(now.reviews).toEqual([]);
-    expect(now.bots[0]).toMatchObject({ status: "draft", summary: { wakeAt: null, last: null } });
-    const shown = await detail(id);
-    expect(shown.runs[0]).toMatchObject({ trigger: "trial", status: "finished", preview: [{ title: "カード「見積もりを取る」を足す" }], plan: ["見積もり"] });
-    // 反映していない書き込みを、有効にしたあとの回が「済んだ」と思わないように、一覧とメモは残さない。
-    expect(shown.state).toMatchObject({ tasks: [], memo: "" });
+    const [review] = (await view()).reviews;
+    expect(review).toMatchObject({ kind: "proposal" });
+    expect((await detail(id)).state.proven).toBe(false);
+    await post("decide", { id: review!.id, decision: "approve" });
+    expect((await detail(id)).state.proven).toBe(true);
+    await post("run", { id });
+    turns = [{ calls: [add("二枚目")] }, { calls: [finish()] }];
+    await bots.fire(id);
+    expect(await cards()).toEqual(["一枚目", "二枚目"]);
+    expect((await view()).reviews).toEqual([]);
+  });
+
+  it("サイトを操作する許可は、許可すると起きて使え、取り消せる。断ると覚えない", async () => {
+    const id = await create();
+    await enable(id);
+    await bots.fire(id);
+    const ask = (run: string, hosts: string[]) => insertReview(env.DB, STUB_USER_ID, { id: `${id}-${run}-s`, botId: id, title: `${hosts.join("、")} を操作する`, at: Date.now(), payload: { kind: "site", hosts } });
+    await ask("x", ["shop.example"]);
+    expect((await view()).reviews).toMatchObject([{ kind: "site", sites: ["shop.example"] }]);
+    await post("decide", { id: `${id}-x-s`, decision: "approve" });
+    const allowed = await detail(id);
+    expect(allowed.state).toMatchObject({ sites: ["shop.example"], proven: false });
+    expect(allowed.state.inbox.map((event) => event.kind)).toEqual(["site"]);
+    expect(bots.alarmOf(id)).toBeLessThanOrEqual(Date.now() + 1000);
+    await ask("y", ["other.example"]);
+    await post("decide", { id: `${id}-y-s`, decision: "reject" });
+    expect((await detail(id)).state.sites).toEqual(["shop.example"]);
+    await post("forbid-site", { id, site: "shop.example" });
+    expect((await detail(id)).state.sites).toEqual([]);
   });
 
   it("有効にすると起き、提案を確認待ちに出し、承認すると反映して、Bot がその結果を次の回に読む", async () => {

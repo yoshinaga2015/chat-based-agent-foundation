@@ -2,6 +2,7 @@
  * Bot の書き込みを、持ち主が確かめる提案にする。呼び出し（ツール名と引数）をそのまま残し、承認したら同じ呼び出しを今の記録に当てる。
  * 承認は中身に結び付ける。提案したときと対象の値が変わっていたら、当てずに断る（basis）。
  */
+import { plainRecordLinks, recordTitles } from "./recordLinks";
 import type { Artifact } from "./artifacts";
 import { domainPack, type DomainChange, type DomainRecordOp } from "./domain";
 import type { Board } from "./kanban";
@@ -67,8 +68,10 @@ export function readsOutside(name: string): boolean {
 /**
  * 承認したときに同じ対象へ当たるよう、呼び出しを整える。カードの id は動かすたびに振り直されるので、振られた id を書いておく。
  */
-export function settledCall(call: ToolCall, result: unknown): BotCall {
-  const args = record(call.args);
+export function settledCall(call: ToolCall, result: unknown, state: unknown): BotCall {
+  const args = { ...record(call.args) };
+  // カードの文はリンクにならないので、見せるときも当てるときも、記録のリンクを名前だけにする。
+  if (call.name === "kanban_add" || call.name === "kanban_update") for (const key of ["title", "body"]) if (typeof args[key] === "string") args[key] = plainRecordLinks(args[key], recordTitles(state));
   const id = record(result)["id"];
   return { name: call.name, args: call.name === "kanban_add" && typeof id === "string" ? { ...args, id } : args };
 }

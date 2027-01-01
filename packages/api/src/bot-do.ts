@@ -31,6 +31,7 @@ import {
   readAllStopped,
   readAskFirst,
   readBot,
+  readBotOverview,
   releaseYen,
   setBotStatus,
   setBotSummary,
@@ -56,10 +57,6 @@ export interface BotRunRecord {
   yen: number;
   steps: BotRunStep[];
   sources: string[];
-  /** 試運転で、行うはずだった書き込み。 */
-  preview?: DomainChange[];
-  /** 試運転で考えた、やること。試運転の一覧と作業メモは残さないので、ここで見せる。 */
-  plan?: string[];
   question?: string;
   /** 「知らせる条件」に当てはまった回。 */
   notified?: true;
@@ -106,6 +103,8 @@ export type BotRunReport =
       notify: boolean;
       proposal: BotProposal | null;
       ask: BotAsk | null;
+      /** 操作してよいか、持ち主に聞くサイト。 */
+      sites: string[];
       answer: Pick<RoomAnswer, "kind" | "text"> | null;
       /** 見張っているページの今の中身。次に比べる元にする。 */
       pages?: PageMark[];
@@ -131,14 +130,14 @@ const RECENT_RUNS = 5;
 const RECENT_TALKS = 3;
 /** 予約実行の1回は長くても15分。これを過ぎても走っている印があれば、走らせ先が落ちている。 */
 export const BOT_RUN_STUCK_MS = 20 * 60 * 1000;
-const LOST: BotRunReport = { kind: "ran", end: { outcome: null, stopped: "lost" }, summary: "途中で止まりました。", yen: 0, steps: [], sources: [], notify: false, proposal: null, ask: null, answer: null };
-const BUSY_TEXT = "今日の費用の残りを、ほかの Bot が使っています。少し待ってから試してください。";
+const LOST: BotRunReport = { kind: "ran", end: { outcome: null, stopped: "lost" }, summary: "途中で止まりました。", yen: 0, steps: [], sources: [], notify: false, proposal: null, ask: null, sites: [], answer: null };
 /** Bot が自分から始められる話の、1日の数。返事を待つだけの回が続いても、費用と確認待ちが膨らまないようにする。 */
 const ASKS_PER_DAY = 10;
 /** 部屋に届けられなかったときと、費用の残りを待つとき、もう一度試すまでの間。 */
 const TALK_RETRY_MS = 30 * 1000;
 /** 許可を待っている頼みを「頼んだ」と書くモデルがいるので、コードで書き足す。 */
 const PERMIT_TEXT = "ほかの Bot への頼みは、許可を待っています。";
+const SITE_TEXT = "サイトの操作は、許可を待っています。";
 const NO_BUDGET_TEXT = "費用の上限に届いているため、動きませんでした。";
 
 /**
@@ -192,9 +191,9 @@ export class BotDO extends DurableObject {
     return (this.env as Env).DB;
   }
 
-  private load(): { botId: string; state: BotState; request: "trial" | "manual" | null } | null {
+  private load(): { botId: string; state: BotState; request: "manual" | null } | null {
     const row = this.ctx.storage.sql.exec<{ bot_id: string; payload: string; request: string | null }>("SELECT bot_id, payload, request FROM state WHERE id = 1").toArray()[0];
-    return row ? { botId: row.bot_id, state: readBotState(JSON.parse(row.payload)), request: row.request === "trial" || row.request === "manual" ? row.request : null } : null;
+    return row ? { botId: row.bot_id, state: readBotState(JSON.parse(row.payload)), request: row.request === "manual" ? row.request : null } : null;
   }
 
   private save(state: BotState): void {
@@ -212,7 +211,7 @@ export class BotDO extends DurableObject {
     return `${prefix}${seq}`;
   }
 
-  /** 新しい順。own は、話しかけられた回と試運転を除いた、自分の仕事の回だけ。 */
+  /** 新しい順。own は、自分の仕事の回だけ。前の版の試運転は、反映していない書き込みを「済んだ」と書いているので除く。 */
   private runs(limit: number, only: "all" | "own" | "talk" = "all"): BotRunRecord[] {
     const where = only === "own" ? "WHERE json_extract(payload, '$.trigger') NOT IN ('talk', 'trial')" : only === "talk" ? "WHERE json_extract(payload, '$.trigger') = 'talk'" : "";
     return this.ctx.storage.sql
@@ -315,7 +314,7 @@ export class BotDO extends DurableObject {
       return Response.json({ wanted: this.readRun(url.searchParams.get("run") ?? "")?.status === "running" });
     }
     if (request.method !== "POST") return new Response("not found", { status: 404 });
-    const body = (await request.json().catch(() => ({}))) as { botId?: string; kind?: BotEventKind; text?: string; about?: string; awake?: boolean; key?: string; round?: number; outside?: boolean; urls?: string[]; talk?: BotTalk; ask?: string; asked?: BotAsked };
+    const body = (await request.json().catch(() => ({}))) as { botId?: string; kind?: BotEventKind; text?: string; about?: string; awake?: boolean; key?: string; round?: number; outside?: boolean; urls?: string[]; talk?: BotTalk; ask?: string; asked?: BotAsked; sites?: string[] };
     if (!body.botId) return new Response("bot_required", { status: 400 });
     const state = this.ensure(body.botId);
 
@@ -328,18 +327,22 @@ export class BotDO extends DurableObject {
       this.ctx.storage.sql.exec("DELETE FROM outbox WHERE json_extract(payload, '$.op') = 'say'");
       this.save(stopBot({ ...state, asked: [] }));
       this.stopRunning(now);
-    } else if (url.pathname === "/trust") this.save({ ...state, guarded: false });
+    } else if (url.pathname === "/trust") this.save({ ...state, guarded: false, proven: true });
+    else if (url.pathname === "/permit") {
+      const hosts = (body.sites ?? []).filter((host) => !state.sites.includes(host));
+      this.save(addBotEvent({ ...state, sites: [...state.sites, ...hosts] }, { id: this.nextId("e"), at: now, kind: "site", text: (body.sites ?? []).join("、") }, now, body.awake === true));
+    } else if (url.pathname === "/forbid") this.save({ ...state, sites: state.sites.filter((host) => !(body.sites ?? []).includes(host)) });
     else if (url.pathname === "/hold") this.stopRunning(now);
     else if (url.pathname === "/restart") {
       // 設定が変わった。走っている回は前の設定のままなので止め、新しい設定で動き直す。
       this.stopRunning(now, "設定が変わったので、新しい設定で動き直します。");
       this.save({ ...state, wakeAt: now, wakeFor: "manual" });
     }
-    else if (url.pathname === "/trial" || url.pathname === "/run") {
+    else if (url.pathname === "/run") {
       if (this.running()) return Response.json({ ok: false, reason: "running" });
       // 手で動かすのは、質問への返事を待たずに進めてよい、ということ。
-      if (url.pathname === "/run") this.save({ ...state, question: null, idle: 0, failures: 0 });
-      this.ctx.storage.sql.exec("UPDATE state SET request = ? WHERE id = 1", url.pathname === "/run" ? "manual" : "trial");
+      this.save({ ...state, question: null, idle: 0, failures: 0 });
+      this.ctx.storage.sql.exec("UPDATE state SET request = 'manual' WHERE id = 1");
     } else if (url.pathname === "/event") {
       if (body.kind === "peer") {
         // 返事を待っていない話の返事は、二度目に届いたもの。
@@ -448,7 +451,7 @@ export class BotDO extends DurableObject {
     const recent = [...this.runs(RECENT_RUNS, "own").filter((item) => item.status !== "no_budget"), ...this.runs(RECENT_TALKS, "talk")].sort((left, right) => right.at - left.at);
     this.ctx.storage.sql.exec("UPDATE state SET request = NULL, report = NULL WHERE id = 1");
     // 走っている間に付いた時刻だけを、あとで見分けられるようにする。
-    if (trigger !== "trial" && trigger !== "talk") this.save({ ...state, wakeAt: null, wakeFor: null });
+    if (trigger !== "talk") this.save({ ...state, wakeAt: null, wakeFor: null });
     this.writeRun(run);
     const job: BotRunJob = {
       botId,
@@ -523,7 +526,7 @@ export class BotDO extends DurableObject {
     }
     const askFirst = ask !== null && (await readAskFirst(this.db, STUB_USER_ID));
     const via = `${run.talk!.from}からの頼み「${run.talk!.text.slice(0, 100)}」${talk?.outside ? "（外のページを読んだ Bot の言葉を含む）" : ""}`;
-    await this.askOwner(botId, run.id, { proposal, question: null, notice: null, via, talk: ask && askFirst ? { ...ask, round: 1, outside: end.outside === true, urls: report.sources } : null }, now);
+    await this.askOwner(botId, run.id, { proposal, question: null, notice: null, via, talk: ask && askFirst ? { ...ask, round: 1, outside: end.outside === true, urls: report.sources } : null, sites: report.sites ?? [] }, now);
     const still = this.readRun(run.id);
     if (!still) return;
     const outside = end.outside === true;
@@ -549,7 +552,7 @@ export class BotDO extends DurableObject {
       ...(ask ? { asked: { names: ask.names, text: ask.text } } : {})
     };
     this.writeRun(settled);
-    const sent = await mailOwner(this.env as Env, { name: row.bot.config.name, mail: row.bot.config.mail, summary: settled.summary, proposal, question: null, notice: null, finished: false, permit: ask && askFirst ? ask : null });
+    const sent = await mailOwner(this.env as Env, { name: row.bot.config.name, mail: row.bot.config.mail, summary: settled.summary, proposal, question: null, notice: null, finished: false, permit: ask && askFirst ? ask : null, sites: report.sites ?? [] });
     if (sent) this.writeRun({ ...settled, mail: sent });
   }
 
@@ -566,12 +569,7 @@ export class BotDO extends DurableObject {
       return;
     }
     const { config } = row.bot;
-    const trial = run.trigger === "trial";
     const { end, proposal } = report;
-    if (end.stopped === "busy" && trial) {
-      this.writeRun({ ...current, status: "no_budget", endedAt: now, summary: BUSY_TEXT });
-      return;
-    }
     if (end.stopped === "busy") {
       // ほかの Bot の回を待つ。何もしていないので、記録には残さない。
       this.ctx.storage.sql.exec("DELETE FROM run WHERE id = ?", run.id);
@@ -582,52 +580,45 @@ export class BotDO extends DurableObject {
     const noBudget = end.stopped === "no_budget_day" || end.stopped === "no_budget_month";
     const status: BotRunStatus = noBudget ? "no_budget" : end.stopped === "budget" || end.stopped === "timeout" || end.stopped === "failed" || end.stopped === "lost" ? end.stopped : "finished";
     const settleNow = () => settleBotRun(this.load()!.state, config, { ...end, taken }, now);
-    const notice = !trial && report.notify ? report.summary : null;
+    const notice = report.notify ? report.summary : null;
     // 確認待ちを先に書く。ここで落ちても、回は走っている印のまま残り、次に起きたときに当て直す。後に書くと、提案だけが消える。
-    const ask = trial ? null : report.ask;
+    const { ask } = report;
     const askFirst = ask !== null && (await readAskFirst(this.db, STUB_USER_ID));
     const round = (run.round ?? 0) + 1;
     const outside = end.outside === true;
-    if (!trial) await this.askOwner(row.bot.id, run.id, { proposal, question: settleNow().question, notice, talk: ask && askFirst ? { ...ask, round, outside, urls: report.sources } : null }, now);
+    await this.askOwner(row.bot.id, run.id, { proposal, question: settleNow().question, notice, talk: ask && askFirst ? { ...ask, round, outside, urls: report.sources } : null, sites: report.sites ?? [] }, now);
     const still = this.readRun(run.id);
     if (!still) return;
     // 書いている間に持ち主が止めた。
     if (still.status !== "running") return this.writeRun({ ...still, yen: report.yen });
 
-    let question: string | null = null;
     let outcome = end.outcome;
-    let finished = false;
-    // 試運転の書き込みは反映されていない。一覧とメモに残すと、有効にしたあとの回が「もう済んだ」と思い込む。
-    if (!trial) {
-      // 待っている間に来た出来事を落とさないよう、今の状態に当て直す。
-      const settled = settleNow();
-      ({ question, finished } = settled);
-      this.save(row.bot.status === "active" && !finished ? settled.state : stopBot(settled.state));
-      if (question && outcome !== "stuck") outcome = "ask";
-      if (ask && !askFirst) {
-        const key = `${row.bot.id}-${run.id}`;
-        const members = [row.bot.id, ...ask.to];
-        this.post(roomIdOf(members), { op: "say", members, say: { key, from: { kind: "bot", id: row.bot.id }, to: ask.to, text: ask.text, texts: ask.texts, outside, round: round - 1, urls: report.sources } });
-        const latest = this.load()!.state;
-        this.save({ ...latest, asked: [...latest.asked, { id: key, at: now, to: ask.to, text: ask.text }] });
-      }
-      for (const page of report.pages ?? []) this.ctx.storage.sql.exec("INSERT INTO page (url, text) VALUES (?, ?) ON CONFLICT(url) DO UPDATE SET text = excluded.text", page.url, page.text);
-      if (report.pages) for (const { url } of this.ctx.storage.sql.exec<{ url: string }>("SELECT url FROM page").toArray()) if (!config.pages.includes(url)) this.ctx.storage.sql.exec("DELETE FROM page WHERE url = ?", url);
+    // 待っている間に来た出来事を落とさないよう、今の状態に当て直す。
+    const settled = settleNow();
+    const { question, finished } = settled;
+    this.save(row.bot.status === "active" && !finished ? settled.state : stopBot(settled.state));
+    if (question && outcome !== "stuck") outcome = "ask";
+    if (ask && !askFirst) {
+      const key = `${row.bot.id}-${run.id}`;
+      const members = [row.bot.id, ...ask.to];
+      this.post(roomIdOf(members), { op: "say", members, say: { key, from: { kind: "bot", id: row.bot.id }, to: ask.to, text: ask.text, texts: ask.texts, outside, round: round - 1, urls: report.sources } });
+      const latest = this.load()!.state;
+      this.save({ ...latest, asked: [...latest.asked, { id: key, at: now, to: ask.to, text: ask.text }] });
     }
+    for (const page of report.pages ?? []) this.ctx.storage.sql.exec("INSERT INTO page (url, text) VALUES (?, ?) ON CONFLICT(url) DO UPDATE SET text = excluded.text", page.url, page.text);
+    if (report.pages) for (const { url } of this.ctx.storage.sql.exec<{ url: string }>("SELECT url FROM page").toArray()) if (!config.pages.includes(url)) this.ctx.storage.sql.exec("DELETE FROM page WHERE url = ?", url);
     const settledRun: BotRunRecord = {
       ...current,
       status,
       endedAt: now,
       outcome,
-      summary: noBudget ? NO_BUDGET_TEXT : askFirst ? `${report.summary}\n${PERMIT_TEXT}` : report.summary,
+      summary: noBudget ? NO_BUDGET_TEXT : [report.summary, ...(askFirst ? [PERMIT_TEXT] : []), ...((report.sites ?? []).length > 0 ? [SITE_TEXT] : [])].join("\n"),
       yen: report.yen,
       steps: report.steps,
       sources: report.sources,
       ...(notice ? { notified: true } : {}),
-      ...(trial && (proposal || report.ask) ? { preview: [...(proposal?.changes ?? []), ...(report.ask ? [{ title: `${report.ask.names.join("、")} に頼む`, lines: [{ label: "内容", after: report.ask.text }] }] : [])] } : {}),
       ...(ask ? { asked: { names: ask.names, text: ask.text } } : {}),
-      ...(trial && end.tasks && end.tasks.tasks.length > 0 ? { plan: end.tasks.tasks.map((task) => task.title) } : {}),
-      ...(question ?? (trial ? end.question : undefined) ? { question: question ?? end.question } : {})
+      ...(question ? { question } : {})
     };
     this.writeRun(settledRun);
     this.ctx.storage.sql.exec("DELETE FROM run WHERE at < ? AND rowid NOT IN (SELECT rowid FROM run ORDER BY at DESC, rowid DESC LIMIT ?)", now - RUNS_KEEP_MS, RUNS_KEEP);
@@ -635,15 +626,13 @@ export class BotDO extends DurableObject {
       await setBotStatus(this.db, STUB_USER_ID, row.bot.id, "done", now);
       await setBotWatch(this.env as Env, row.bot.id, []);
     }
-    if (!trial) {
-      const sent = await mailOwner(this.env as Env, { name: config.name, mail: config.mail, summary: settledRun.summary, proposal, question, notice, finished, permit: ask && askFirst ? ask : null });
-      if (sent) this.writeRun({ ...settledRun, mail: sent });
-    }
+    const sent = await mailOwner(this.env as Env, { name: config.name, mail: config.mail, summary: settledRun.summary, proposal, question, notice, finished, permit: ask && askFirst ? ask : null, sites: report.sites ?? [] });
+    if (sent) this.writeRun({ ...settledRun, mail: sent });
   }
 
   /** 提案、質問、知らせ、ほかの Bot に頼む許可を、持ち主の確認待ちに出す。 */
-  private async askOwner(botId: string, runId: string, ask: { proposal: BotProposal | null; question: string | null; notice: string | null; via?: string; talk: (BotAsk & { round: number; outside: boolean; urls: string[] }) | null }, now: number): Promise<void> {
-    const { proposal, question, notice, via, talk } = ask;
+  private async askOwner(botId: string, runId: string, ask: { proposal: BotProposal | null; question: string | null; notice: string | null; via?: string; talk: (BotAsk & { round: number; outside: boolean; urls: string[] }) | null; sites: string[] }, now: number): Promise<void> {
+    const { proposal, question, notice, via, talk, sites } = ask;
     if (proposal) {
       const { changes } = proposal;
       await insertReview(this.db, STUB_USER_ID, { id: `${botId}-${runId}`, botId, title: changes.map((change) => change.title).join("、"), at: now, payload: { kind: "proposal", changes, ...(via ? { via } : {}) } }, proposal);
@@ -654,6 +643,15 @@ export class BotDO extends DurableObject {
       await insertReview(this.db, STUB_USER_ID, { id: `${botId}-${runId}-q`, botId, title: question, at: now, payload: { kind: "question", question } });
     }
     if (talk) await insertReview(this.db, STUB_USER_ID, { id: `${botId}-${runId}-t`, botId, title: `${talk.names.join("、")} に頼む: ${talk.text}`, at: now, payload: { kind: "talk", ...talk } });
+    if (sites.length > 0) {
+      // 前に頼んだ分がまだ開いていれば、1つにまとめる。
+      const open = (await readBotOverview(this.db, STUB_USER_ID)).reviews.flatMap((review) => (review.botId === botId && review.payload.kind === "site" ? review.payload.hosts : []));
+      const hosts = [...new Set([...open, ...sites])];
+      if (hosts.length > open.length) {
+        await withdrawReviews(this.db, STUB_USER_ID, botId, now, "site");
+        await insertReview(this.db, STUB_USER_ID, { id: `${botId}-${runId}-s`, botId, title: `${hosts.join("、")} を操作する`, at: now, payload: { kind: "site", hosts } });
+      }
+    }
     if (notice) await insertReview(this.db, STUB_USER_ID, { id: `${botId}-${runId}-n`, botId, title: notice, at: now, payload: { kind: "notice" } });
   }
 }

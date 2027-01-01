@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { botConfigInput, botUrlRefusal, emptyBotState, groundedUrls, hostsIn, type Bot, type BotConfig, type BotRunBrief, type ChatComplete, type ChatCompletion } from "agent";
-import { applyBotProposal, runBot } from "./bots";
+import { applyBotProposal, runBot, type BotRunDeps } from "./bots";
 import { addCard, createSession, mergeCommit, saveArtifact, type Session } from "./session";
 
 const now = Date.parse("2026-12-31T03:00:00Z");
@@ -13,7 +13,7 @@ function config(extra: Record<string, unknown> = {}): BotConfig {
 
 function brief(extra: Partial<BotRunBrief> = {}, settings: Record<string, unknown> = {}): BotRunBrief {
   const bot: Bot = { id: "bot-1", version: 1, status: "active", config: config(settings), createdAt: now, updatedAt: now };
-  return { bot, state: emptyBotState(), recent: [], waiting: [], trial: false, now, ...extra };
+  return { bot, state: { ...emptyBotState(), proven: true }, recent: [], waiting: [], now, ...extra };
 }
 
 type Step = { calls?: [string, unknown][]; text?: string };
@@ -143,8 +143,8 @@ describe("Bot の1回分", () => {
     expect(out.session.desk.board.cards.size).toBe(0);
   });
 
-  it("試運転は、範囲内で実行する Bot でも反映しない", async () => {
-    const out = await run(createSession(), brief({ trial: true }, { autonomy: "act" }), script([{ calls: [["kanban_add", { title: "x" }]] }, { calls: [finish()] }]));
+  it("範囲内で実行する Bot も、まだ提案を承認されていなければ反映しない", async () => {
+    const out = await run(createSession(), brief({ state: emptyBotState() }, { autonomy: "act" }), script([{ calls: [["kanban_add", { title: "x" }]] }, { calls: [finish()] }]));
     expect(out.session.desk.board.cards.size).toBe(0);
     expect(out.proposal?.changes).toHaveLength(1);
   });
@@ -168,12 +168,49 @@ describe("Bot の1回分", () => {
     expect(more.session.desk.artifacts.map((row) => row.title)).toEqual(["途中まで"]);
   });
 
-  it("試運転では、サイトに働きかけるツールを渡さない", async () => {
-    const seen: { messages: unknown[]; tools: string[] }[] = [];
-    await run(createSession(), brief({ trial: true }, { capabilities: ["browser"] }), script([{ calls: [finish()] }], seen));
-    expect(seen[0]!.tools).toContain("browser_snapshot");
-    expect(seen[0]!.tools).not.toContain("browser_click");
-    expect(seen[0]!.tools).not.toContain("browser_login");
+  it("サイトでの操作は、許可されたサイトでだけ行う。ほかのサイトでは動かさず、持ち主に許可を頼む", async () => {
+    const acts: string[] = [];
+    let url = "https://www.shop.example/";
+    const session = {
+      navigate: async (next: string) => ({ url: (url = next), title: "", text: "" }),
+      click: async () => {
+        acts.push(`click ${url}`);
+        return { url: (url = "https://pay.example/cart"), title: "" };
+      },
+      type: async () => {
+        acts.push(`type ${url}`);
+        return { url, title: "" };
+      },
+      snapshot: async () => ({ url, title: "", text: "本文" }),
+      scroll: async () => ({ url, title: "" }),
+      select: async () => ({ url, title: "" }),
+      screenshot: async () => null,
+      refreshLiveViewUrl: async () => null,
+      liveViewUrl: () => null,
+      close: async () => undefined
+    } as unknown as NonNullable<BotRunDeps["adapters"]>["browserSession"];
+    const steps: Step[] = [
+      { calls: [["browser_navigate", { url: "https://www.shop.example/" }]] },
+      { calls: [["browser_click", { selector: "a" }]] },
+      { calls: [["browser_type", { selector: "input", text: "x" }]] },
+      { calls: [finish()] }
+    ];
+    const settings = { capabilities: ["browser"], purpose: "https://www.shop.example/ の在庫を見る" };
+    const go = async (sites: string[]) => {
+      acts.length = 0;
+      url = "https://www.shop.example/";
+      const out = await runBot(createSession(), brief({ state: { ...emptyBotState(), sites } }, settings), 10, { complete: script(steps), adapters: { browserSession: session } });
+      if (out.kind !== "ran") throw new Error("stopped");
+      return out;
+    };
+    const first = await go([]);
+    expect(acts).toEqual([]);
+    expect(first.sites).toEqual(["shop.example"]);
+    expect(first.steps.map((step) => step.label)).toContain("許可待ち: shop.example の操作");
+    // 許可したサイトから別のサイトへ移ったら、そこではまた許可が要る。
+    const second = await go(["shop.example"]);
+    expect(acts).toEqual(["click https://www.shop.example/"]);
+    expect(second.sites).toEqual(["pay.example"]);
   });
 
   it("報告に書かれた記録の id は、持ち主に見せる前に外す", async () => {

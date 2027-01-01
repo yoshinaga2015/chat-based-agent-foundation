@@ -37,7 +37,6 @@ export interface BotRunBrief {
   recent: readonly BotRunNote[];
   /** 持ち主の確認を待っている提案の題。 */
   waiting: readonly string[];
-  trial: boolean;
   /** これまでの回で開いたページ。 */
   knownUrls?: readonly string[];
   /** 見張っているページの、前の回からの変化。 */
@@ -87,6 +86,7 @@ const EVENT_LABEL: Readonly<Record<BotEvent["kind"], string>> = {
   approved: "持ち主が提案を承認し、反映した",
   rejected: "持ち主が提案を却下した",
   failed: "承認された提案を反映できなかった",
+  site: "持ち主がサイトの操作を許可した",
   change: "記録が変わった",
   peer: "ほかの Bot からの返事"
 };
@@ -122,7 +122,7 @@ export function botRunPrompt(brief: BotRunBrief): string {
     talk ? "" : `# 進め方\n${steps(config, open.length === 0)}`
   ].filter(Boolean);
   if (talk) return botTalkPrompt(talk, config, sections, peers.length > 0);
-  return [`Bot「${config.name}」の${brief.trial ? "試運転" : "1回分"}。目的に近づく次の一手を選んで進める。`, ...sections].join("\n\n");
+  return [`Bot「${config.name}」の1回分。目的に近づく次の一手を選んで進める。`, ...sections].join("\n\n");
 }
 
 const WRITE_NOTE: Readonly<Record<BotConfig["autonomy"], string>> = {

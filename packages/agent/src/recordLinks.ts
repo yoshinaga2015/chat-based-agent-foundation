@@ -1,6 +1,6 @@
 // 返答の本文で、台帳の記録を指すリンク。モデルは [名前](record:種類/id) と書き、殻がターンの終わりに
 // パックの records.link で確かめる。在る記録だけを画面の中を開くリンクに変え、無ければ文字だけ残す。
-import type { DomainRecordLink } from "./domain";
+import { domainPack, type DomainRecordLink } from "./domain";
 
 /** 画面の中を開くリンクの href。画面（ChatMarkdown）はこの前置きのリンクを、ワークスペースを開く操作として扱う。 */
 export const WORKSPACE_HREF_PREFIX = "#workspace=";
@@ -38,6 +38,31 @@ export function groundRecordLinks(
     return `[${label}](${workspaceHref(found.target)})`;
   });
   return { text: next, linked, removed };
+}
+
+/** 記録の題を引く。state は、パックの記録。 */
+export const recordTitles = (state: unknown) => (kind: string, id: string): string | null => {
+  const records = domainPack().records;
+  return records?.link && records.kinds.includes(kind) ? records.link(state, kind, id)?.title ?? null : null;
+};
+
+/**
+ * 名前の代わりに id を書いたリンク（[p8](record:property/p8)）を直す。画面に id を出さないため。
+ * 名前のすぐ後ろに付いていれば消し、そうでなければ記録の題にする。題が分からなければ消す。
+ */
+export function nameRecordLinks(text: string, titleOf: (kind: string, id: string) => string | null): string {
+  return text.replace(RECORD_LINK, (match, label: string, kind: string, id: string, at: number) => {
+    if (label.trim() !== id) return match;
+    // ひらがなは助詞のことが多いので、名前の終わりとはみなさない。
+    if (/[\p{Script=Han}\p{Script=Katakana}ー」）)A-Za-z0-9]$/u.test(text.slice(0, at))) return "";
+    const title = titleOf(kind, id);
+    return title ? `[${title}](record:${kind}/${id})` : "";
+  });
+}
+
+/** リンクを開けない所（カードなど）に書く文。記録のリンクを、名前だけにする。 */
+export function plainRecordLinks(text: string, titleOf: (kind: string, id: string) => string | null): string {
+  return nameRecordLinks(text, titleOf).replace(RECORD_LINK, "$1");
 }
 
 /** Canvas の項目へのリンクの href。後ろに「Canvas の id/項目の id」が続く。 */

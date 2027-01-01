@@ -38,7 +38,6 @@ export interface BotBrief {
 export type BotOp =
   | { type: "create"; id: string; config: BotConfig }
   | { type: "edit"; id: string; config: BotConfig }
-  | { type: "trial"; id: string }
   | { type: "run"; id: string }
   | { type: "pause"; id: string }
   /** outside は、外のページや資料を読んだあとの言葉。 */
@@ -49,7 +48,7 @@ export const BOT_TELL_MAX = 2000;
 
 type Refusal = { ok: false; reason: "invalid_value" | "record_not_found" | "unavailable"; detail: Record<string, unknown> & { constraint: string } };
 
-const OPS = ["list", "create", "edit", "trial", "run", "pause", "tell", "ask"] as const;
+const OPS = ["list", "create", "edit", "run", "pause", "tell", "ask"] as const;
 
 /** モデルに見せる引数の名前と、設定の項目。 */
 const CONFIG_KEYS: Readonly<Record<string, keyof BotConfig>> = {
@@ -74,7 +73,7 @@ export function manageBotDef(): { description: string; parameters: Record<string
   const watches = botWatches();
   return {
     description: [
-      "Bot（目的を持ち、利用者がいないあいだも自分で起きて一手ずつ進めるエージェント）を扱う。op: create で下書きを作る、edit で設定を直す、trial で試運転する、run で今すぐ1回動かす、pause で止める、tell で Bot に言葉を伝える、ask で何体かに一度に聞く、list で一覧と最近の会話。",
+      "Bot（目的を持ち、利用者がいないあいだも自分で起きて一手ずつ進めるエージェント）を扱う。op: create で下書きを作る、edit で設定を直す、run で今すぐ1回動かす、pause で止める、tell で Bot に言葉を伝える、ask で何体かに一度に聞く、list で一覧と最近の会話。",
       "使う: 「見張って」「任せたい」「目標に向けて進めておいて」のように、続けて自分で考えて動く役を頼まれたとき。決まった文を決まった時刻に繰り返すだけなら schedule_task。",
       "create の前に、目的がひとことで言えるか、いつ終わるか（終わらない見張りか）を確かめ、分からなければ1つだけ聞く。目的は利用者の言葉で、対象と範囲が分かるように書く。",
       "ask の答えは、この返答には間に合わない。Bot の画面の会話に、それぞれの答えとまとめが出る。答えを聞かれたら list で見て、届いた分を伝える。まだなら、待っていることだけを伝え、tell や ask で聞き直さない。答えの中身を想像して書かない。",
@@ -161,7 +160,7 @@ export function manageBotTool(
     if (!checked.ok) return { ok: false, reason: "invalid_value", detail: { field: checked.field, constraint: checked.constraint } };
     const id = newId();
     push({ type: "create", id, config: checked.config });
-    return { ok: true, accepted: true, ...cardOf(id, checked.config), note: "下書きを作った。まだ動かない。利用者が、返答の下に出るカードの「試運転」で試し、Bot の画面で有効にする" };
+    return { ok: true, accepted: true, ...cardOf(id, checked.config), note: "下書きを作った。まだ動かない。利用者が、返答の下に出るカードの「有効にする」を押すと、すぐ1回動く。書き込みは、利用者が確かめてから反映する（act でも、最初の提案が承認されるまでは提案で出る）" };
   }
   if (op === "ask") {
     const ids = Array.isArray(record["ids"]) ? [...new Set(record["ids"].filter((item): item is string => typeof item === "string"))] : [];
@@ -198,10 +197,10 @@ export function manageBotTool(
     const note = asking ? `伝えた。Bot は質問（${asking}）への返事を待っている。返事は、利用者が Bot の画面で書く` : found.status === "active" ? "伝えた。Bot はすぐに1回動く" : "伝えた。Bot は止まっているので、動かしたときに読む";
     return { ok: true, accepted: true, ...cardOf(id, found.config), note };
   }
-  if (op === "run" && found.status !== "active") return { ok: false, reason: "invalid_value", detail: { constraint: "動かせるのは有効な Bot だけ。下書きは trial で試す" } };
+  if (op === "run" && found.status !== "active") return { ok: false, reason: "invalid_value", detail: { constraint: "動かせるのは有効な Bot だけ。下書きは、利用者が返答のカードか Bot の画面で有効にする" } };
   if (op === "pause" && found.status !== "active") return { ok: false, reason: "invalid_value", detail: { constraint: "この Bot は動いていない" } };
-  push({ type: op as "trial" | "run" | "pause", id });
-  const note = op === "pause" ? "止める。再開は利用者が画面で行う" : op === "trial" ? "試運転を始める。読むだけを本当に行い、書き込みは結果だけを見せる。結果は Bot の画面に出る" : "今から1回動かす。結果は Bot の画面に出る";
+  push({ type: op as "run" | "pause", id });
+  const note = op === "pause" ? "止める。再開は利用者が画面で行う" : "今から1回動かす。結果は Bot の画面に出る";
   return { ok: true, accepted: true, ...cardOf(id, found.config), note };
 }
 

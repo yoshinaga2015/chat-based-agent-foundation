@@ -30,12 +30,14 @@ export interface OwnerNews {
   finished: boolean;
   /** ほかの Bot に頼む許可を待っている。 */
   permit?: { names: string[]; text: string } | null;
+  /** 操作する許可を待っているサイト。 */
+  sites?: readonly string[];
 }
 
 /** すぐ知らせることがあれば、その文面。無ければ null。 */
 export function newsMail(news: OwnerNews, origin: string | null): { subject: string; text: string } | null {
-  const { proposal, question, notice, finished, permit } = news;
-  const head = question ? "判断が必要です" : notice ? "お知らせ" : proposal ? `承認待ちが${proposal.changes.length}件あります` : permit ? "ほかの Bot に頼む許可を待っています" : finished ? "完了しました" : null;
+  const { proposal, question, notice, finished, permit, sites = [] } = news;
+  const head = question ? "判断が必要です" : notice ? "お知らせ" : proposal ? `承認待ちが${proposal.changes.length}件あります` : permit ? "ほかの Bot に頼む許可を待っています" : sites.length > 0 ? "サイトを操作する許可を待っています" : finished ? "完了しました" : null;
   if (!head) return null;
   return {
     subject: `【fudo】${news.name}：${head}`,
@@ -44,6 +46,7 @@ export function newsMail(news: OwnerNews, origin: string | null): { subject: str
       ...(question ? ["", "質問", question] : []),
       ...(proposal ? ["", "承認待ち", ...proposal.changes.map((change) => `・${change.title}`)] : []),
       ...(permit ? ["", `${permit.names.join("、")} に頼むこと`, permit.text] : []),
+      ...(sites.length > 0 ? ["", "操作するサイト", ...sites.map((host) => `・${host}`)] : []),
       ...(origin ? ["", `${origin}/?pane=bots`] : [])
     ].join("\n")
   };

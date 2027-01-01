@@ -24,7 +24,7 @@ export function peerLines(peers: readonly BotPeer[]): string[] {
  * ほかの Bot に頼む。1回の回で1度だけ。返事は、この回には届かない。
  * talking は、話しかけられて答える回。頼んだら、返事がそろうまで答えを待つので、その場で回を終える。
  */
-export function askBotsTool(peers: readonly BotPeer[], notes: BotRunNotes, mode: { talking: boolean; askFirst: boolean; trial: boolean }): ExtraTool {
+export function askBotsTool(peers: readonly BotPeer[], notes: BotRunNotes, mode: { talking: boolean; askFirst: boolean }): ExtraTool {
   const waits = mode.talking && !mode.askFirst;
   return {
     def: {
@@ -67,10 +67,9 @@ export function askBotsTool(peers: readonly BotPeer[], notes: BotRunNotes, mode:
       if (new Set(asks.map((item) => item.to)).size < asks.length) return refuse("同じ Bot への頼みは1つにまとめる");
       if (asks.some((item) => !item.text || [...item.text].length > ROOM_TEXT_MAX)) return refuse(`text に頼むことを${ROOM_TEXT_MAX}文字までで書く`);
       notes.ask = asks;
-      const note = mode.trial ? "試運転なので、届けない。"
-        : mode.askFirst ? "持ち主の許可を待ってから届く。報告には「頼む許可を待っている」と書く。返事は待たずに、今分かることで終える。"
-          : "頼んだ。返事は、届いてから次の回に読める。返事を待たずに、この回を終える。";
-      return { result: { ok: true, note }, ...(waits && !mode.trial ? { end: "" } : {}) };
+      const note = mode.askFirst ? "持ち主の許可を待ってから届く。報告には「頼む許可を待っている」と書く。返事は待たずに、今分かることで終える。"
+        : "頼んだ。返事は、届いてから次の回に読める。返事を待たずに、この回を終える。";
+      return { result: { ok: true, note }, ...(waits ? { end: "" } : {}) };
     }
   };
 }

@@ -83,8 +83,8 @@ export interface BotRow {
   summary: BotSummary;
 }
 
-/** notice は、頼まれた知らせ。読んだら閉じるだけ。talk は、ほかの Bot に頼む許可。 */
-export type ReviewKind = "proposal" | "question" | "config" | "notice" | "talk";
+/** notice は、頼まれた知らせ。読んだら閉じるだけ。talk は、ほかの Bot に頼む許可。site は、サイトでクリックや入力、ログインをする許可。 */
+export type ReviewKind = "proposal" | "question" | "config" | "notice" | "talk" | "site";
 /** 一覧で見せる分だけ。提案の呼び出しと裏付けは大きいので、承認するときだけ読む（proposal の列）。 */
 export type ReviewPayload =
   /** via は、ほかの Bot や会話から頼まれた書き込みのとき、その経路。 */
@@ -92,6 +92,7 @@ export type ReviewPayload =
   | { kind: "talk"; to: string[]; names: string[]; text: string; texts: Record<string, string>; round: number; outside: boolean; urls: string[] }
   | { kind: "question"; question: string }
   | { kind: "notice" }
+  | { kind: "site"; hosts: string[] }
   | { kind: "config"; base: number; config: BotConfig; changes: DomainChange["lines"] };
 
 export interface BotReview {
