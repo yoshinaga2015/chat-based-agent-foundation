@@ -7,7 +7,6 @@ import {
   mapToolToUiParts,
   mergeUiParts,
   pickSelectionText,
-  resolveExclusivePresentSurfaces,
   type UiPart
 } from "./uiParts";
 
@@ -445,51 +444,6 @@ describe("checklist / draft_preview merge", () => {
     const draft: UiPart = { kind: "draft_preview", body: "本文" };
     const merged = mergeUiParts([checklist, draft]);
     expect(merged.map((p) => p.kind).sort()).toEqual(["checklist", "draft_preview"]);
-  });
-});
-
-describe("resolveExclusivePresentSurfaces", () => {
-  const checklist: UiPart = {
-    kind: "checklist",
-    items: [
-      { id: "a", label: "申請", state: "pending" },
-      { id: "b", label: "受領", state: "pending" }
-    ]
-  };
-  const draft: UiPart = { kind: "draft_preview", title: "売主連絡", body: "はじめまして。" };
-
-  it("下書き発話では checklist を落として draft だけ残す", () => {
-    const resolved = resolveExclusivePresentSurfaces([checklist, draft], {
-      userText: "売主への初回連絡文の下書きを出して。コピーできるようにして。"
-    });
-    expect(resolved.map((p) => p.kind)).toEqual(["draft_preview"]);
-  });
-
-  it("チェックリスト発話では draft を落として checklist だけ残す", () => {
-    const resolved = resolveExclusivePresentSurfaces([checklist, draft], {
-      userText: "引っ越しの手順を進めるためのチェックリストを出して。"
-    });
-    expect(resolved.map((p) => p.kind)).toEqual(["checklist"]);
-  });
-
-  it("並列ジョブなら同居を許す", () => {
-    const resolved = resolveExclusivePresentSurfaces([checklist, draft], {
-      userText: "下書きを出して",
-      parallelJobs: true
-    });
-    expect(resolved.map((p) => p.kind).sort()).toEqual(["checklist", "draft_preview"]);
-  });
-
-  it("発話が複数ジョブを明示したら両方残す", () => {
-    const resolved = resolveExclusivePresentSurfaces([checklist, draft], {
-      userText: "チェックリストと下書きの文案を両方出して"
-    });
-    expect(resolved.map((p) => p.kind).sort()).toEqual(["checklist", "draft_preview"]);
-  });
-
-  it("合図がないときは後勝ち", () => {
-    const resolved = resolveExclusivePresentSurfaces([checklist, draft], { userText: "お願い" });
-    expect(resolved.map((p) => p.kind)).toEqual(["draft_preview"]);
   });
 });
 

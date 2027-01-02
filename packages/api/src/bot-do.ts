@@ -17,6 +17,7 @@ import {
   type BotOutcome,
   type BotProposal,
   type BotRunEnd,
+  type BotRunNote,
   type BotState,
   type BotTalk,
   type BotTrigger,
@@ -70,18 +71,22 @@ export interface BotRunRecord {
   round?: number;
 }
 
+/** 次の回に見せる、これまでの回。 */
+export interface BotPast {
+  recent: BotRunNote[];
+  monthYen: number;
+  /** これまでの回で開いたページ。 */
+  knownUrls: string[];
+}
+
 /** 走らせ先（BotRunner）へ渡す、この回の頼み。 */
-export interface BotRunJob {
+export interface BotRunJob extends BotPast {
   botId: string;
   runId: string;
   /** 走り始めたときの設定の版。 */
   version: number;
   trigger: BotTrigger;
   state: BotState;
-  recent: { at: number; outcome: BotOutcome | null; talk?: true; summary: string }[];
-  monthYen: number;
-  /** これまでの回で開いたページ。 */
-  knownUrls: string[];
   /** 見張っているページの、前の回の中身。 */
   pages: PageMark[];
   talk?: BotTalk;
@@ -226,6 +231,17 @@ export class BotDO extends DurableObject {
       .map((row) => JSON.parse(row.payload) as BotRunRecord);
   }
 
+  /** 次の回に見せる、これまでの回。 */
+  private past(now: number): BotPast {
+    // 話しかけられた回が続いても、自分の仕事の記録が押し出されないよう、分けて読む。
+    const recent = [...this.runs(RECENT_RUNS, "own").filter((item) => item.status !== "no_budget"), ...this.runs(RECENT_TALKS, "talk")].sort((left, right) => right.at - left.at);
+    return {
+      recent: recent.map((item) => ({ at: item.at, outcome: item.outcome, ...(item.talk ? { talk: true as const } : {}), summary: item.talk ? `${item.talk.from}から「${item.talk.text.slice(0, 80)}」と聞かれた。${item.summary}` : item.summary })),
+      monthYen: this.monthYen(now),
+      knownUrls: [...new Set(this.runs(RUNS_SHOWN).flatMap((item) => item.sources))]
+    };
+  }
+
   private writeRun(run: BotRunRecord): void {
     this.ctx.storage.sql.exec(
       "INSERT INTO run (id, at, yen, status, payload) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET yen = excluded.yen, status = excluded.status, payload = excluded.payload",
@@ -316,6 +332,9 @@ export class BotDO extends DurableObject {
     const now = Date.now();
     if (request.method === "GET" && url.pathname === "/detail") {
       return Response.json({ state: this.load()?.state ?? emptyBotState(), runs: this.runs(RUNS_SHOWN) } satisfies BotDetail);
+    }
+    if (request.method === "GET" && url.pathname === "/brief") {
+      return Response.json({ state: this.load()?.state ?? emptyBotState(), ...this.past(Date.now()) } satisfies BotPast & { state: BotState });
     }
     if (request.method === "GET" && url.pathname === "/wanted") {
       return Response.json({ wanted: this.readRun(url.searchParams.get("run") ?? "")?.status === "running" });
@@ -460,8 +479,7 @@ export class BotDO extends DurableObject {
       ...(trigger === "talk" ? { talk: { ask: talk!.ask, room: talk!.room, from: talk!.from, text: talk!.said ?? talk!.text } } : {}),
       ...(round > 0 ? { round } : {})
     };
-    // 話しかけられた回が続いても、自分の仕事の記録が押し出されないよう、分けて読む。
-    const recent = [...this.runs(RECENT_RUNS, "own").filter((item) => item.status !== "no_budget"), ...this.runs(RECENT_TALKS, "talk")].sort((left, right) => right.at - left.at);
+    const past = this.past(now);
     this.ctx.storage.sql.exec("UPDATE state SET request = NULL, report = NULL WHERE id = 1");
     // 走っている間に付いた時刻だけを、あとで見分けられるようにする。
     if (trigger !== "talk") this.save({ ...state, wakeAt: null, wakeFor: null });
@@ -472,9 +490,7 @@ export class BotDO extends DurableObject {
       version: row.bot.version,
       trigger,
       state,
-      recent: recent.map((item) => ({ at: item.at, outcome: item.outcome, ...(item.talk ? { talk: true as const } : {}), summary: item.talk ? `${item.talk.from}から「${item.talk.text.slice(0, 80)}」と聞かれた。${item.summary}` : item.summary })),
-      monthYen: this.monthYen(now),
-      knownUrls: [...new Set(this.runs(RUNS_SHOWN).flatMap((item) => item.sources))],
+      ...past,
       pages: this.ctx.storage.sql.exec<{ url: string; text: string }>("SELECT url, text FROM page").toArray(),
       ...(trigger === "talk" ? { talk: talk! } : {}),
       canAsk: trigger === "talk" ? talk!.canAsk : round < ROOM_ROUND_MAX && this.asksToday(now) < ASKS_PER_DAY,

@@ -2,24 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   assertFetchHost,
   buildGapQueryGuidance,
-  classifyResearchQuery,
   evaluateCoverage,
+  researchNeed,
   researchBudgetExhausted
 } from "./researchControl";
 
-describe("classifyResearchQuery", () => {
-  it("推移は series", () => {
-    expect(classifyResearchQuery("NVDAのここ数週の終値の推移")).toBe("series");
-  });
-  it("分野の相場の語はパックが足す", () => {
-    expect(classifyResearchQuery("近所のガソリン代を調べて")).toBe("series");
-    expect(classifyResearchQuery("近所のガソリン代を調べて", ["ガソリン代"])).toBe("market");
-  });
-  it("相場の目安は market", () => {
-    expect(classifyResearchQuery("都心のランチの相場の目安")).toBe("market");
-  });
-  it("政策金利は single", () => {
-    expect(classifyResearchQuery("日銀の政策金利の最新の公表値")).toBe("single");
+describe("researchNeed", () => {
+  it("検索するモデルが書いたものを使い、なければ前のものを使う", () => {
+    expect(researchNeed({ query: "x", need: "series" }, "single")).toBe("series");
+    for (const args of [{ query: "x" }, { need: "推移" }, null]) expect(researchNeed(args, "market")).toBe("market");
   });
 });
 

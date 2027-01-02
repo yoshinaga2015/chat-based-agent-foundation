@@ -73,13 +73,10 @@ export {
   mapRowsToCompareTable,
   mapToolToUiParts,
   mergeUiParts,
-  exclusivePresentKindsWanted,
-  resolveExclusivePresentSurfaces,
   pickSelectionText,
   placeSelectionText,
   sanitizeUiParts,
   stampUiParts,
-  EXCLUSIVE_PRESENT_KINDS,
   type ChartTier,
   type ChartType,
   type ChecklistItemState,
@@ -118,7 +115,6 @@ export {
   type DomainRecordOp,
   type DomainChange,
   type DomainRecordLink,
-  type DomainReply,
   type DomainRoute,
   type DomainRouteRequest,
   type DomainRouteResult,
@@ -165,7 +161,7 @@ export { productBrowserFetch } from "./browserGateway";
 export { productRenderedRead } from "./browserRendered";
 export {
   assertFetchHost,
-  classifyResearchQuery,
+  researchNeed,
   evaluateCoverage,
   researchBudgetExhausted,
   type ResearchQueryClass
