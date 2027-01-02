@@ -1119,60 +1119,6 @@ function lastOfKind<K extends UiPart["kind"]>(
   return null;
 }
 
-/** 同一ターンで同時に出さないジョブ面（比較／手順／文案）。 */
-export const EXCLUSIVE_PRESENT_KINDS = ["compare_table", "checklist", "draft_preview"] as const;
-
-export type ExclusivePresentKind = (typeof EXCLUSIVE_PRESENT_KINDS)[number];
-
-function isExclusivePresentKind(kind: string): kind is ExclusivePresentKind {
-  return (EXCLUSIVE_PRESENT_KINDS as readonly string[]).includes(kind);
-}
-
-/**
- * 今の発話が明示したジョブ面だけ残すための軽い合図。
- * ルータ入口には使わず、誤って同居した present_* 面の刈り込みに限る。
- */
-export function exclusivePresentKindsWanted(utterance: string): ExclusivePresentKind[] {
-  const out: ExclusivePresentKind[] = [];
-  if (/チェックリスト|手順を進める/.test(utterance)) out.push("checklist");
-  if (/下書き|文案|連絡文/.test(utterance)) out.push("draft_preview");
-  if (/比較して|比べて|比較表|並べて比べ/.test(utterance)) out.push("compare_table");
-  return out;
-}
-
-/**
- * 非並列ターンでは present 系ジョブ面を高々1種にする。
- * 並列（delegate）や、発話が複数ジョブを明示したときは同居を許す。
- */
-export function resolveExclusivePresentSurfaces(
-  parts: readonly UiPart[],
-  opts: { userText?: string; parallelJobs?: boolean } = {}
-): UiPart[] {
-  const exclusive = parts.filter((p) => isExclusivePresentKind(p.kind));
-  if (exclusive.length <= 1) return [...parts];
-  if (opts.parallelJobs) return [...parts];
-
-  const wanted = exclusivePresentKindsWanted(opts.userText ?? "");
-  if (wanted.length >= 2) {
-    return parts.filter((p) => !isExclusivePresentKind(p.kind) || wanted.includes(p.kind));
-  }
-  if (wanted.length === 1) {
-    const keep = wanted[0]!;
-    return parts.filter((p) => !isExclusivePresentKind(p.kind) || p.kind === keep);
-  }
-
-  let lastKind: ExclusivePresentKind | null = null;
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const kind = parts[i]?.kind;
-    if (kind && isExclusivePresentKind(kind)) {
-      lastKind = kind;
-      break;
-    }
-  }
-  if (!lastKind) return [...parts];
-  return parts.filter((p) => !isExclusivePresentKind(p.kind) || p.kind === lastKind);
-}
-
 /** 検索の結果は「選ぶ」面。同じターンで AI がページを読むか記録を書いて先へ進んだら、選ぶ場面は過ぎているので出さない。 */
 export function dropPassedSearchPicks(parts: readonly UiPart[], opts: { movedOn: boolean }): UiPart[] {
   if (!opts.movedOn) return [...parts];

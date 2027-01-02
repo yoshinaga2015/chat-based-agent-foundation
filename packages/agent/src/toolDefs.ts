@@ -6,6 +6,7 @@ import { RECORD_LINK_PROMPT } from "./recordLinks";
 import { CARD_STATES, STATE_CONSTRAINT } from "./kanban";
 import { listTools, type Registries } from "./registry";
 import { ROWS_VIEWS } from "./presentRows";
+import { RESEARCH_NEEDS } from "./researchControl";
 import type { AgentWorkspaceCatalog } from "./runAgent";
 
 /** 殻が持つ記録のうち、read_records で読めるもの。 */
@@ -190,8 +191,11 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
     ].join(" "),
     parameters: {
       type: "object",
-      properties: { query: { type: "string" } },
-      required: ["query"]
+      properties: {
+        query: { type: "string" },
+        need: { type: "string", enum: [...RESEARCH_NEEDS], description: "答えるのに要るもの。single: 1つの事実か最新の値。series: 日付ごとの値の推移。market: 複数の出典で見る相場や目安" }
+      },
+      required: ["query", "need"]
     }
   },
   browser_fetch: {
@@ -296,7 +300,7 @@ const DEFS: Record<string, Omit<ChatToolDef["function"], "name">> = {
   },
   browser_request_handoff: {
     description: [
-      "同一ブラウザをユーザーに渡す。ログイン／CAPTCHA／アクセス確認／地図クリックなど、ユーザー操作が本質的に必要なときだけ。",
+      "同一ブラウザをユーザーに渡す。ユーザーが自分で操作したいと言ったとき（開いていなければ browser_navigate で開いてから渡す）と、ログイン／CAPTCHA／アクセス確認／地図クリックなど、ユーザー操作が本質的に必要なときだけ。",
       "画像の取得失敗・OGP 不足・精読失敗だけでは使わない。すり抜けはしない。閉じたあとは先に browser_navigate。",
       "task 必須（画面で何をして、いつ完了を押すか）。文言だけで渡したと言わない。"
     ].join(" "),
@@ -875,7 +879,7 @@ export const SYSTEM_PROMPT = [
   "調査は予算内で粘る。tool 結果の検索残・精読残・カバレッジ／ギャップ誘導を見て配分する。予算尽きか候補尽きたら欠測と試行レジャーだけ書く。推測で埋めない。すり抜け・CAPTCHA 回避はしない。",
   "同意・フォーム・特殊 UI は browser_navigate → snapshot → click/type/scroll/select。Cookie／利用許諾は ## dialogs にあればその名前で click（どれを押すかはモデルが判断。基盤は文言を決め打ちしない）。CAPTCHA・認証のすり抜けはしない。要パスワードをチャットに書かせない。",
   "browser_navigate が timeout・522・ERR_CONNECTION 等で開けないときは同一 URL を連打せず、browser_request_handoff もしない（共有画面がなく偽の引き継ぎになる）。URL と手順を本文で伝え、必要な数値はチャットで聞く。住所の聞き直しだけで終わらない。",
-  "ブラウザをユーザーに渡すときは browser_request_handoff（task 必須）。ログイン・CAPTCHA・本人確認・地図クリックなどユーザー操作が要るときだけ。画像取得失敗やボット拒否だけの handoff は禁止。close で逃げない。渡したと言ってツールを呼ばない。ユーザーの完了／やめるは画面確認（browser_snapshot）まで成功断定しない。",
+  "ブラウザをユーザーに渡すときは browser_request_handoff（task 必須）。ユーザーが自分で操作したいと言ったときと、ログイン・CAPTCHA・本人確認・地図クリックなどユーザー操作が要るときだけ。画像取得失敗やボット拒否だけの handoff は禁止。close で逃げない。渡したと言ってツールを呼ばない。ユーザーの完了／やめるは画面確認（browser_snapshot）まで成功断定しない。",
   "Web 事実の数値・日付は、browser_fetch の facts、または web_search の snippet／fetch markdown に明示されたものだけ書いて出典 URL を付ける。facts がある数値は再タイプせず引用する。無い項目は無いと書く。概算は概算と明示する。推測で埋めない。",
   "ライブ市況・公式画面の確認が要る／公開ページで数値が取れないときは推測で埋めず欠測とし、残予算内で別ホストを fetchするか、ユーザー操作が本当に要るときだけ browser_request_handoff。画像失敗や壁だけの handoff は禁止。",
   "run_calc が出した試算の金額だけを確定値とする。Web の市況・株価・統計の数値にはこの制限を当てない（出典付き本文の明示値なら可）。",

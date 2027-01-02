@@ -15,7 +15,6 @@ import {
   askText,
   botRunPrompt,
   botRunTools,
-  botSystemPrompt,
   botToolNames,
   botUrlRefusal,
   browserHostAllowFromEnv,
@@ -40,6 +39,7 @@ import {
   productBrowserSession,
   productRenderedRead,
   productSearch,
+  REPLY_TOOL,
   readsOutside,
   replyTool,
   runLiveTurn,
@@ -55,6 +55,7 @@ import {
   type BotWatch,
   type BotWorld,
   type ChatComplete,
+  type ChatCompletion,
   type Desk,
   type LiveTurnInput,
   type RoomAnswerKind,
@@ -70,6 +71,11 @@ export interface BotRunDeps {
   adapters?: Pick<SpeakAdapters, "browserSession">;
   /** 続けてよいか。モデルを呼ぶ前に聞く。持ち主が止めたら false。 */
   wanted?: () => Promise<boolean>;
+  /**
+   * 話しかけられたとき、作業の順番を待たずに答えてみる回。何かを読むまでは、この速い対話に聞く。null は、待ちきれなかった。
+   * 自分の記録を読んで答えるところまで進める。ほかのことが要ると Bot が決めたら、何もせずに stopped を返す。
+   */
+  quick?: (request: Parameters<ChatComplete>[0]) => Promise<ChatCompletion | null>;
 }
 
 export interface BotRunStep {
@@ -208,9 +214,13 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
   const now = brief.now;
   let usage = ZERO_USAGE;
   const spent = () => costYen(UNATTENDED_MODEL, usage) ?? 0;
+  /** まだ何も読んでいない。読んだあとは、数え間違えないよう、考える対話に聞く。 */
+  let fresh = true;
   const complete: ChatComplete = async (request) => {
     if (deps.wanted && !(await deps.wanted())) throw new BotStopped();
-    const out = await deps.complete(request);
+    const ask = fresh && deps.quick ? deps.quick : deps.complete;
+    const out = await ask(request);
+    if (!out) throw new BotStopped();
     usage = addUsage(usage, out.usage ?? { input: 0, output: Math.max(0, out.tokens ?? 0) });
     return out;
   };
@@ -228,7 +238,7 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
   /** 開いてよい URL。前に開いたページ、返事や頼みをくれた Bot が開いたページと、この回に検索や読み取りで見つけたもの。 */
   const urls = groundedUrls([brief.knownUrls ?? [], talk?.urls ?? [], brief.state.inbox.flatMap((event) => event.urls ?? [])]);
   let outside = brief.state.outside || talk?.outside === true || brief.state.inbox.some((event) => event.outside === true) || (brief.pageNotes ?? []).length > 0;
-  const tools = botRunTools(brief.state, config, notes);
+  let tools = botRunTools(brief.state, config, notes, talk !== undefined);
   const peers = brief.peers ?? [];
   /** 検索で見つけただけの URL と、開いて読んだ URL。 */
   const found = new Set<string>();
@@ -237,8 +247,10 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
     const missing = [...groundedUrls([text])].filter((url) => found.has(url) && !opened.has(url));
     return missing.length > 0 ? `${missing.join("、")} は、検索で見つけただけで開いていない。browser_fetch で開いて確かめてから答えるか、「検索の抜粋で、ページは確かめていない」と書く` : null;
   };
-  if (talk) tools.splice(1, 1, replyTool(notes, unread));
+  if (talk) tools.splice(1, 1, replyTool(notes, unread, !talk.owner || talk.also.length > 0));
   if (peers.length > 0) tools.splice(1, 0, askBotsTool(peers, notes, { talking: talk !== undefined, askFirst: brief.askFirst === true }));
+  // 速く答えてみる回でも、使えるツールは同じものを見せる。減らすと、できることまで「できない」と答える。
+  if (deps.quick) tools = tools.map((tool) => (tool.def.function.name === REPLY_TOOL ? tool : { ...tool, run: () => { throw new BotStopped(); } }));
   let evidence: TurnEvidence = { pages: [], toolResults: [] };
   /** 今のツールが、反映せずに預かった書き込みか、許可を待つ操作なら、記録に出す文。 */
   let heldTitle: string | null = null;
@@ -246,12 +258,14 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
   let site: string | null = null;
   const asking = new Set<string>();
 
+  const prompt = botRunPrompt(brief);
   let turn: TurnResult;
   try {
     turn = await runLiveTurn({
       ...turnWorld(session.desk, now),
-      system: botSystemPrompt(),
-      userText: botRunPrompt(brief),
+      system: prompt.system,
+      userText: prompt.user,
+      ...(talk?.owner ? { withOwner: true } : {}),
       history: [],
       complete,
       search: productSearch(process.env),
@@ -270,6 +284,7 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
       extraTools: tools,
       endNudge: talk ? BOT_TALK_NUDGE : BOT_END_NUDGE,
       beforeTool(call) {
+        if (deps.quick && (toolEffect(call) !== "read" || readsOutside(call.name))) throw new BotStopped();
         if (call.name === "browser_fetch" || call.name === "browser_navigate") {
           const url = (call.args as { url?: unknown } | null)?.url;
           const refusal = typeof url === "string" ? botUrlRefusal(url, urls, ownerHosts) : null;
@@ -289,6 +304,7 @@ export async function runBot(session: Session, given: BotRunBrief, budgetYen: nu
         return { ok: true, accepted: false, note: HELD_NOTE };
       },
       onToolResult(call, result) {
+        fresh = false;
         // 移った先が別のサイトなら、次の操作はそのサイトの許可で見る。
         if (call.name.startsWith("browser_") && call.name !== "browser_fetch" && !refused(result)) site = siteOf((result as { result?: { url?: unknown } } | null)?.result?.url) ?? site;
         if (FINDS_URLS.has(call.name)) {

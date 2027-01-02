@@ -720,27 +720,6 @@ async function draftSpeakMounted(
   }
   const lineMeta = attachments.map((item) => ({ name: item.name, media: item.media }));
 
-  // 「読んで:」「計画して:」は殻の決定的経路。ドメインの横取りより先に扱う。
-  const shellCommand = /^(読んで|計画して)[:：]/.test(utterance);
-  const intercepted = !shellCommand && utterance ? pack.intercept?.({ desk: withFiles.desk, utterance, now }) ?? null : null;
-  if (intercepted) {
-    const activities = intercepted.activities ?? [];
-    return finishSpeak(
-      appendExchange(
-        { ...withFiles, desk: withoutNotice(intercepted.desk) },
-        utterance,
-        intercepted.answer,
-        now,
-        lineMeta,
-        activities,
-        intercepted.ui ?? []
-      ),
-      utterance,
-      intercepted.answer,
-      { task: intercepted.task, tools: activities, tokensUsed: 0 }
-    );
-  }
-
   const tokenCap = quota.tokenCap !== undefined ? quota.tokenCap : resolveDailyTokenCap(process.env);
   const tokensToday = quota.tokensToday ?? 0;
   if (isDailyTokenCapReached(tokensToday, tokenCap)) {

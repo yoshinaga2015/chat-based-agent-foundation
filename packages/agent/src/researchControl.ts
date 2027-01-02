@@ -4,7 +4,8 @@ import { MAX_FETCH_SUCCESS_PER_HOST } from "./limits";
 import { hostnameOf } from "./researchGuidance";
 import type { WebFact } from "./webFacts";
 
-export type ResearchQueryClass = "single" | "series" | "market";
+export const RESEARCH_NEEDS = ["single", "series", "market"] as const;
+export type ResearchQueryClass = (typeof RESEARCH_NEEDS)[number];
 
 export type FetchHostPolicy =
   | { ok: true }
@@ -25,15 +26,10 @@ export type CoverageStatus = {
   need: { datedFacts: number; distinctDates: number; hosts: number };
 };
 
-/** marketWords はパックが足す、その分野で相場を指す語。 */
-export function classifyResearchQuery(userText: string, marketWords: readonly string[] = []): ResearchQueryClass {
-  const t = userText.trim();
-  if (/推移|ここ数週|数週|週次|時系列|過去\s*\d|トレンド|動き|比較/i.test(t)) return "series";
-  if (/相場|目安|中央値|単価/i.test(t) || marketWords.some((word) => word && t.includes(word))) return "market";
-  if (/最新|公表|政策金利|CPI|消費者物価|終値|株価|指標|統計/i.test(t)) return "single";
-  // 曖昧は厳しい側（推移）へ
-  if (/数値|出典|調べ|確認|まとめて/i.test(t)) return "series";
-  return "single";
+/** 何が要る調べものかは、検索するモデルが決めて web_search の need に書く。書かなければ、前に決めたものを使う。 */
+export function researchNeed(args: unknown, current: ResearchQueryClass): ResearchQueryClass {
+  const need = args && typeof args === "object" ? (args as { need?: unknown }).need : undefined;
+  return RESEARCH_NEEDS.find((item) => item === need) ?? current;
 }
 
 export function coverageNeed(queryClass: ResearchQueryClass): CoverageStatus["need"] {

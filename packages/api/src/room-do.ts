@@ -217,20 +217,20 @@ export class RoomDO extends DurableObject {
     await this.publish(after);
   }
 
-  /** 調べずに答えられるなら、Bot の作業を待たずに答える。答えられなければ false。 */
+  /** 自分の記録を読むだけで答えられるなら、Bot の作業を待たずに答える。答えられなければ false。 */
   private async answerNow(roomId: string, bot: string, talk: BotTalk): Promise<boolean> {
-    let quick: QuickReport = { text: null, outside: false, yen: 0 };
+    let quick: QuickReport = { answer: null, outside: false, yen: 0 };
     try {
       const response = await this.ctx.exports.BotRunner!({ props: {} }).fetch("https://bot-runner/quick", { method: "POST", body: JSON.stringify({ bot, talk, at: Date.now() } satisfies QuickJob) });
       if (response.ok) quick = (await response.json()) as QuickReport;
     } catch (error) {
       console.warn("[fudo] quick answer failed", roomId, error instanceof Error ? error.message.slice(0, 200) : "unknown");
     }
-    const { text, outside, yen } = quick;
-    this.change((state) => (text === null ? markLooked(state, talk.ask) : takeAnswer(state, talk.ask, { kind: "reply", text, at: Date.now(), sources: [], outside }, yen)));
+    const { answer, outside, yen } = quick;
+    this.change((state) => (answer === null ? markLooked(state, talk.ask) : takeAnswer(state, talk.ask, { ...answer, at: Date.now(), sources: [], outside }, yen)));
     // 判断に使った分も、その Bot の費用と記録に入れる。
-    if (yen > 0) await this.tellBot(bot, "/said", { talk, text: text ?? "", yen });
-    return text !== null;
+    if (yen > 0) await this.tellBot(bot, "/said", { talk, text: answer?.text ?? "", yen });
+    return answer !== null;
   }
 
   /** 終わった話の答えを、聞いたチャットの会話へ書く。会話や発言が消えていれば、書かずに済ませる。 */

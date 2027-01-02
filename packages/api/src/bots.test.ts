@@ -30,11 +30,16 @@ let env: Env;
 let turns: Turn[];
 let bots: FakeNamespace;
 let rooms: FakeNamespace;
-/** モデルに渡した頼みごと（利用者の側の文）。 */
+/** モデルに渡した指示と頼みごと。 */
 let prompts: string[];
-/** 調べずに答えられるかを聞かれたときの返事。なければ、調べると答える。 */
-let quick: string[];
+/** 順番を待たずに答えてみる回の、最初の一手。なければ、作業に回す。 */
+let quick: Turn[];
 let quickAsked: string[];
+
+const output = (turn: Turn, tokens: number) => ({
+  choices: [{ message: { content: turn.text ?? null, tool_calls: (turn.calls ?? []).map(([name, args], index) => ({ id: `c${index}`, function: { name, arguments: JSON.stringify(args) } })) } }],
+  usage: { prompt_tokens: tokens, completion_tokens: 0, total_tokens: tokens }
+});
 
 beforeEach(() => {
   db.clear();
@@ -53,19 +58,17 @@ beforeEach(() => {
     BOT: bots,
     ROOM: rooms,
     AI: {
-      run: async (_model: string, input: { messages: { role: string; content: string }[] }) => {
-        const asked = input.messages.find((message) => message.role === "user");
-        if (input.messages[0]!.content.includes("声をかけられた")) {
-          quickAsked.push(asked!.content);
-          return { choices: [{ message: { content: quick.shift() ?? "LOOK" } }], usage: { prompt_tokens: 1000, completion_tokens: 10, total_tokens: 1010 } };
+      run: async (_model: string, input: { messages: { role: string; content: string }[]; tools?: unknown[]; chat_template_kwargs?: { enable_thinking?: boolean } }) => {
+        const given = input.messages.map((message) => message.content).join("\n\n");
+        // 考えさせない問い合わせは、順番を待たずに答えてみる回の、最初の一手。
+        if (input.tools && input.chat_template_kwargs?.enable_thinking === false) {
+          if (input.messages.length === 2) quickAsked.push(given);
+          return output(quick.shift() ?? { calls: [["update_tasks", { tasks: [{ title: "頼まれたこと" }] }]] }, 1000);
         }
-        if (input.messages.length === 2 && asked) prompts.push(asked.content);
+        if (input.messages.length === 2) prompts.push(given);
         const turn = turns.shift() ?? { calls: [["finish_run", { result: "no_change", summary: "変わりはなかった" }]] };
         await turn.onAsk?.();
-        return {
-          choices: [{ message: { content: turn.text ?? null, tool_calls: (turn.calls ?? []).map(([name, args], index) => ({ id: `c${index}`, function: { name, arguments: JSON.stringify(args) } })) } }],
-          usage: { prompt_tokens: 100_000, completion_tokens: 0, total_tokens: 100_000 }
-        };
+        return output(turn, 100_000);
       },
       websearch: async () => new Response("{}")
     }
@@ -791,10 +794,11 @@ describe("会話", () => {
     expect((await view()).reviews).toMatchObject([{ kind: "proposal" }]);
   });
 
-  it("手元の記録で答えられることには、作業中でも、調べずにすぐ返す。短い答えには、まとめを付けない", async () => {
+  it("自分で答えられることには、作業中でも、すぐ返す。短い答えには、まとめを付けない", async () => {
     const [a, b] = [await awake("調べ役"), await awake("整理役")];
     await post("run", { id: a });
-    quick = ["こんにちは。", "こんにちは。"];
+    // ツールを呼ばずに書いた答えには、送るよう1度だけ促す。
+    quick = [{ text: "こんにちは。" }, reply("こんにちは。"), reply("こんにちは。")];
     let during: unknown = null;
     turns = [{ calls: [finish({ summary: "古いカードを見つけた" })], onAsk: async () => {
       const { room } = await say([a, b], "@調べ役 @整理役 やあ");
@@ -803,28 +807,57 @@ describe("会話", () => {
     } }];
     await bots.fire(a);
     expect(during).toMatchObject({ done: { open: false, summary: null, asks: [{ answer: { kind: "reply", text: "こんにちは。" } }, { answer: { text: "こんにちは。" } }] } });
-    expect(quickAsked[0]).toContain("目的: 調べ役の仕事");
+    expect(quickAsked[0]).toContain("# 目的\n調べ役の仕事");
     // 費用と記録は残り、自分の仕事の記録には混ざらない。
     expect((await detail(b)).runs[0]).toMatchObject({ trigger: "talk", status: "finished", summary: "こんにちは。", yen: expect.any(Number) });
     expect((await view()).bots.find((bot) => bot.id === b)!.summary.monthYen).toBeGreaterThan(0);
     expect((await view()).bots.find((bot) => bot.id === a)!.summary.last!.text).toBe("古いカードを見つけた");
   });
 
-  it("調べる必要があれば、作業として届ける。仕事の頼みは、試さずに届ける", async () => {
+  it("自分の記録を読むだけなら、そのまま続けて答える", async () => {
     const a = await awake("調べ役");
     const first = await say([a], "残りは何件？");
+    quick = [{ calls: [["read_records", { kind: "cards" }]] }];
     turns = [reply("3件です")];
     await pump([a], [first.room]);
     expect(quickAsked).toHaveLength(1);
+    // 持ち主と話している回に、無人の回の前提を渡さない。
+    expect(quickAsked[0]).toContain("チャットで持ち主と話している");
+    expect(quickAsked[0]).not.toMatch(/利用者はいない|持ち主のいない回/);
+    // 作業としては、届けていない。
+    expect(prompts).toEqual([]);
     expect((await room(first.room)).turns[0]!.asks[0]).toMatchObject({ answer: { text: "3件です" } });
-    // 判断だけに使った分は、画面の記録に出さず、費用に数える。
-    expect((await detail(a)).runs.filter((run) => run.trigger === "talk")).toHaveLength(1);
+    expect((await detail(a)).runs.filter((run) => run.trigger === "talk")).toMatchObject([{ status: "finished", summary: "3件です" }]);
+  });
 
-    await say([a], "カードを足して");
-    turns = [{ calls: [add("頼まれたカード")] }, reply("提案しました")];
-    await pump([a], [first.room]);
-    expect(quickAsked).toHaveLength(1);
-    expect((await view()).reviews).toMatchObject([{ kind: "proposal" }]);
+  it("書く、外を読む、ほかの Bot に頼む、自分のやることに足す、のどれかを選んだら、何もせずに作業へ回す", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const calls: Call[] = [add("頼まれたカード"), ["web_search", { query: "相場" }], ["ask_bots", { asks: [{ to: b, text: "教えて" }] }], ["update_tasks", { tasks: [{ title: "集める" }] }]];
+    for (const [index, call] of calls.entries()) {
+      const { room: id } = await say([a], `頼み${index}`);
+      quick = [{ calls: [call] }];
+      turns = [reply(`答え${index}`)];
+      await pump([a], [id]);
+      expect(prompts).toHaveLength(index + 1);
+      expect((await room(id)).turns.at(-1)!.asks[0]).toMatchObject({ answer: { text: `答え${index}` } });
+    }
+    expect((await view()).reviews).toEqual([]);
+    expect((await detail(a)).state.tasks).toEqual([]);
+    // 判断だけに使った分は、画面の記録に出さず、費用に数える。
+    expect((await detail(a)).runs.filter((run) => run.trigger === "talk")).toHaveLength(calls.length);
+  });
+
+  it("持ち主と2人で話しているときは、担当外と言わせない", async () => {
+    const [a, b] = [await awake("調べ役"), await awake("整理役")];
+    const no: Turn = { calls: [["reply", { text: "天気は見ていません", not_mine: true }]] };
+    const alone = await say([a], "天気は？");
+    quick = [no];
+    await pump([a], [alone.room]);
+    expect((await room(alone.room)).turns.at(-1)!.asks[0]!.answer).toMatchObject({ kind: "reply" });
+    const both = await say([a, b], "天気は？");
+    quick = [no, no];
+    await pump([a, b], [both.room]);
+    expect((await room(both.room)).turns.at(-1)!.asks.map((ask) => ask.answer!.kind)).toEqual(["decline", "decline"]);
   });
 
   it("前の作業を待っている間は、そう分かるように返す", async () => {

@@ -1,8 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { type BotTalk, UNATTENDED_MODEL, addSpend, costYen, hideIds, jstTime, linkRecords, quickAnswer, quickTalkMessages, roomNote, type BotPeer, type TokenUsage, aiChat, checkPages, installedAi, openTasks, productBrowserFetch, spentDayYen, spentMonthYen, unattendedCaps, type UnattendedCaps, type UnattendedSpend } from "agent";
+import { type BotState, type BotTalk, type RoomAnswer, UNATTENDED_MODEL, addSpend, costYen, roomNote, type BotPeer, type TokenUsage, aiChat, checkPages, installedAi, openTasks, productBrowserFetch, spentDayYen, spentMonthYen, unattendedCaps, type UnattendedCaps, type UnattendedSpend } from "agent";
 import { mergeCommit, runBot, settleDeskHitl, type Session } from "session";
-import type { BotDetail, BotRunJob, BotRunReport } from "./bot-do";
-import { readBotOverview, reservedYen, reserveYen } from "./bot-store";
+import type { BotPast, BotRunJob, BotRunReport } from "./bot-do";
+import { readBotOverview, reservedYen, reserveYen, type BotRow, type BotReview } from "./bot-store";
 import { botBrowserSession } from "./browser-act-do";
 import { STUB_USER_ID } from "./constants";
 import { applyAi, applyProcessEnv } from "./env";
@@ -52,6 +52,14 @@ function report(end: RanReport["end"], summary: string): RanReport {
   return { kind: "ran", end, summary, yen: 0, steps: [], sources: [], notify: false, proposal: null, ask: null, sites: [], answer: null };
 }
 
+/** 頼めるのは、動いている Bot だけ。話しかけられた回では、頼んできた側には頼み返せない。 */
+function peersOf(bots: readonly BotRow[], botId: string, talk: BotTalk | undefined): BotPeer[] {
+  return bots.filter(({ bot }) => bot.status === "active" && bot.id !== botId && !talk?.chain.includes(bot.id)).map(({ bot }) => ({ id: bot.id, name: bot.config.name, purpose: bot.config.purpose }));
+}
+
+const waitingTitles = (reviews: readonly BotReview[], botId: string): string[] =>
+  reviews.filter((review) => review.botId === botId && (review.payload.kind === "proposal" || review.payload.kind === "talk")).map((review) => review.title);
+
 export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport> {
   const { bots, reviews, askFirst } = await readBotOverview(env.DB, STUB_USER_ID);
   const row = bots.find((item) => item.bot.id === job.botId);
@@ -75,9 +83,6 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
   const budget = botRunBudget({ ...caps, perRunYen }, base.desk.unattendedSpend, { monthYen: job.monthYen, capYen: config.monthYen }, others, job.at);
   if (!budget.ok) return report({ outcome: null, stopped: budget.until }, "");
 
-  const waiting = reviews.filter((review) => review.botId === job.botId);
-  // 頼めるのは、動いている Bot だけ。話しかけられた回では、頼んできた側には頼み返せない。
-  const peers: BotPeer[] = job.canAsk ? bots.filter(({ bot }) => bot.status === "active" && bot.id !== job.botId && !talk?.chain.includes(bot.id)).map(({ bot }) => ({ id: bot.id, name: bot.config.name, purpose: bot.config.purpose })) : [];
   const stub = env.BOT.get(env.BOT.idFromName(job.botId));
   const wanted = async () => ((await stub.fetch(`https://bot/wanted?run=${encodeURIComponent(job.runId)}`).then((response) => response.json())) as { wanted?: boolean }).wanted === true;
   const browserSession = botBrowserSession(env, job.botId);
@@ -87,8 +92,8 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
       bot: row.bot,
       state: job.state,
       recent: job.recent,
-      waiting: waiting.filter((review) => review.payload.kind === "proposal" || review.payload.kind === "talk").map((review) => review.title),
-      peers,
+      waiting: waitingTitles(reviews, job.botId),
+      peers: job.canAsk ? peersOf(bots, job.botId, talk) : [],
       askFirst,
       ...(talk ? { talk } : {}),
       knownUrls: job.knownUrls,
@@ -113,11 +118,9 @@ export async function runBotJob(env: Env, job: BotRunJob): Promise<BotRunReport>
   return { kind, end, summary, yen, steps, sources, notify, proposal, ask, sites, answer, ...(pages && end.stopped === undefined ? { pages: pages.marks } : {}) };
 }
 
-const QUICK_TOKENS = 300;
 const NOTE_TOKENS = 700;
-/** すぐ返すための判断が、これより長くかかるなら待たない。 */
+/** 最初の一手が、これより長くかかるなら、作業に回す。 */
 const QUICK_WAIT_MS = 12_000;
-const QUICK_RUNS = 5;
 
 export interface QuickJob {
   bot: string;
@@ -125,48 +128,57 @@ export interface QuickJob {
   at: number;
 }
 
-/** text が null なら、調べてから答える。 */
+/** answer が null なら、作業として答える。 */
 export interface QuickReport {
-  text: string | null;
+  answer: Pick<RoomAnswer, "kind" | "text"> | null;
   outside: boolean;
   yen: number;
 }
 
 /**
- * 声をかけられた Bot が、手元の記録だけで答えられるなら、すぐ返す。ツールは渡さない。
- * Bot の作業の順番を待たずに動くので、作業中でも返せる。何も変えないので、並んで動いてもぶつからない。
+ * 声をかけられた Bot に、作業の順番を待たずに答えさせてみる。指示とツールは、ふつうの回と同じ。
+ * 速いのは、最初の一手を考え込ませずに決めさせるから。記録を読んだあとは、数え間違えないよう考えさせる。
+ * 書く、外を読む、ほかの Bot に頼む、のどれかを Bot が選んだら、何もせずに作業へ回す。何も変えないので、作業中の回と並んで動いてもぶつからない。
  */
 export async function runQuickTalk(env: Env, job: QuickJob): Promise<QuickReport> {
-  const none = { text: null, outside: false, yen: 0 };
+  const none = { answer: null, outside: false, yen: 0 };
   const ai = installedAi();
   if (!ai) return none;
-  const [{ bots, reviews }, detail, base] = await Promise.all([
+  const [{ bots, reviews, askFirst }, past, loaded] = await Promise.all([
     readBotOverview(env.DB, STUB_USER_ID),
-    env.BOT.get(env.BOT.idFromName(job.bot)).fetch("https://bot/detail").then(async (response) => (await response.json()) as BotDetail),
+    env.BOT.get(env.BOT.idFromName(job.bot)).fetch("https://bot/brief").then(async (response) => (await response.json()) as BotPast & { state: BotState }),
     loadFullSession(env)
   ]);
   const bot = bots.find((row) => row.bot.id === job.bot)?.bot;
   if (!bot || bot.status !== "active") return none;
-  const spend = base.desk.unattendedSpend;
-  const caps = unattendedCaps(process.env, base.desk.unattendedCaps);
-  // 使い切っていれば、ふつうの回が、そのことを答える。
-  if (spentDayYen(spend, job.at) >= caps.perDayYen || spentMonthYen(spend, job.at) >= caps.perMonthYen) return none;
-  const messages = quickTalkMessages(job.talk, {
-    config: bot.config,
-    tasks: openTasks(detail.state.tasks).map((task) => task.title),
-    recent: detail.runs.filter((run) => run.trigger !== "trial" && run.trigger !== "talk" && run.status === "finished").slice(0, QUICK_RUNS).map((run) => `${jstTime(run.at)}: ${run.summary}`),
-    waiting: reviews.filter((review) => review.botId === job.bot).map((review) => review.title),
-    now: jstTime(job.at)
-  });
-  if (!messages) return none;
-  const asked = aiChat({ model: UNATTENDED_MODEL, ai, brief: QUICK_TOKENS, think: false })({ messages, tools: [] }).catch(() => null);
-  const out = await Promise.race([asked, new Promise<null>((resolve) => setTimeout(() => resolve(null), QUICK_WAIT_MS))]);
-  if (!out) return none;
-  const yen = costYen(UNATTENDED_MODEL, out.usage ?? { input: 0, output: Math.max(0, out.tokens ?? 0) }) ?? 0;
-  const said = quickAnswer(out.content);
-  const names = new Map([...[...base.desk.board.cards].map(([id, card]): [string, string] => [id, card.title]), ...bots.map((row): [string, string] => [row.bot.id, row.bot.config.name])]);
-  await commitSession(env, { ...base, desk: { ...base.desk, unattendedSpend: addSpend(spend, job.at, yen) } }, base);
-  return { text: said === null ? null : hideIds(linkRecords(said, base.desk.domain), names), outside: detail.state.outside || job.talk.outside, yen };
+  const caps = unattendedCaps(process.env, loaded.desk.unattendedCaps);
+  const perRunYen = Math.min(caps.perRunYen, job.talk.capYen);
+  // 残りがなければ、ふつうの回が、そのことを答える。
+  const budget = botRunBudget({ ...caps, perRunYen }, loaded.desk.unattendedSpend, { monthYen: past.monthYen, capYen: bot.config.monthYen }, await reservedYen(env.DB, STUB_USER_ID), job.at);
+  if (!budget.ok) return none;
+  const base = settleDeskHitl(loaded, job.at);
+  const fast = aiChat({ model: UNATTENDED_MODEL, ai, think: false });
+  const out = await runBot(
+    base,
+    {
+      bot,
+      state: past.state,
+      recent: past.recent,
+      waiting: waitingTitles(reviews, job.bot),
+      peers: job.talk.canAsk ? peersOf(bots, job.bot, job.talk) : [],
+      askFirst,
+      talk: job.talk,
+      knownUrls: past.knownUrls,
+      now: job.at
+    },
+    budget.yen,
+    {
+      complete: aiChat({ model: UNATTENDED_MODEL, ai }),
+      quick: (request) => Promise.race([fast(request), new Promise<null>((resolve) => setTimeout(() => resolve(null), QUICK_WAIT_MS))])
+    }
+  );
+  await saveRun(env, job.bot, base, base, out.yen, job.at);
+  return out.kind === "ran" ? { answer: out.answer, outside: out.end.outside === true, yen: out.yen } : { ...none, yen: out.yen };
 }
 
 export interface RoomNoteJob {

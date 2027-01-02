@@ -61,15 +61,6 @@ export interface DomainStored {
   files: unknown[];
 }
 
-/** 発話を LLM の前で決定的に処理した結果。session が利用者の行と応答の行をスレッドへ書く。 */
-export interface DomainReply {
-  desk: Desk;
-  answer: string;
-  task: string;
-  activities?: ToolProgress[];
-  ui?: UiPart[];
-}
-
 /** 経路が足す応答の行。 */
 export interface DomainLine {
   text: string;
@@ -274,8 +265,6 @@ export interface DomainPack {
   brief?(state: unknown): readonly string[];
   /** システムプロンプトの末尾に足す行。 */
   prompt?: readonly string[];
-  /** 調べものの分類で、相場の問いとみなす分野の語（例: その分野の価格の呼び名）。 */
-  researchMarketWords?: readonly string[];
   /** パックの経路が読む追加のリクエストヘッダー（小文字）。CORS で許す。 */
   requestHeaders?: readonly string[];
   /** browser_fetch で読まないホストと、その理由（モデルへ返す）。ブラウザ操作（ログインしての操作）は止めない。キーはホスト名で、サブドメインにも効く。 */
@@ -291,7 +280,6 @@ export interface DomainPack {
   documentOriginal?(state: unknown, docId: string): { key: string; media: string; name: string } | null;
   /** パックが最初から持っているスキル。殻の同梱一覧とは別。 */
   skills?: Readonly<Record<string, SkillPackage>>;
-  intercept?(input: { desk: Desk; utterance: string; now: number }): DomainReply | null;
   attach?(desk: Desk, attachment: DomainAttachment, now: number): Desk;
   /** 添付の本文を読み、パックの記録に写す。attach のあとに呼ぶ。 */
   readDocument?(state: unknown, document: DomainDocument, complete: DomainComplete, now: number): Promise<DomainDocumentRead>;

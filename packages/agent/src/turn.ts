@@ -34,8 +34,8 @@ import { buildResearchPersistGuidance, hostnameOf } from "./researchGuidance";
 import {
   assertFetchHost,
   buildGapQueryGuidance,
-  classifyResearchQuery,
   evaluateCoverage,
+  researchNeed,
   formatFailureLedger,
   researchBudgetExhausted,
   unusedCandidateHostCount,
@@ -98,7 +98,6 @@ import {
   dropPassedSearchPicks,
   mapToolToUiParts,
   mergeUiParts,
-  resolveExclusivePresentSurfaces,
   stampUiParts,
   type UiPart,
   UI_PART_MAX
@@ -337,6 +336,8 @@ export type LiveTurnInput = Omit<TurnInput, "steps"> & {
   onEvidence?: (evidence: TurnEvidence) => void;
   /** 利用者のいないターン。外へ届く操作、承認が要る操作、利用者に渡す操作を外す。 */
   unattended?: boolean;
+  /** 使えるものは無人の回と同じでも、利用者が返事を待っている。無人の前提の指示を渡さない。 */
+  withOwner?: boolean;
   /** 応答のたびに費用を積み、届いたら止める。model は単価の表にあるものだけ。 */
   budget?: { model: string; yen: number };
 };
@@ -483,7 +484,7 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
     if (input.budget && costYen(input.budget.model, ZERO_USAGE) === null) {
       throw new Error(`unpriced model for budget: ${input.budget.model}`);
     }
-    const system = [input.system ?? systemPrompt(), ...(input.unattended ? [UNATTENDED_SYSTEM] : []), worldBrief(input, draft)];
+    const system = [input.system ?? systemPrompt(), ...(input.unattended && !input.withOwner ? [UNATTENDED_SYSTEM] : []), worldBrief(input, draft)];
     const messages: ChatMessage[] = [
       { role: "system", content: system.join("\n\n") },
       ...(input.history ?? []),
@@ -589,7 +590,8 @@ export async function runLiveTurn(input: LiveTurnInput): Promise<TurnResult> {
         continue;
       }
       // 予告で終えた本文は、後で続きが走らないまま終わる。予算と時間が残っていれば一度だけ続行させる。
-      if (!promiseNudged && calls < maxCalls && tools.length > 0 && endsWithPromise(completion.content ?? "")) {
+      // 持ち主と話している回の「作成します」は、聞き返しの続きのことが多い。答えを送るよう促すのは endNudge で済んでいる。
+      if (!promiseNudged && !input.withOwner && calls < maxCalls && tools.length > 0 && endsWithPromise(completion.content ?? "")) {
         promiseNudged = true;
         messages.push({ role: "assistant", content: completion.content ?? "" });
         messages.push({ role: "user", content: PROMISE_CONTINUE_NUDGE });
@@ -736,7 +738,7 @@ function openDraft(input: TurnInput | LiveTurnInput, openedBoard: Board, openedS
     failedHosts: [],
     failureLedger: [],
     factLedger: [],
-    researchClass: classifyResearchQuery(input.userText, domainPack().researchMarketWords ?? []),
+    researchClass: "single",
     delegates: 0,
     browserActs: 0,
     browserOpened: input.browserOpened === true || Boolean(input.pendingBrowserHandoff),
@@ -849,20 +851,12 @@ function worldBrief(input: LiveTurnInput, draft: Draft): string {
     lines.push(
       "【ブラウザ】別スレッドがブラウザをユーザーに引き継ぎ中。browser_* 操作はできない（browser_fetch は可）。必要ならそのスレッドで完了かやめるを押すよう伝える。"
     );
-  } else if (userAsksBrowserHandoff(input.userText)) {
-    lines.push(
-      "【ブラウザ】ユーザーが操作の引き継ぎを求めている。開いていなければ browser_navigate で対象を開き、すぐ browser_request_handoff（task に具体と完了条件）。文言だけで渡したと言わない。"
-    );
   } else if (draft.browserOpened) {
     lines.push(
-      "【ブラウザ】セッション開いている。ログイン等でユーザー操作が要るときだけ browser_request_handoff（task 必須）。画像取得失敗だけでは渡さない。"
+      "【ブラウザ】セッション開いている。ユーザーが自分で操作したいと言ったときと、ログイン等でユーザー操作が要るときだけ browser_request_handoff（task 必須）。画像取得失敗だけでは渡さない。"
     );
   }
   return lines.join("\n");
-}
-
-function userAsksBrowserHandoff(text: string): boolean {
-  return /引き継|引継|自分で操作|渡して|渡そう|handoff|テイクオーバー|take\s*over/i.test(text);
 }
 
 function closeTurn(
@@ -889,10 +883,7 @@ function closeTurn(
     unusedCandidateHosts: unusedHosts
   });
   const merged = mergeUiParts(
-    resolveExclusivePresentSurfaces(dropPassedSearchPicks(draft.uiParts, { movedOn: draft.browserFetches > 0 || draft.domainOps.length > 0 }), {
-      userText: input.userText,
-      parallelJobs: draft.delegates > 0
-    })
+    dropPassedSearchPicks(draft.uiParts, { movedOn: draft.browserFetches > 0 || draft.domainOps.length > 0 })
   );
   const research = buildResearchProgress({
     searches: draft.searches,
@@ -2033,6 +2024,7 @@ async function searchAsync(input: TurnInput, draft: Draft, args: unknown): Promi
   const outcome = await webSearchAsync(draft.searches, query, input.search ?? (() => []));
   if (!outcome.ok) return outcome;
   draft.searches += 1;
+  draft.researchClass = researchNeed(args, draft.researchClass);
   const allow = input.browserHostAllow ?? browserHostAllowFromEnv(envBag());
   const results = await enrichSearchHitsWithOg(outcome.results, { allowHosts: allow });
   for (const hit of results) draft.urls.push(hit.url);

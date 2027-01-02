@@ -423,7 +423,7 @@ export interface BotTalk {
   from: string;
   /** 持ち主が画面で書いた言葉か。 */
   owner: boolean;
-  /** 調べずに答えられるか、まだ試していない。 */
+  /** 作業の順番を待たずに答えられるか、まだ試していない。 */
   fresh: boolean;
   /** 聞かれた言葉だけ。記録と画面に出す。 */
   said: string;
